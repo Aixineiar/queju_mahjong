@@ -1,0 +1,63 @@
+# 依赖
+node_modules/
+.pnp
+.pnp.js
+
+# 构建
+dist/
+build/
+.cache/
+# Vite 临时文件
+*.tsbuildinfo
+.vite/
+
+# 日志
+*.log
+logs/
+server_log.txt
+
+# 运行时
+*.pid
+*.seed
+*.pid.lock
+
+# 操作系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE / 编辑器
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.settings/
+
+# 测试 / 覆盖率
+coverage/
+.nyc_output/
+test-results/
+screenshots/
+*.actual.png
+*.diff.png
+
+# 环境变量
+.env
+.env.local
+.env.*.local
+
+# 临时文件
+*.tmp
+*.bak
+*.orig
+_c.mjs
+
+# 工具缓存
+.eslintcache
+.stylelintcache
+.tsbuildinfo
+
+# 内部设计文档（不公开）
+docs/superpowers/
