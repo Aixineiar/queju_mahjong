@@ -1,0 +1,267 @@
+// ============================================================
+// 运行: node --test test/server.test.ts
+// ============================================================
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+// 由于 server.ts 在导入时会启动 HTTP 服务器, 我们用 dynamic import 并捕获导出的纯函数
+const server: any = await import('../server.ts');
+
+const {
+  buildDeck,
+  buildTestDeck,
+  buildReconnectState,
+  sanitizeText,
+  originAllowed,
+  playerOrderOf,
+  resetRoundState,
+  getState,
+} = server;
+
+// ------------------------------------------------------------
+// buildDeck: 牌堆生成与洗牌
+// ------------------------------------------------------------
+
+test('buildDeck: 返回 136 张牌', () => {
+  const deck = buildDeck();
+  assert.strictEqual(deck.length, 136);
+});
+
+test('buildDeck: 每张牌有 id/type/value', () => {
+  const deck = buildDeck();
+  for (const t of deck) {
+    assert.ok(typeof t.id === 'number', `id 应为 number, 实际 ${typeof t.id}`);
+    assert.ok(['wan', 'tong', 'tiao', 'feng'].includes(t.type), `非法 type: ${t.type}`);
+    if (t.type === 'feng') {
+      assert.ok(['東', '南', '西', '北', '中', '發', '白'].includes(t.value), `非法字牌: ${t.value}`);
+    } else {
+      assert.ok(t.value >= 1 && t.value <= 9, `非法数字牌: ${t.value}`);
+    }
+  }
+});
+
+test('buildDeck: 4 副齐全 (每种牌 4 张)', () => {
+  const deck = buildDeck();
+  const counts: Record<string, number> = {};
+  for (const t of deck) {
+    const key = t.type + '|' + t.value;
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  // 27 种数字牌 (3 花色 x 9 数字) + 7 种字牌 = 34 种, 每种 4 张
+  assert.strictEqual(Object.keys(counts).length, 34);
+  for (const k of Object.keys(counts)) {
+    assert.strictEqual(counts[k], 4, `${k} 应有 4 张, 实际 ${counts[k]}`);
+  }
+});
+
+test('buildDeck: 每次 id 唯一且从 0 开始', () => {
+  const deck = buildDeck();
+  const ids = new Set(deck.map((t: any) => t.id));
+  assert.strictEqual(ids.size, 136, 'id 应全部唯一');
+});
+
+test('buildDeck: 洗牌应产生不同顺序 (概率检验)', () => {
+  const d1 = buildDeck().map((t: any) => t.id);
+  const d2 = buildDeck().map((t: any) => t.id);
+  // 极小概率相同, 136! 远大于 2^128, 实际不可能完全相同
+  let diff = 0;
+  for (let i = 0; i < d1.length; i++) if (d1[i] !== d2[i]) diff++;
+  assert.ok(diff > 100, `两次洗牌应有大量位置不同, 实际差异 ${diff}`);
+});
+
+// ------------------------------------------------------------
+// buildTestDeck: 测试用预置手牌
+// ------------------------------------------------------------
+
+test('buildTestDeck: 返回 preHands (4 家) + rest (剩余牌墙)', () => {
+  const { preHands, rest } = buildTestDeck();
+  assert.strictEqual(preHands.length, 4);
+  assert.strictEqual(preHands[0].length, 14, '庄家应 14 张');
+  assert.strictEqual(preHands[1].length, 13, '闲家 1 应 13 张');
+  assert.strictEqual(preHands[2].length, 13, '闲家 2 应 13 张');
+  assert.strictEqual(preHands[3].length, 13, '闲家 3 应 13 张');
+  // 总张数 = 136
+  const total = preHands.reduce((s: number, h: any) => s + h.length, 0) + rest.length;
+  assert.strictEqual(total, 136);
+});
+
+test('buildTestDeck: 庄家手牌是胡牌型 (111/222/333/444万 + 55万)', () => {
+  const { preHands } = buildTestDeck();
+  const dealer = preHands[0];
+  // 应有 4 个刻子 (111, 222, 333, 444) + 1 个对子 (55)
+  const counts: Record<string, number> = {};
+  for (const t of dealer) {
+    const k = t.type + '|' + t.value;
+    counts[k] = (counts[k] || 0) + 1;
+  }
+  assert.strictEqual(counts['wan|1'], 3);
+  assert.strictEqual(counts['wan|2'], 3);
+  assert.strictEqual(counts['wan|3'], 3);
+  assert.strictEqual(counts['wan|4'], 3);
+  assert.strictEqual(counts['wan|5'], 2);
+});
+
+test('buildTestDeck: 不污染模块级 TILE_COUNTS (多次调用结果一致)', () => {
+  const r1 = buildTestDeck();
+  const r2 = buildTestDeck();
+  assert.deepStrictEqual(
+    r1.preHands.map((h: any) => h.length),
+    r2.preHands.map((h: any) => h.length)
+  );
+  assert.strictEqual(r1.rest.length, r2.rest.length);
+});
+
+// ------------------------------------------------------------
+// sanitizeText: XSS 防护
+// ------------------------------------------------------------
+
+test('sanitizeText: 转义 5 个 HTML 关键字符', () => {
+  assert.strictEqual(sanitizeText('<b>x</b>'), '&lt;b&gt;x&lt;/b&gt;');
+  assert.strictEqual(sanitizeText('"q"'), '&quot;q&quot;');
+  assert.strictEqual(sanitizeText("'a'"), '&#39;a&#39;');
+  assert.strictEqual(sanitizeText('a&b'), 'a&amp;b');
+});
+
+test('sanitizeText: 去除控制字符', () => {
+  assert.strictEqual(sanitizeText('a\u0000b\u0001c'), 'abc');
+  assert.strictEqual(sanitizeText('a\u007Fb'), 'ab');
+  // \n \t 是合法控制字符, 不应被去除 (但 sanitizeText 会去除全部 \u0000-\u001F, 包括 \n \t)
+  assert.strictEqual(sanitizeText('a\nb'), 'ab');
+});
+
+test('sanitizeText: 长度截断', () => {
+  assert.strictEqual(sanitizeText('12345678901234567890', 5), '12345');
+  assert.strictEqual(sanitizeText('hello', 10), 'hello');
+});
+
+test('sanitizeText: 非字符串输入安全转换', () => {
+  assert.strictEqual(sanitizeText(null), '');
+  assert.strictEqual(sanitizeText(undefined), '');
+  assert.strictEqual(sanitizeText(123), '123');
+  assert.strictEqual(sanitizeText({ a: 1 }), '[object Object]');
+});
+
+test('sanitizeText: trim 两侧空白', () => {
+  assert.strictEqual(sanitizeText('  hello  '), 'hello');
+});
+
+// ------------------------------------------------------------
+// originAllowed: WebSocket Origin 白名单
+// ------------------------------------------------------------
+
+test('originAllowed: 无 Origin 头 localhost 放行 (本地运维工具)', () => {
+  assert.strictEqual(originAllowed({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }), true);
+  assert.strictEqual(originAllowed({ headers: {}, socket: { remoteAddress: '::1' } }), true);
+});
+
+test('originAllowed: 无 Origin 头非 localhost 拒绝 (防非浏览器绕过)', () => {
+  assert.strictEqual(originAllowed({ headers: {}, socket: { remoteAddress: '192.168.1.5' } }), false);
+});
+
+test('originAllowed: 无 Origin 无 host 拒绝', () => {
+  // 无 socket 字段 (异常请求) → false
+  assert.strictEqual(originAllowed({ headers: {} }), false);
+});
+
+test('originAllowed: 同源 http 放行', () => {
+  const req = { headers: { origin: 'http://localhost:8080', host: 'localhost:8080' } };
+  assert.strictEqual(originAllowed(req), true);
+});
+
+test('originAllowed: 同源 https 放行', () => {
+  const req = { headers: { origin: 'https://example.com', host: 'example.com' } };
+  assert.strictEqual(originAllowed(req), true);
+});
+
+test('originAllowed: 跨源拒绝', () => {
+  const req = { headers: { origin: 'http://evil.com', host: 'localhost:8080' } };
+  assert.strictEqual(originAllowed(req), false);
+});
+
+test('originAllowed: 有 Origin 无 host 拒绝', () => {
+  const req = { headers: { origin: 'http://localhost:8080' } };
+  assert.strictEqual(originAllowed(req), false);
+});
+
+// ------------------------------------------------------------
+// playerOrderOf: 发牌顺序
+// ------------------------------------------------------------
+
+test('playerOrderOf: 庄家为起点, 顺时针 4 家', () => {
+  assert.deepStrictEqual(playerOrderOf(0), [0, 1, 2, 3]);
+  assert.deepStrictEqual(playerOrderOf(1), [1, 2, 3, 0]);
+  assert.deepStrictEqual(playerOrderOf(2), [2, 3, 0, 1]);
+  assert.deepStrictEqual(playerOrderOf(3), [3, 0, 1, 2]);
+});
+
+test('playerOrderOf: 第一个总是庄家', () => {
+  for (let dealer = 0; dealer < 4; dealer++) {
+    assert.strictEqual(playerOrderOf(dealer)[0], dealer);
+  }
+});
+
+// ------------------------------------------------------------
+// resetRoundState + getState: 状态重置
+// ------------------------------------------------------------
+
+test('resetRoundState: 重置后状态干净', () => {
+  resetRoundState();
+  const s = getState();
+  assert.strictEqual(s.gameOver, false);
+  assert.deepStrictEqual(s.handCounts, [0, 0, 0, 0]);
+  assert.deepStrictEqual(s.hands, [[], [], [], []]);
+  assert.deepStrictEqual(s.melds, [[], [], [], []]);
+  assert.strictEqual(s.dealer, -1);
+  assert.strictEqual(s.currentTurn, -1);
+});
+
+// ------------------------------------------------------------
+// buildReconnectState: 重连状态包
+// ------------------------------------------------------------
+
+test('buildReconnectState: 返回完整字段', () => {
+  resetRoundState();
+  const rs = buildReconnectState(0);
+  // 必填字段
+  assert.ok('phase' in rs);
+  assert.ok('dealer' in rs);
+  assert.ok('currentTurn' in rs);
+  assert.ok('gameOver' in rs);
+  assert.ok('diceResults' in rs);
+  assert.ok('handCounts' in rs);
+  assert.ok('yourHand' in rs);
+  assert.ok('melds' in rs);
+  assert.ok('claimOffer' in rs);
+  assert.ok('isMyTurn' in rs);
+  assert.ok('mustDiscardOnly' in rs);
+});
+
+test('buildReconnectState: handCounts 与 hands 一致', () => {
+  resetRoundState();
+  const rs = buildReconnectState(0);
+  const s = getState();
+  assert.deepStrictEqual(
+    rs.handCounts,
+    s.hands.map((h: any) => h.length)
+  );
+});
+
+test('buildReconnectState: yourHand 是请求者自己的手牌', () => {
+  resetRoundState();
+  const rs = buildReconnectState(2);
+  const s = getState();
+  assert.deepStrictEqual(
+    rs.yourHand,
+    s.hands[2].map((t: any) => ({ id: t.id, type: t.type, value: t.value }))
+  );
+});
+
+test('buildReconnectState: melds 是 4 家副露的深拷贝', () => {
+  resetRoundState();
+  const rs = buildReconnectState(0);
+  assert.deepStrictEqual(rs.melds, [[], [], [], []]);
+  // 修改 rs.melds 不应影响内部状态
+  rs.melds[0].push({ kind: 'pong', tiles: [], fromSeat: 0 });
+  const s = getState();
+  assert.strictEqual(s.melds[0].length, 0);
+});

@@ -1,0 +1,7 @@
+node_modules/
+vendor/
+.git/
+*.min.js
+*.min.css
+public/game.html
+public/index.html

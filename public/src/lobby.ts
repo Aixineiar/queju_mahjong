@@ -1,0 +1,106 @@
+// ============================================================
+// lobby.ts — 房间预览页面 (选座 / 单人对战入口)
+// ============================================================
+const EL_SEAT_NAME = ['南', '西', '北', '东'];
+let mySeat = -1;
+interface SeatInfo {
+  name?: string | null;
+}
+let roomSeats: (SeatInfo | null)[] = [null, null, null, null];
+
+// 单人模式不需要 WebSocket 服务端, 直接进入 game.html?mode=single
+const urlParams = new URLSearchParams(location.search);
+const isSingleLobby = urlParams.get('mode') === 'single';
+
+// 只读预览连接: 订阅房间状态 (不占座)
+// 单人模式跳过 WebSocket 连接, 不依赖服务端
+const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+// Vite dev 模式 (5173) 下直接连 8080 端口的 WebSocket 服务
+// 生产/test:manual 模式下用同源 (location.host)
+const isViteDev =
+  typeof import.meta !== 'undefined' &&
+  (import.meta as { env?: { DEV?: boolean } }).env !== undefined &&
+  !!(import.meta as { env?: { DEV?: boolean } }).env?.DEV;
+const wsHost = isViteDev ? `${location.hostname}:8080` : location.host;
+const ws = isSingleLobby ? null : new WebSocket(`${proto}://${wsHost}`);
+
+function renderSeats(): void {
+  const box = document.getElementById('seats') as HTMLElement;
+  box.innerHTML = '';
+  for (let i = 0; i < 4; i++) {
+    const s = roomSeats[i];
+    const taken = !!(s && s.name);
+    const el = document.createElement('div');
+    el.className = 'seat' + (taken ? ' taken' : '') + (i === mySeat ? ' me' : '');
+    // 安全: 用 DOM API 而非 innerHTML 拼接, 避免玩家名包含 HTML 注入
+    const dirDiv = document.createElement('div');
+    dirDiv.className = 'dir';
+    dirDiv.textContent = EL_SEAT_NAME[i];
+    const whoDiv = document.createElement('div');
+    whoDiv.className = 'who';
+    whoDiv.textContent = taken ? s!.name! : '空 位';
+    el.appendChild(dirDiv);
+    el.appendChild(whoDiv);
+    el.onclick = () => {
+      if (taken) return;
+      mySeat = i === mySeat ? -1 : i;
+      updateGo();
+      renderSeats();
+    };
+    box.appendChild(el);
+  }
+}
+
+function updateGo(): void {
+  const name = (document.getElementById('name') as HTMLInputElement).value.trim();
+  const okMulti = !!name && mySeat >= 0 && !roomSeats[mySeat]?.name;
+  const okSingle = !!name;
+  (document.getElementById('go') as HTMLButtonElement).disabled = !okMulti;
+  (document.getElementById('goAi') as HTMLButtonElement).disabled = !okSingle;
+  const tipEl = document.getElementById('tip') as HTMLElement;
+  if (!name) {
+    tipEl.textContent = '输入名字后, 可选联机座位或单人对战';
+  } else if (mySeat >= 0 && !roomSeats[mySeat]?.name) {
+    tipEl.textContent = `联机: 将以「${name}」坐在${EL_SEAT_NAME[mySeat]}位`;
+  } else {
+    tipEl.textContent = `可点击「单人对战」, 与 3 个 AI 在座位 0(${EL_SEAT_NAME[0]})对局`;
+  }
+}
+
+if (ws) {
+  ws.onmessage = (ev: MessageEvent) => {
+    const m = JSON.parse(ev.data as string) as { type: string; seats: (SeatInfo | null)[] };
+    if (m.type === 'roomState') {
+      roomSeats = m.seats;
+      // 若我选的座已被别人抢走
+      if (mySeat >= 0 && roomSeats[mySeat] && roomSeats[mySeat]!.name) mySeat = -1;
+      renderSeats();
+      updateGo();
+    }
+  };
+  ws.onopen = () => {
+    /* 服务器在连接时自动发 roomState */
+  };
+} else {
+  // 单人模式: 房间预览为空, 直接显示选座 UI
+  renderSeats();
+}
+
+(document.getElementById('name') as HTMLInputElement).addEventListener('input', updateGo);
+
+(document.getElementById('go') as HTMLButtonElement).addEventListener('click', () => {
+  const name = (document.getElementById('name') as HTMLInputElement).value.trim() || '玩家';
+  if (mySeat < 0) return;
+  // 不在此连接占座 —— 直接跳转到游戏页, 真正占座在 game.html 完成
+  location.href = `game.html?seat=${mySeat}&name=${encodeURIComponent(name)}`;
+});
+
+(document.getElementById('goAi') as HTMLButtonElement).addEventListener('click', () => {
+  const name = (document.getElementById('name') as HTMLInputElement).value.trim() || '玩家';
+  // 单人模式: 玩家固定 seat=0 (南, 默认视角), 三个 AI 占 1/2/3 (西/北/东)
+  location.href = `game.html?mode=single&seat=0&name=${encodeURIComponent(name)}`;
+});
+
+(document.getElementById('ipnote') as HTMLElement).textContent =
+  isSingleLobby ? '单机模式 (无服务端)' : `服务器: ${location.host}`;
+renderSeats();

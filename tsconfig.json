@@ -1,0 +1,41 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": true,
+    "ignoreDeprecations": "6.0",
+    "baseUrl": ".",
+    "paths": {
+      "/proto/protocol": ["public/proto/protocol"],
+      "/proto/protocol.mjs": ["public/proto/protocol"],
+      "/lib/*": ["lib/*"],
+      "/lib/*.ts": ["lib/*.ts"]
+    }
+  },
+  "include": [
+    "lib/**/*.ts",
+    "lib/**/*.mjs",
+    "public/proto/**/*.ts",
+    "public/proto/**/*.mjs",
+    "public/src/**/*.ts",
+    "public/src/**/*.mjs",
+    "server/**/*.ts",
+    "server/**/*.mjs",
+    "test/**/*.ts",
+    "test/**/*.mjs",
+    "scripts/**/*.ts",
+    "scripts/**/*.mjs"
+  ],
+  "exclude": ["node_modules", "vendor", "dist"]
+}

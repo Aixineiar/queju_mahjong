@@ -1,0 +1,65 @@
+# 版本控制 / 元数据
+.git
+.gitignore
+.github
+.husky
+
+# 依赖与构建产物（builder 阶段会重新生成）
+node_modules
+dist
+.cache
+.vite
+*.tsbuildinfo
+
+# 测试 / 覆盖率 / 截图
+test
+scripts
+coverage
+.nyc_output
+test-results
+screenshots
+*.actual.png
+*.diff.png
+
+# 文档（运行时不需要）
+docs
+README.md
+NOTICE
+LICENSE
+*.md
+
+# CI / IDE / 编辑器
+.eslintcache
+.stylelintcache
+.vscode
+.idea
+*.swp
+*.swo
+
+# 日志 / 运行时 / 临时文件
+*.log
+logs/
+server_log.txt
+*.pid
+*.pid.lock
+*.tmp
+*.bak
+*.orig
+_c.mjs
+
+# 环境变量（避免泄漏到镜像）
+.env
+.env.local
+.env.*.local
+
+# 操作系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Docker 自身文件（避免递归 COPY）
+Dockerfile
+.dockerignore
+docker-compose.yml
+nginx.conf.example
+ecosystem.config.cjs

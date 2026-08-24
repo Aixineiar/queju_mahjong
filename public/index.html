@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>雀局 · 大厅</title>
+<style>
+  :root{--bg:#14100c;--accent:#d4a04c;--fg:#f4ead8;--muted:#8a7c68;--panel:rgba(20,16,12,.65);}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:var(--bg);color:var(--fg);
+    font-family:"PingFang SC","Microsoft YaHei",serif;
+    display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .wrap{width:min(560px,92vw);text-align:center}
+  .ch{font-size:46px;font-weight:900;letter-spacing:.18em;
+    background:linear-gradient(180deg,#f4d999,#d4a04c 60%,#8a5e22);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    text-shadow:0 2px 24px rgba(212,160,76,.25);margin-bottom:6px}
+  .en{font-size:11px;letter-spacing:.4em;color:var(--muted);margin-bottom:36px;font-family:"Times New Roman",serif}
+  .card{background:var(--panel);backdrop-filter:blur(14px);
+    border:1px solid rgba(212,160,76,.18);border-radius:16px;padding:28px}
+  .lbl{font-size:11px;letter-spacing:.3em;color:var(--accent);margin-bottom:12px}
+  input{width:100%;padding:13px 16px;font-size:15px;font-family:inherit;
+    background:rgba(255,255,255,.04);border:1px solid rgba(212,160,76,.25);
+    border-radius:8px;color:var(--fg);outline:none;text-align:center;letter-spacing:.1em}
+  input:focus{border-color:var(--accent);background:rgba(212,160,76,.08)}
+  .seats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+  .seat{padding:16px 10px;border:1px solid rgba(212,160,76,.2);
+    border-radius:10px;cursor:pointer;transition:.2s}
+  .seat:hover{border-color:var(--accent);background:rgba(212,160,76,.1)}
+  .seat.taken{opacity:.5;cursor:not-allowed}
+  .seat.me{border-color:var(--accent);background:rgba(212,160,76,.18)}
+  .seat .dir{font-size:22px;font-weight:700;color:var(--accent);margin-bottom:4px}
+  .seat .who{font-size:11px;color:var(--muted);letter-spacing:.1em;min-height:14px}
+  .btn{margin-top:20px;width:100%;padding:14px;font-size:13px;letter-spacing:.3em;
+    background:linear-gradient(180deg,rgba(212,160,76,.25),rgba(212,160,76,.12));
+    color:var(--fg);border:1px solid var(--accent);border-radius:8px;
+    cursor:pointer;font-family:inherit;transition:.2s}
+  .btn:hover{background:linear-gradient(180deg,rgba(212,160,76,.4),rgba(212,160,76,.2))}
+  .btn:disabled{opacity:.4;cursor:not-allowed}
+  .btn-ai{margin-top:10px;background:linear-gradient(180deg,rgba(78,154,90,.18),rgba(78,154,90,.08));
+    border-color:#6fa873;color:#f4ead8}
+  .btn-ai:hover:not(:disabled){background:linear-gradient(180deg,rgba(78,154,90,.32),rgba(78,154,90,.16))}
+  .sep{display:flex;align-items:center;margin:18px 0 12px;color:var(--muted);
+    font-size:10px;letter-spacing:.3em;font-family:"Times New Roman",serif}
+  .sep::before,.sep::after{content:"";flex:1;height:1px;background:rgba(212,160,76,.18)}
+  .sep::before{margin-right:14px}.sep::after{margin-left:14px}
+  .tip{margin-top:14px;font-size:11px;color:var(--muted);letter-spacing:.15em;line-height:1.8}
+  .corner{position:fixed;width:60px;height:60px;border:1px solid rgba(212,160,76,.25);pointer-events:none}
+  .corner.tl{top:16px;left:16px;border-right:none;border-bottom:none}
+  .corner.tr{top:16px;right:16px;border-left:none;border-bottom:none}
+  .corner.bl{bottom:16px;left:16px;border-right:none;border-top:none}
+  .corner.br{bottom:16px;right:16px;border-left:none;border-top:none}
+  .ipnote{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);
+    font-size:10px;color:var(--muted);letter-spacing:.2em}
+</style>
+</head>
+<body>
+  <div class="corner tl"></div><div class="corner tr"></div>
+  <div class="corner bl"></div><div class="corner br"></div>
+  <div class="wrap">
+    <div class="ch">雀　局</div>
+    <div class="en">M A H J O N G &nbsp;·&nbsp; L A N &nbsp;·&nbsp; LOBBY</div>
+    <div class="card">
+      <div class="lbl">输入你的名字</div>
+      <input id="name" maxlength="12" placeholder="你的名字" value="" />
+      <div class="lbl" style="margin-top:22px">选择座位（联机）</div>
+      <div class="seats" id="seats"></div>
+      <button class="btn" id="go" disabled>进　入　牌　桌</button>
+      <div class="sep">SINGLE&nbsp;·&nbsp;PLAYER</div>
+      <button class="btn btn-ai" id="goAi" disabled>单人对战 · 与 3 AI 对局</button>
+      <div class="tip" id="tip">输入名字后, 可选联机座位或单人对战</div>
+    </div>
+  </div>
+  <div class="ipnote" id="ipnote"></div>
+
+<script type="module" src="/src/lobby.ts"></script>
+</body>
+</html>
