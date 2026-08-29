@@ -11,7 +11,6 @@ import { world, matTile } from './physics.ts';
 import { gameState } from './state/game-state.ts';
 import { handState, myTotalTiles } from './state/hand-state.ts';
 import { interactionState } from './state/interaction-state.ts';
-import { networkRefs } from './state/network-refs.ts';
 import { sceneRefs } from './state/scene-refs.ts';
 import {
   MY_SEAT,
