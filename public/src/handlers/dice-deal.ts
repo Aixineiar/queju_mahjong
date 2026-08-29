@@ -10,6 +10,7 @@ import type { ServerMsg } from './index.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { networkRefs } from '../state/network-refs.ts';
 import { DIR_NAME, PHASE, MY_SEAT, handTrack, seatTotal, slotAlong } from '../constants.ts';
+import { ZH } from '../i18n/zh.ts';
 import {
   createStandTile,
   createStandTileBack,
@@ -18,8 +19,8 @@ import {
   forceCompleteResetAnim,
   highlightLastDiscard,
 } from '../board.ts';
-import { toast, setPhaseUI, updateDiscardBtn, hideClaimBar, renderPlayers } from '../ui.ts';
-import { popWallTile, popWallTileJumpDeal, showDiceResult, startJumpDeal, setWallStart } from '../scene.ts';
+import { toast, setPhaseUI, updateDiscardBtn, hideClaimBar, renderPlayers, startTurnCountdown, stopTurnCountdown } from '../ui.ts';
+import { popWallTile, popWallTileJumpDeal, showDiceResult, startJumpDeal, setWallStart, setDealerMark } from '../scene.ts';
 import { flyTileTo } from '../animation.ts';
 import { world } from '../physics.ts';
 import * as interaction from '../interaction.ts';
@@ -54,6 +55,7 @@ function onPhase(m: ServerMsg) {
     gameState.myDealer = m.dealer === MY_SEAT;
     gameState.gameEnded = false;
     gameState._jumpDealStarted = false; // 重置跳牌阶段标记
+    setDealerMark(m.dealer); // 桌面庄家位标记
     // 再来一局时 PHASE.DEAL 可能在重整牌墙动画期间到达, 此时牌墙还没重建好
     gameState._pendingWallStart =
       m.diceSum && m.diceMin ? { dealer: m.dealer, diceSum: m.diceSum, diceMin: m.diceMin } : null;
@@ -78,17 +80,22 @@ function onPhase(m: ServerMsg) {
   } else if (m.phase === PHASE.PLAY) {
     gameState.currentTurn = m.turn;
     if (networkRefs.ui.turnText) {
-      networkRefs.ui.turnText.textContent = DIR_NAME[m.turn] + (m.turn === MY_SEAT ? '(你)' : '');
+      networkRefs.ui.turnText.textContent = DIR_NAME[m.turn] + (m.turn === MY_SEAT ? ZH.turnTagMe : '');
     }
     updateDiscardBtn();
-    if (m.turn === MY_SEAT) toast('轮到你出牌', 1500);
+    if (m.turn === MY_SEAT) {
+      toast(ZH.toastYourTurn, 1500);
+      startTurnCountdown();
+    } else {
+      stopTurnCountdown();
+    }
     renderPlayers();
   }
 }
 
 function _showDiceTurnUIForMe() {
   if (!networkRefs.ui.diceCenter || !networkRefs.ui.diceSub || !networkRefs.ui.rollBtn) return;
-  networkRefs.ui.diceSub!.textContent = '轮到你投骰子';
+  networkRefs.ui.diceSub!.textContent = ZH.diceSubYourTurn;
   networkRefs.ui.diceCenter.classList.add('show');
   networkRefs.ui.rollBtn.disabled = false;
 }
@@ -99,7 +106,7 @@ function onDiceTurn(m: ServerMsg) {
     if (gameState.boardAnimEndTime && Date.now() < gameState.boardAnimEndTime) {
       gameState.pendingDiceTurnForMe = true;
       // 仍然更新副文本, 让玩家知道轮到自己了
-      networkRefs.ui.diceSub!.textContent = '轮到你投骰子 (等待整理完毕)';
+      networkRefs.ui.diceSub!.textContent = ZH.diceSubWaitRearrange;
       networkRefs.ui.diceCenter.classList.remove('show'); // 不显示按钮, 只显示文字
       return;
     }
@@ -162,7 +169,7 @@ function onDeal(m: ServerMsg) {
 }
 
 function onDealEnd(_m?: ServerMsg) {
-  if (networkRefs.ui.statusText) networkRefs.ui.statusText.textContent = '发牌完毕';
+  if (networkRefs.ui.statusText) networkRefs.ui.statusText.textContent = ZH.statusDealDone;
   // 服务器可能自动开始发牌 (庄家超时), 客户端此时没人点过按钮, 主动收起发牌面板
   if (networkRefs.ui.dealCenter) networkRefs.ui.dealCenter.classList.remove('show');
   updateDiscardBtn();
@@ -181,13 +188,18 @@ function onTurnChange(m: ServerMsg) {
     networkRefs.ui.wallCount.textContent = String((m as any).wallRemaining);
   }
   if (networkRefs.ui.turnText) {
-    networkRefs.ui.turnText.textContent = DIR_NAME[m.seat] + (m.seat === MY_SEAT ? '(你)' : '');
+    networkRefs.ui.turnText.textContent = DIR_NAME[m.seat] + (m.seat === MY_SEAT ? ZH.turnTagMe : '');
   }
   hideClaimBar();
   updateDiscardBtn();
   renderPlayers();
   highlightLastDiscard();
-  if (m.seat === MY_SEAT) toast('轮到你出牌', 1200);
+  if (m.seat === MY_SEAT) {
+    toast(ZH.toastYourTurn, 1200);
+    startTurnCountdown();
+  } else {
+    stopTurnCountdown();
+  }
 }
 
 // 这样玩家看到完整的翻滚+落定动画后, 点数才出现 (toast + 玩家列表)

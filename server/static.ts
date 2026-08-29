@@ -5,9 +5,10 @@
 //   1. 提供 public/、vendor/、node_modules/、dist/ 静态文件服务
 //   2. 防路径穿越 (path.relative 检查目录逃逸)
 //   3. CSP nonce 头部 + HSTS (HTTPS 部署时)
-//   4. 生产环境剔除 game.html 中的 testDealBtn 按钮 + testScenarioSelect 下拉框
-//   5. 开发模式统一三方库来源 (改写 importmap 指向 /node_modules/)
-//   6. 开发模式即时转译 .ts 文件 (esbuild) 让浏览器直接加载
+//   4. 开发模式统一三方库来源 (改写 importmap 指向 /node_modules/)
+//   5. 开发模式即时转译 .ts 文件 (esbuild) 让浏览器直接加载
+// 注: 测试发牌 UI (testDealGroup) 不再在服务端剔除 — 已改为运行时由
+// constants.DBG (URL ?dbg=1 或 localStorage mj_dbg=1) 门控, 默认隐藏。
 // ------------------------------------------------------------
 import fs from 'node:fs';
 import path from 'node:path';
@@ -98,10 +99,8 @@ async function transpileTs(filePath: string, source: Buffer): Promise<string> {
 
 // 创建静态文件服务函数
 export function createServeStatic(options: ServeStaticOptions) {
-  const { publicDir, vendorDir, distDir, nodeModulesDir, libDir, testMode, manualTest = false, hasNodeModules } = options;
+  const { publicDir, vendorDir, distDir, nodeModulesDir, libDir, hasNodeModules } = options;
   const useDist = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
-  // testDealBtn 在 testMode 或 manualTest 时保留, 生产/纯开发模式剔除
-  const keepTestDealBtn = testMode || manualTest;
 
   return async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
     let url = decodeURIComponent((req.url || '/').split('?')[0]);
@@ -171,16 +170,8 @@ export function createServeStatic(options: ServeStaticOptions) {
         return;
       }
       const ext = path.extname(filePath).toLowerCase();
-      // 非测试模式 (testMode 和 manualTest 都为 false) 剔除 game.html 中的 testDealBtn 按钮 + testScenarioSelect 下拉框
-      if (!keepTestDealBtn && filePath.endsWith('game.html')) {
-        data = Buffer.from(
-          data
-            .toString('utf8')
-            .replace(/\s*<button[^>]*id="testDealBtn"[^>]*>[\s\S]*?<\/button>\s*/g, '\n    ')
-            .replace(/\s*<select[^>]*id="testScenarioSelect"[^>]*>[\s\S]*?<\/select>\s*/g, '\n    '),
-          'utf8'
-        );
-      }
+      // 测试发牌 UI (testDealGroup) 不再在此剔除 — 已改为运行时由 constants.DBG
+      // (URL ?dbg=1 或 localStorage mj_dbg=1) 门控, 默认隐藏, 详见 main.ts 与 game.html。
       // 开发模式 (npm start) 统一三方库来源, 改写 importmap 指向 /node_modules/
       if (!useDist && filePath.endsWith('game.html') && hasNodeModules) {
         data = Buffer.from(

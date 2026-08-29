@@ -92,8 +92,10 @@ function startGameServerInDev() {
   };
 }
 
-// Vite 插件: 生产构建时从 game.html 剔除 testDealBtn 按钮 + testScenarioSelect 下拉框 + importmap
-// 防止生产 HTML 暴露测试 UI 给玩家
+// Vite 插件: 生产构建时从 game.html 剔除 importmap 脚本
+// (importmap 仅用于 npm start 非 Vite 模式, Vite 产物通过 alias 解析 three)
+// 注: 测试发牌 UI (testDealGroup) 不再在构建期剔除 — 已改为运行时由
+// constants.DBG (URL ?dbg=1) 门控, 默认隐藏, 详见 main.ts 与 game.html。
 function stripTestUiInBuild() {
   return {
     name: 'strip-test-ui',
@@ -101,10 +103,7 @@ function stripTestUiInBuild() {
       order: 'post',
       handler(html, ctx) {
         if (!ctx.bundle) return html; // 仅在 build 阶段处理
-        return html
-          .replace(/\s*<button[^>]*id="testDealBtn"[^>]*>[\s\S]*?<\/button>\s*/g, '\n  ')
-          .replace(/\s*<select[^>]*id="testScenarioSelect"[^>]*>[\s\S]*?<\/select>\s*/g, '\n  ')
-          .replace(/\s*<script\s+type="importmap"[^>]*>[\s\S]*?<\/script>\s*/g, '\n  ');
+        return html.replace(/\s*<script\s+type="importmap"[^>]*>[\s\S]*?<\/script>\s*/g, '\n  ');
       },
     },
   };

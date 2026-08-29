@@ -25,7 +25,8 @@ import {
 import { resetBoard, createStandTile, createStandTileBack, obtainTileObj, setEmissive, highlightLastDiscard } from '../board.ts';
 import { hideLoader, toast, renderPlayers, updateDiscardBtn, showClaimBar, hideClaimBar } from '../ui.ts';
 import { layFlatTile, meldAlong } from '../animation.ts';
-import { setWallStart } from '../scene.ts';
+import { setWallStart, setDealerMark } from '../scene.ts';
+import { ZH, phaseName } from '../i18n/zh.ts';
 import { buildWallMesh } from '../wall-ops.ts';
 import * as interaction from '../interaction.ts';
 import { yawQuat, restBody } from '../geo.ts';
@@ -81,7 +82,7 @@ function restoreClaimAndSelfOptions(m: any) {
     if (btns.length) {
       showClaimBar(btns, hints ? hints + ' · 可操作' : '可操作', 0);
     } else if (hints) {
-      showClaimBar([{ label: '继续', cls: 'pass', onClick: () => hideClaimBar() }], hints, 0);
+      showClaimBar([{ label: ZH.claimContinue, cls: 'pass', onClick: () => hideClaimBar() }], hints, 0);
     }
   }
 }
@@ -136,10 +137,10 @@ function restorePhase(m: any) {
   gameState.currentTurn = m.currentTurn;
   gameState.gameEnded = !!m.gameOver;
   gameState.myDealer = m.dealer === MY_SEAT;
+  setDealerMark(m.dealer); // 桌面庄家位标记
   // 注意: 不调 setPhaseUI, 它会关掉所有 UI, 我们手动恢复
   if (networkRefs.ui.statusText) {
-    networkRefs.ui.statusText.textContent =
-      ({ waiting: '等待', dice: '骰子', deal: '发牌', play: '出牌' } as Record<string, string>)[m.phase] || m.phase;
+    networkRefs.ui.statusText.textContent = phaseName(m.phase);
   }
 }
 
@@ -254,7 +255,7 @@ function restoreUI(m: any) {
       const curSeat = m.diceOrder[m.diceCursor];
       if (curSeat === MY_SEAT) {
         if (networkRefs.ui.diceCenter) networkRefs.ui.diceCenter.classList.add('show');
-        if (networkRefs.ui.diceSub) networkRefs.ui.diceSub!.textContent = '轮到你投骰子';
+        if (networkRefs.ui.diceSub) networkRefs.ui.diceSub!.textContent = ZH.diceSubYourTurn;
         if (networkRefs.ui.rollBtn) networkRefs.ui.rollBtn.disabled = false;
       } else {
         if (networkRefs.ui.diceCenter) networkRefs.ui.diceCenter.classList.remove('show');
@@ -270,16 +271,16 @@ function restoreUI(m: any) {
     }
   } else if (m.phase === 'play') {
     if (networkRefs.ui.turnText) {
-      networkRefs.ui.turnText.textContent = DIR_NAME[m.currentTurn] + (m.currentTurn === MY_SEAT ? '(你)' : '');
+      networkRefs.ui.turnText.textContent = DIR_NAME[m.currentTurn] + (m.currentTurn === MY_SEAT ? ZH.turnTagMe : '');
     }
     updateDiscardBtn();
     if (m.isMyTurn) {
-      toast(m.mustDiscardOnly ? '你已碰, 请出牌' : '轮到你出牌', 2000);
+      toast(m.mustDiscardOnly ? '你已碰, 请出牌' : ZH.toastYourTurn, 2000);
     }
   }
   if (m.gameOver) {
-    if (networkRefs.ui.winTitle) networkRefs.ui.winTitle.textContent = '本局已结束';
-    if (networkRefs.ui.winInfo) networkRefs.ui.winInfo.textContent = '等待再来一局';
+    if (networkRefs.ui.winTitle) networkRefs.ui.winTitle.textContent = ZH.winEndedTitle;
+    if (networkRefs.ui.winInfo) networkRefs.ui.winInfo.textContent = ZH.winEndedInfo;
     if (networkRefs.ui.winOverlay) networkRefs.ui.winOverlay.classList.add('show');
   }
 }

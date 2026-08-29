@@ -2,73 +2,120 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>雀局 · 大厅</title>
+<!-- 设计令牌 (深木+金): 与 game.html 共享, 引入方式见 tokens.css 头注释 -->
+<link rel="stylesheet" href="/src/theme/tokens.css" />
 <style>
-  :root{--bg:#14100c;--accent:#d4a04c;--fg:#f4ead8;--muted:#8a7c68;--panel:rgba(20,16,12,.65);}
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{height:100%;background:var(--bg);color:var(--fg);
     font-family:"PingFang SC","Microsoft YaHei",serif;
-    display:flex;align-items:center;justify-content:center;overflow:hidden}
-  .wrap{width:min(560px,92vw);text-align:center}
-  .ch{font-size:46px;font-weight:900;letter-spacing:.18em;
-    background:linear-gradient(180deg,#f4d999,#d4a04c 60%,#8a5e22);
+    display:flex;align-items:center;justify-content:center;overflow:hidden;
+    -webkit-font-smoothing:antialiased}
+  :focus-visible{outline:2px solid var(--gold);outline-offset:2px;border-radius:var(--r-sm)}
+  button{font-family:inherit}
+
+  /* 暖色氛围底: 中央微亮, 边缘沉入暗木色 */
+  .bgGlow{position:fixed;inset:0;pointer-events:none;z-index:0;
+    background:radial-gradient(ellipse 90% 70% at 50% 38%,
+      color-mix(in srgb,var(--gold) 6%,transparent) 0%,transparent 60%),
+      radial-gradient(ellipse 130% 100% at 50% 50%,transparent 55%,rgba(8,6,4,.6) 100%)}
+  .corner{position:fixed;width:60px;height:60px;
+    border:1px solid var(--border-strong);pointer-events:none;z-index:2}
+  .corner.tl{top:var(--sp-4);left:var(--sp-4);border-right:none;border-bottom:none}
+  .corner.tr{top:var(--sp-4);right:var(--sp-4);border-left:none;border-bottom:none}
+  .corner.bl{bottom:var(--sp-4);left:var(--sp-4);border-right:none;border-top:none}
+  .corner.br{bottom:var(--sp-4);right:var(--sp-4);border-left:none;border-top:none}
+
+  .wrap{width:min(520px,92vw);text-align:center;position:relative;z-index:1}
+  .ch{font-size:var(--fs-hero);font-weight:900;letter-spacing:.18em;text-indent:.18em;
+    background:linear-gradient(180deg,#f4d999,var(--gold) 60%,var(--gold-deep));
     -webkit-background-clip:text;background-clip:text;color:transparent;
-    text-shadow:0 2px 24px rgba(212,160,76,.25);margin-bottom:6px}
-  .en{font-size:11px;letter-spacing:.4em;color:var(--muted);margin-bottom:36px;font-family:"Times New Roman",serif}
-  .card{background:var(--panel);backdrop-filter:blur(14px);
-    border:1px solid rgba(212,160,76,.18);border-radius:16px;padding:28px}
-  .lbl{font-size:11px;letter-spacing:.3em;color:var(--accent);margin-bottom:12px}
-  input{width:100%;padding:13px 16px;font-size:15px;font-family:inherit;
-    background:rgba(255,255,255,.04);border:1px solid rgba(212,160,76,.25);
-    border-radius:8px;color:var(--fg);outline:none;text-align:center;letter-spacing:.1em}
-  input:focus{border-color:var(--accent);background:rgba(212,160,76,.08)}
-  .seats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
-  .seat{padding:16px 10px;border:1px solid rgba(212,160,76,.2);
-    border-radius:10px;cursor:pointer;transition:.2s}
-  .seat:hover{border-color:var(--accent);background:rgba(212,160,76,.1)}
+    text-shadow:0 2px 24px rgba(212,160,76,.25);margin-bottom:var(--sp-1)}
+  .en{font-size:var(--fs-tiny);letter-spacing:.4em;color:var(--fg-dim);
+    margin-bottom:var(--sp-6);font-family:"Times New Roman",serif}
+
+  .card{background:var(--surface);backdrop-filter:blur(var(--blur));
+    border:1px solid var(--border);border-radius:var(--r-lg);
+    padding:var(--sp-5);box-shadow:var(--shadow-pop)}
+  .lbl{font-size:var(--fs-tiny);letter-spacing:.3em;color:var(--gold);
+    margin-bottom:var(--sp-3);text-align:left}
+  input{width:100%;min-height:48px;padding:var(--sp-3) var(--sp-4);font-size:var(--fs-h3);
+    font-family:inherit;background:rgba(255,255,255,.04);
+    border:1px solid color-mix(in srgb,var(--gold) 25%,transparent);
+    border-radius:var(--r-md);color:var(--fg);outline:none;text-align:center;letter-spacing:.1em;
+    transition:border-color .2s,background .2s}
+  input:focus{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 8%,transparent)}
+
+  .seats{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-3);margin-top:var(--sp-2)}
+  .seat{min-height:84px;padding:var(--sp-4) var(--sp-2);
+    border:1px solid color-mix(in srgb,var(--gold) 20%,transparent);
+    border-radius:var(--r-md);cursor:pointer;transition:.2s;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-1)}
+  .seat:hover{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 10%,transparent)}
   .seat.taken{opacity:.5;cursor:not-allowed}
-  .seat.me{border-color:var(--accent);background:rgba(212,160,76,.18)}
-  .seat .dir{font-size:22px;font-weight:700;color:var(--accent);margin-bottom:4px}
-  .seat .who{font-size:11px;color:var(--muted);letter-spacing:.1em;min-height:14px}
-  .btn{margin-top:20px;width:100%;padding:14px;font-size:13px;letter-spacing:.3em;
-    background:linear-gradient(180deg,rgba(212,160,76,.25),rgba(212,160,76,.12));
-    color:var(--fg);border:1px solid var(--accent);border-radius:8px;
-    cursor:pointer;font-family:inherit;transition:.2s}
-  .btn:hover{background:linear-gradient(180deg,rgba(212,160,76,.4),rgba(212,160,76,.2))}
-  .btn:disabled{opacity:.4;cursor:not-allowed}
-  .btn-ai{margin-top:10px;background:linear-gradient(180deg,rgba(78,154,90,.18),rgba(78,154,90,.08));
-    border-color:#6fa873;color:#f4ead8}
-  .btn-ai:hover:not(:disabled){background:linear-gradient(180deg,rgba(78,154,90,.32),rgba(78,154,90,.16))}
-  .sep{display:flex;align-items:center;margin:18px 0 12px;color:var(--muted);
-    font-size:10px;letter-spacing:.3em;font-family:"Times New Roman",serif}
-  .sep::before,.sep::after{content:"";flex:1;height:1px;background:rgba(212,160,76,.18)}
-  .sep::before{margin-right:14px}.sep::after{margin-left:14px}
-  .tip{margin-top:14px;font-size:11px;color:var(--muted);letter-spacing:.15em;line-height:1.8}
-  .corner{position:fixed;width:60px;height:60px;border:1px solid rgba(212,160,76,.25);pointer-events:none}
-  .corner.tl{top:16px;left:16px;border-right:none;border-bottom:none}
-  .corner.tr{top:16px;right:16px;border-left:none;border-bottom:none}
-  .corner.bl{bottom:16px;left:16px;border-right:none;border-top:none}
-  .corner.br{bottom:16px;right:16px;border-left:none;border-top:none}
-  .ipnote{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);
-    font-size:10px;color:var(--muted);letter-spacing:.2em}
+  .seat.me{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 18%,transparent);
+    box-shadow:0 0 16px color-mix(in srgb,var(--gold) 20%,transparent)}
+  .seat .dir{font-size:var(--fs-h1);font-weight:700;color:var(--gold)}
+  .seat .who{font-size:var(--fs-caption);color:var(--fg-muted);letter-spacing:.1em;
+    min-width:14px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  .btn{margin-top:var(--sp-5);width:100%;min-height:48px;padding:var(--sp-3);
+    font-size:var(--fs-body);font-weight:600;letter-spacing:.3em;text-indent:.3em;
+    background:linear-gradient(180deg,color-mix(in srgb,var(--gold) 28%,transparent),
+      color-mix(in srgb,var(--gold) 12%,transparent));
+    color:var(--fg);border:1px solid var(--gold);border-radius:var(--r-md);
+    cursor:pointer;transition:.2s}
+  .btn:hover:not(:disabled){background:linear-gradient(180deg,
+    color-mix(in srgb,var(--gold) 44%,transparent),color-mix(in srgb,var(--gold) 22%,transparent));
+    transform:translateY(-1px)}
+  .btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+  .btn-ai{margin-top:var(--sp-3);
+    background:linear-gradient(180deg,color-mix(in srgb,var(--success) 20%,transparent),
+      color-mix(in srgb,var(--success) 8%,transparent));
+    border-color:var(--success);color:var(--fg)}
+  .btn-ai:hover:not(:disabled){background:linear-gradient(180deg,
+    color-mix(in srgb,var(--success) 34%,transparent),color-mix(in srgb,var(--success) 16%,transparent))}
+
+  .sep{display:flex;align-items:center;margin:var(--sp-5) 0 var(--sp-3);color:var(--fg-muted);
+    font-size:var(--fs-tiny);letter-spacing:.3em;font-family:"Times New Roman",serif}
+  .sep::before,.sep::after{content:"";flex:1;height:1px;background:var(--border)}
+  .sep::before{margin-right:var(--sp-4)}.sep::after{margin-left:var(--sp-4)}
+
+  .tip{margin-top:var(--sp-4);font-size:var(--fs-caption);color:var(--fg-muted);
+    letter-spacing:.12em;line-height:1.8;min-height:2.8em}
+  .ipnote{position:fixed;bottom:calc(var(--sp-3) + env(safe-area-inset-bottom,0px));
+    left:50%;transform:translateX(-50%);
+    font-size:var(--fs-tiny);color:var(--fg-dim);letter-spacing:.2em;z-index:1}
+
+  @media (prefers-reduced-motion: reduce){
+    .btn,.seat{transition:none}
+  }
+  @media(max-width:720px){
+    .ch{font-size:var(--fs-display)}
+    .card{padding:var(--sp-4)}
+    .seat{min-height:76px}
+    .corner{width:44px;height:44px}
+  }
 </style>
 </head>
 <body>
-  <div class="corner tl"></div><div class="corner tr"></div>
-  <div class="corner bl"></div><div class="corner br"></div>
+  <div class="bgGlow" aria-hidden="true"></div>
+  <div class="corner tl" aria-hidden="true"></div><div class="corner tr" aria-hidden="true"></div>
+  <div class="corner bl" aria-hidden="true"></div><div class="corner br" aria-hidden="true"></div>
   <div class="wrap">
-    <div class="ch">雀　局</div>
-    <div class="en">M A H J O N G &nbsp;·&nbsp; L A N &nbsp;·&nbsp; LOBBY</div>
+    <div class="ch" data-i18n="lobbyBrandCh">雀　局</div>
+    <div class="en" data-i18n="lobbyBrandEn">M A H J O N G &nbsp;·&nbsp; L A N &nbsp;·&nbsp; LOBBY</div>
     <div class="card">
-      <div class="lbl">输入你的名字</div>
-      <input id="name" maxlength="12" placeholder="你的名字" value="" />
-      <div class="lbl" style="margin-top:22px">选择座位（联机）</div>
-      <div class="seats" id="seats"></div>
-      <button class="btn" id="go" disabled>进　入　牌　桌</button>
-      <div class="sep">SINGLE&nbsp;·&nbsp;PLAYER</div>
-      <button class="btn btn-ai" id="goAi" disabled>单人对战 · 与 3 AI 对局</button>
-      <div class="tip" id="tip">输入名字后, 可选联机座位或单人对战</div>
+      <div class="lbl" data-i18n="lobbyNameLabel">输入你的名字</div>
+      <input id="name" maxlength="12" placeholder="你的名字" value="" autocomplete="off"
+        aria-label="你的名字" data-i18n-ph="lobbyNamePh" />
+      <div class="lbl" style="margin-top:var(--sp-5)" data-i18n="lobbySeatLabel">选择座位（联机）</div>
+      <div class="seats" id="seats" role="group" aria-label="选择座位"></div>
+      <button class="btn" id="go" disabled data-i18n="lobbyBtnGo">进　入　牌　桌</button>
+      <div class="sep" data-i18n="lobbySepSp">SINGLE&nbsp;·&nbsp;PLAYER</div>
+      <button class="btn btn-ai" id="goAi" disabled data-i18n="lobbyBtnAi">单人对战 · 与 3 AI 对局</button>
+      <div class="tip" id="tip" aria-live="polite" data-i18n="lobbyTip">输入名字后, 可选联机座位或单人对战</div>
     </div>
   </div>
   <div class="ipnote" id="ipnote"></div>

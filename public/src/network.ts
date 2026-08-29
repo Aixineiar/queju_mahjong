@@ -8,6 +8,7 @@
 // ------------------------------------------------------------
 import { networkRefs } from './state/network-refs.ts';
 import { MSG } from './constants.ts';
+import { ZH } from './i18n/zh.ts';
 import { handleServer } from './handlers/index.ts';
 import { toast } from './ui.ts';
 import { LocalEngine } from './single-player/engine.ts';
@@ -155,7 +156,7 @@ function connect() {
   networkRefs.ws.onopen = () => {
     retryDelay = 1000;
     intentionalClose = false;
-    if (networkRefs.ui.loaderText) networkRefs.ui.loaderText.textContent = '等待其他玩家...';
+    if (networkRefs.ui.loaderText) networkRefs.ui.loaderText.textContent = ZH.loaderWaiting;
     const params = new URLSearchParams(location.search);
     const seat = parseInt(params.get('seat') ?? '-1', 10);
     const name = decodeURIComponent(params.get('name') || '玩家');
@@ -206,11 +207,11 @@ function connect() {
     // 主动关闭 (1000, 'page unload'): 不重连, 避免无谓重连
     // 被动关闭 (1006, 1001, etc.): 启动指数退避重连
     if (intentionalClose || ev.code === 1000) {
-      if (networkRefs.ui.statusText) networkRefs.ui.statusText.textContent = '已断开';
+      if (networkRefs.ui.statusText) networkRefs.ui.statusText.textContent = ZH.statusDisconnected;
       return;
     }
     const retryInSec = Math.round(retryDelay / 1000);
-    updateReconnectUI('已断开, 重连中', retryInSec);
+    updateReconnectUI(ZH.statusReconnecting, retryInSec);
     toast(`与服务器断开, ${retryInSec}秒后重连`, 3000);
     reconnectTimerId = setTimeout(connect, retryDelay);
     retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY);
@@ -260,7 +261,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && reconnectTimerId) {
     // 页面隐藏: 重连定时器保留但提示用户
     if (networkRefs.ui.loaderText) {
-      networkRefs.ui.loaderText.textContent = '页面后台, 暂停重连 (回到页面自动恢复)';
+      networkRefs.ui.loaderText.textContent = ZH.loaderPaused;
     }
   }
 });

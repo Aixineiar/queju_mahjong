@@ -28,6 +28,8 @@ export interface SceneRefs {
   seatPivot: THREE.Group | null;
   table: TableRefs | null;
   lights: LightsRefs | null;
+  /** 庄家位标记 (buildSeatMarks 创建, setDealerMark 定位/显隐) */
+  dealerMark: THREE.Group | null;
   diceMeshes: THREE.Mesh[];
   diceBodies: CANNON.Body[];
   wallGroup: THREE.Group | null;
@@ -55,6 +57,7 @@ export const sceneRefs: SceneRefs = {
   seatPivot: null,
   table: null, // { feltMat }
   lights: null, // { key, fill, rim, spot, amb }
+  dealerMark: null,
 
   // === 骰子 ===
   diceMeshes: [],

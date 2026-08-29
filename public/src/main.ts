@@ -1,4 +1,3 @@
-declare const __DEV__: boolean;
 // ============================================================
 // main.ts — 主入口
 // ============================================================
@@ -8,7 +7,8 @@ import { handState } from './state/hand-state.ts';
 import { interactionState } from './state/interaction-state.ts';
 import { networkRefs } from './state/network-refs.ts';
 import { sceneRefs } from './state/scene-refs.ts';
-import { MY_SEAT, MY_NAME, MSG, tileSortKey } from './constants.ts';
+import { MY_SEAT, MY_NAME, MSG, tileSortKey, DBG } from './constants.ts';
+import { ZH, applyI18n } from './i18n/zh.ts';
 import { initScene, buildWalls } from './scene.ts';
 import * as interaction from './interaction.ts';
 import * as board from './board.ts';
@@ -77,7 +77,7 @@ function bindButtons() {
     handState.myHand.sort((a: any, b: any) => tileSortKey(a) - tileSortKey(b));
     interaction.recomputeSlots();
     interaction.relayoutHand(true);
-    toast('已整理', 1000);
+    toast(ZH.toastSorted, 1000);
   });
 
   // 投骰子
@@ -94,46 +94,60 @@ function bindButtons() {
     send({ type: MSG.START_DEAL });
   });
 
-  // 测试发牌 (仅开发模式绑定; 生产模式 testDealBtn 由服务端构建时剔除)
-  // P3-1 修复: 统一以 __DEV__ 作为唯一控制源; 服务端仍然剔除此按钮作后端兑底
-  const testDealBtn = document.getElementById('testDealBtn') as any;
-  const testScenarioSelect = document.getElementById('testScenarioSelect') as any;
-  if (!__DEV__) {
-    // 非开发模式一律隐藏测试发牌 UI, 避免与服务端剔除逻辑双路径漂移
-    if (testDealBtn) testDealBtn.style.display = 'none';
-    if (testScenarioSelect) testScenarioSelect.style.display = 'none';
-  } else if (testDealBtn) {
-    testDealBtn.addEventListener('click', () => {
-      if (!gameState.myDealer) return;
-      networkRefs.ui.dealBtn!.disabled = true;
-      networkRefs.ui.dealCenter!.classList.remove('show');
-      const scenario = testScenarioSelect ? testScenarioSelect.value : 'default';
-      send({ type: MSG.TEST_DEAL, scenario });
-    });
+  // 测试发牌 UI: 默认隐藏 (game.html 中 #testDealGroup 带 hidden 属性),
+  // 仅调试模式 (constants.DBG: URL ?dbg=1 或 localStorage mj_dbg=1) 时显示。
+  // 统一由客户端 DBG 门控, 服务端/构建期不再剔除, 避免双路径漂移。
+  const testDealGroup = document.getElementById('testDealGroup');
+  if (testDealGroup) testDealGroup.hidden = !DBG;
+  if (DBG) {
+    const testDealBtn = document.getElementById('testDealBtn') as any;
+    const testScenarioSelect = document.getElementById('testScenarioSelect') as any;
+    if (testDealBtn) {
+      testDealBtn.addEventListener('click', () => {
+        if (!gameState.myDealer) return;
+        networkRefs.ui.dealBtn!.disabled = true;
+        networkRefs.ui.dealCenter!.classList.remove('show');
+        const scenario = testScenarioSelect ? testScenarioSelect.value : 'default';
+        send({ type: MSG.TEST_DEAL, scenario });
+      });
+    }
   }
 
   // 打出按钮
   networkRefs.ui.discardBtn!.addEventListener('click', () => {
     if (gameState.currentTurn !== MY_SEAT) {
-      toast('不是你的回合', 1200);
+      toast(ZH.toastNotYourTurn, 1200);
       return;
     }
     if (!interactionState.selected || !handState.myHand.includes(interactionState.selected)) {
-      toast('请先点选一张手牌', 1500);
+      toast(ZH.toastSelectFirst, 1500);
       return;
     }
     board.finalizeThrow(interactionState.selected);
   });
 
+  // 设置抽屉开合 (左下角拉手)
+  const drawer = document.getElementById('settingsDrawer');
+  const drawerTab = document.getElementById('settingsToggleBtn');
+  if (drawer && drawerTab) {
+    drawerTab.addEventListener('click', () => {
+      const open = drawer.classList.toggle('open');
+      drawerTab.setAttribute('aria-expanded', String(open));
+    });
+  }
+
   // P2-8 自动理牌开关 (默认开); P2-1 动画速度 1x/2x 开关
   const asb = networkRefs.ui.autoSortBtn;
   if (asb) {
-    const syncAuto = () => asb.classList.toggle('active', autoSortEnabled());
+    const syncAuto = () => {
+      asb.classList.toggle('active', autoSortEnabled());
+      asb.setAttribute('aria-pressed', String(autoSortEnabled()));
+    };
     syncAuto();
     asb.addEventListener('click', () => {
       const on = toggleAutoSort();
       syncAuto();
-      toast(on ? '自动理牌已开启' : '自动理牌已关闭', 900);
+      toast(on ? ZH.toastAutoSortOn : ZH.toastAutoSortOff, 900);
     });
   }
   const spb = networkRefs.ui.speedBtn;
@@ -260,6 +274,8 @@ function main() {
     location.href = 'index.html';
     return;
   }
+  // i18n: 应用 [data-i18n] 文案 (当前仅 zh, 为多语言预留)
+  applyI18n();
   collectUIElements();
   initScene();
   bindButtons();

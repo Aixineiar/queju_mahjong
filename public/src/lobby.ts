@@ -1,6 +1,11 @@
 // ============================================================
 // lobby.ts — 房间预览页面 (选座 / 单人对战入口)
 // ============================================================
+import { ZH, applyI18n } from './i18n/zh.ts';
+
+// i18n: 应用 index.html 中 [data-i18n] 文案
+applyI18n();
+
 const EL_SEAT_NAME = ['南', '西', '北', '东'];
 let mySeat = -1;
 interface SeatInfo {
@@ -38,7 +43,7 @@ function renderSeats(): void {
     dirDiv.textContent = EL_SEAT_NAME[i];
     const whoDiv = document.createElement('div');
     whoDiv.className = 'who';
-    whoDiv.textContent = taken ? s!.name! : '空 位';
+    whoDiv.textContent = taken ? s!.name! : ZH.emptySeat;
     el.appendChild(dirDiv);
     el.appendChild(whoDiv);
     el.onclick = () => {
@@ -59,7 +64,7 @@ function updateGo(): void {
   (document.getElementById('goAi') as HTMLButtonElement).disabled = !okSingle;
   const tipEl = document.getElementById('tip') as HTMLElement;
   if (!name) {
-    tipEl.textContent = '输入名字后, 可选联机座位或单人对战';
+    tipEl.textContent = ZH.lobbyTip;
   } else if (mySeat >= 0 && !roomSeats[mySeat]?.name) {
     tipEl.textContent = `联机: 将以「${name}」坐在${EL_SEAT_NAME[mySeat]}位`;
   } else {

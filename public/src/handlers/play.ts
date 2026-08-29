@@ -9,6 +9,7 @@ import type { ServerMsg } from './index.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { interactionState } from '../state/interaction-state.ts';
 import { MY_SEAT, DIR_NAME, STAND_TILE_Y, CFG, EMISSIVE, handTrack, discardCell, tileSortKey } from '../constants.ts';
+import { ZH } from '../i18n/zh.ts';
 import {
   createStandTile,
   createStandTileBack,
@@ -101,14 +102,14 @@ function onDrawBc(m: ServerMsg) {
       interaction.relayoutHand(true, obj);
       const along = handState.handSlotPos[i];
       flyTileTo(obj, along, tr.rotY, () => {
-        toast('摸到一张牌', 1000);
+        toast(ZH.toastDrawn, 1000);
       });
     } else {
       const n0 = handState.myHand.length;
       const along = (n0 - (n0 - 1) / 2) * sp;
       handState.myHand.push(obj);
       flyTileTo(obj, along, tr.rotY, () => {
-        toast('摸到一张牌', 1000);
+        toast(ZH.toastDrawn, 1000);
       });
     }
     updateDiscardBtn();
@@ -147,7 +148,7 @@ function onSelfOptions(m: ServerMsg) {
   if (!btns.length) {
     // 无可操作但有听牌提示: 仍展示提示条 (仅一个"继续"按钮)
     if (hints) {
-      showClaimBar([{ label: '继续', cls: 'pass', onClick: () => hideClaimBar() }], hints, 0);
+      showClaimBar([{ label: ZH.claimContinue, cls: 'pass', onClick: () => hideClaimBar() }], hints, 0);
     }
     return;
   }

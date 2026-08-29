@@ -32,7 +32,13 @@ import { emit, EV } from './events.ts';
 import { send as wsSend } from './network.ts';
 import { makeTileBody, yawQuat } from './geo.ts';
 import { generateWallPositions, generateWallBackPositions, generateQuadrantGridPositions } from './wall-positions.ts';
-import { dissolveWallToMeshes, resetWallToCanonical } from './wall-ops.ts';
+import {
+  dissolveWallToMeshes,
+  resetWallToCanonical,
+  startWallPrebuild,
+  cancelWallPrebuild,
+  recycleWallMeshes,
+} from './wall-ops.ts';
 
 // re-export 拆分后的函数, 保持外部调用方兼容
 export { generateWallPositions, generateWallBackPositions, generateQuadrantGridPositions };
@@ -208,11 +214,14 @@ function obtainTileObj(seat: any, tv: any, isBack: any) {
 // animate=false 时直接清理 (首次进入/重连)
 // 设计约束 — 重整动画与发牌消息可能竞态 (发牌在 finalize 之前到达):
 //   (1) everything/wallPositions/timers 存到模块级 _resetAnimState,
-//       forceCompleteResetAnim 真正执行 finalize (立即把所有 mesh 吸附到 wallPositions),
-//       避免发牌从旧数组/空数组的位置飞出 (虚空发牌);
+//       forceCompleteResetAnim 真正执行 finalize (先把所有 mesh 吸附到最终牌墙位姿,
+//       再轻量替换), 避免发牌从旧数组/空数组的位置飞出 (虚空发牌),
+//       也避免中途删牌跳变 (提前强杀零跳变);
 //   (2) wallPositions 始终用 136 张标准布局, 不根据 N 截断 (避免牌墙缺牌);
-//   (3) 多余的手牌/弃牌/副露 mesh 在 finalize 时 kill 释放, 不混入新牌墙
-let _resetAnimState: any = null; // { everything, wallPositions, timers, finalized, onComplete }
+//   (3) 多余的手牌/弃牌/副露 mesh 在 finalize 时 kill 释放, 不混入新牌墙;
+//   (4) 阶段2 启动时 startWallPrebuild 分帧预构建新牌墙 (records+合并几何),
+//       finalize 命中时零重建替换; 未完成则回退同步重建 (见 wall-ops.ts)
+let _resetAnimState: any = null; // { everything, wallPositions, assignments, timers, prebuild, finalized, onComplete }
 
 // 就近原则匹配 — 贪心算法为每张牌找最近的牌墙位置
 // 返回 assignments: [{ obj, wallPos, gridPos, dist }]
@@ -353,46 +362,88 @@ function resetBoard(animate = false, onComplete?: any) {
   // 记录动画状态, 供 forceCompleteResetAnim 使用
   const timers: any[] = [];
   // finalize 用 assignments 的 wallPos 信息组装牌墙(无缝衔接)
-  _resetAnimState = { everything, wallPositions, assignments, timers, finalized: false, onComplete };
+  _resetAnimState = { everything, wallPositions, assignments, timers, prebuild: null, finalized: false, onComplete };
 
-  // 优化动画参数 — 更快更流畅
-  const PHASE1_STEP = 8; // 每张牌启动间隔 8ms(原 12ms, 加快 33%)
-  const PHASE1_FLY = 500; // 飞行时长 500ms(原 600ms, 加快 17%)
-  const PHASE2_STEP = 6; // 阶段2启动间隔 6ms(原 10ms, 加快 40%)
-  const PHASE2_FLY = 400; // 阶段2飞行时长 400ms(原 500ms, 加快 20%)
+  // 分波错峰参数 — 按"目标方位"分 4 波依次起飞, 波内保持就近排序:
+  // 相比全局均匀错峰 (原 8ms/6ms 混杂), 分波产生明确的方位流水感
+  const PHASE1_WAVE_GAP = 160; // 阶段1波间隔
+  const PHASE1_STEP = 16; // 阶段1波内启动步长
+  const PHASE1_FLY = 520; // 阶段1飞行时长 (与 animation/wall-anims.flyToGrid 一致)
+  const PHASE2_WAVE_GAP = 160; // 阶段2波间隔
+  const PHASE2_STEP = 12; // 阶段2波内启动步长
+  const PHASE2_FLY = 440; // 阶段2飞行时长 (与 animation/wall-anims.flyFromGridToWall 一致)
 
-  // === 阶段1: 所有牌按就近顺序飞到天上矩阵 ===
-  for (let k = 0; k < phase1Order.length; k++) {
-    const idx = phase1Order[k];
-    const assign = assignments[idx];
-    if (!assign || !assign.gridPos) continue;
-    timers.push(
-      setTimeout(() => {
-        if (_resetAnimState && !_resetAnimState.finalized) {
-          flyToGrid(assign.obj, assign.gridPos);
-        }
-      }, k * PHASE1_STEP)
-    );
+  // 象限分组: quad 0..3 (东/南/西/北), 阶段1按 gridPos、阶段2按 wallPos 计算方位
+  const quadOf = (p: { x: number; z: number }) =>
+    Math.floor(((Math.atan2(p.z, p.x) + Math.PI / 4 + 2 * Math.PI) % (2 * Math.PI)) / (Math.PI / 2));
+
+  // 阶段1分波: 按 gridPos 方位 (波内保持现有"距离近的先飞"排序)
+  const phase1Waves: number[][] = [[], [], [], []];
+  for (const idx of phase1Order) {
+    const a = assignments[idx];
+    if (!a || !a.gridPos) continue;
+    phase1Waves[quadOf(a.gridPos)].push(idx);
   }
 
-  const phase1Time = phase1Order.length * PHASE1_STEP + PHASE1_FLY;
+  // === 阶段1: 按方位分波飞到天上矩阵 (波序固定 0→3) ===
+  // 精确计算: 逐牌记录 startTime, phase1Time = max(startTime) + FLY
+  let phase1Time = 0;
+  for (let w = 0; w < 4; w++) {
+    const wave = phase1Waves[w];
+    for (let k = 0; k < wave.length; k++) {
+      const assign = assignments[wave[k]];
+      if (!assign || !assign.gridPos) continue;
+      const start = w * PHASE1_WAVE_GAP + k * PHASE1_STEP;
+      phase1Time = Math.max(phase1Time, start + PHASE1_FLY);
+      timers.push(
+        setTimeout(() => {
+          if (_resetAnimState && !_resetAnimState.finalized) {
+            flyToGrid(assign.obj, assign.gridPos);
+          }
+        }, start)
+      );
+    }
+  }
+
+  // 阶段2分波: 按 wallPos 方位 (波内保持现有"距离近的先落"排序)
+  const phase2Waves: number[][] = [[], [], [], []];
+  for (const idx of phase2Order) {
+    const a = assignments[idx];
+    if (!a || !a.wallPos) continue;
+    phase2Waves[quadOf(a.wallPos)].push(idx);
+  }
+  // 精确计算: phase2Time = max(波起点 + 波内序号×步长) + FLY
+  let phase2Time = 0;
+  for (let w = 0; w < 4; w++) {
+    const wave = phase2Waves[w];
+    for (let k = 0; k < wave.length; k++) {
+      phase2Time = Math.max(phase2Time, w * PHASE2_WAVE_GAP + k * PHASE2_STEP + PHASE2_FLY);
+    }
+  }
+
   timers.push(
     setTimeout(() => {
       if (!_resetAnimState || _resetAnimState.finalized) return;
-      // === 阶段2: 所有牌按就近顺序从矩阵飞到牌墙位置 ===
-      for (let k = 0; k < phase2Order.length; k++) {
-        const idx = phase2Order[k];
-        const assign = assignments[idx];
-        if (!assign || !assign.wallPos) continue;
-        timers.push(
-          setTimeout(() => {
-            if (_resetAnimState && !_resetAnimState.finalized) {
-              flyFromGridToWall(assign.obj, assign.wallPos);
-            }
-          }, k * PHASE2_STEP)
-        );
+      // 阶段2启动: 同时开始分帧预构建新牌墙 (records+合并几何), 供 finalize 零成本采用
+      // (若上一轮竞态残留未消费的 prebuild, 先取消避免泄漏)
+      if (_resetAnimState.prebuild) cancelWallPrebuild(_resetAnimState.prebuild);
+      _resetAnimState.prebuild = startWallPrebuild();
+      // === 阶段2: 按方位分波从矩阵飞到牌墙位置 (波序固定 0→3) ===
+      for (let w = 0; w < 4; w++) {
+        const wave = phase2Waves[w];
+        for (let k = 0; k < wave.length; k++) {
+          const assign = assignments[wave[k]];
+          if (!assign || !assign.wallPos) continue;
+          const start = w * PHASE2_WAVE_GAP + k * PHASE2_STEP;
+          timers.push(
+            setTimeout(() => {
+              if (_resetAnimState && !_resetAnimState.finalized) {
+                flyFromGridToWall(assign.obj, assign.wallPos);
+              }
+            }, start)
+          );
+        }
       }
-      const phase2Time = phase2Order.length * PHASE2_STEP + PHASE2_FLY;
       timers.push(
         setTimeout(() => {
           if (_resetAnimState && !_resetAnimState.finalized) {
@@ -403,16 +454,18 @@ function resetBoard(animate = false, onComplete?: any) {
     }, phase1Time)
   );
 
-  const totalTime = phase1Time + phase2Order.length * PHASE2_STEP + PHASE2_FLY + 100;
+  const totalTime = phase1Time + phase2Time + 100;
   gameState.boardAnimEndTime = Date.now() + totalTime;
 }
 
 // finalize 逻辑 — 用 assignments 的 wallPos 信息组装牌墙(无缝衔接)
 // 飞回动画完成后, mesh 已在 wallPos 位置, finalize 直接把它们收编为新 wallGroup
 // 不 kill 不替换, 实现真正的无缝过渡(无闪烁)
+// P2 优化: 吸附到终末位姿 → 轻量替换 (飞行期间预构建的 geometry) → 延迟分批销毁,
+// finalize 同帧只剩 O(136) 次引用操作, 不再有单帧 20-50ms 的重建阻塞
 function _finalizeResetAnim() {
   if (!_resetAnimState) return;
-  const { assignments, onComplete } = _resetAnimState;
+  const { assignments, onComplete, prebuild } = _resetAnimState;
   _resetAnimState.finalized = true;
 
   // 取消所有未触发的 timers
@@ -425,22 +478,37 @@ function _finalizeResetAnim() {
 
   const FULL_WALL_COUNT = CFG.wall.perSide * CFG.wall.layers * 4; // 136
 
+  // 延迟分批 dispose 队列 (手牌/弃牌/副露 mesh, 已脱离场景, 见下方分批调度)
+  const lateDispose: THREE.Mesh[] = [];
+
   // 检查是否有足够的 assignment(至少 136 个)用于组装完整牌墙
   const validAssignments = assignments.filter((a: any) => a && a.wallPos && a.obj && a.obj.mesh);
   if (validAssignments.length >= FULL_WALL_COUNT) {
-    // P1-3 修复: 已飞的 mesh 已落在 wallPos 位置, finalize 时统一释放这些独立 mesh
-    // (不再逐张收编为 wallGroup 子节点; 改由 resetWallToCanonical 重建合并 mesh,
-    //  与 mesh 释放同一帧替换, 视觉无缝过渡)
+    // 墙牌 mesh (dissolve 来源) 回收入池复用; 其余 (手牌/弃牌/副露) 延迟分批 dispose
+    const flyingWallSet = new Set<any>(gameState._flyingWallMeshes ?? []);
+    const recycled: THREE.Mesh[] = [];
+    // 吸附用终末姿态 (与 flyFromGridToWall 终点一致): yawQuat(rotY)·Rx(π/2)
+    const flatQ = new THREE.Quaternion().setFromAxisAngle(_X_AXIS, Math.PI / 2);
+    const snapQ = new THREE.Quaternion();
     for (const assign of validAssignments) {
       const obj = assign.obj;
+      const wp = assign.wallPos;
+      // 先把 mesh/body 吸附到最终牌墙位姿 — 即使被竞态强杀 (发牌提前到达) 中途触发
+      // finalize, 删牌替换也发生在终末位姿上, 杜绝"中途删牌跳变"
+      snapQ.copy(yawQuat(wp.rotY)).multiply(flatQ);
+      obj.mesh.position.set(wp.x, wp.y, wp.z);
+      obj.mesh.quaternion.copy(snapQ);
       if (obj.body) {
+        obj.body.position.set(wp.x, wp.y, wp.z);
+        obj.body.quaternion.set(snapQ.x, snapQ.y, snapQ.z, snapQ.w);
         world.removeBody(obj.body);
         obj.body = null;
       }
       if (obj.mesh.parent) obj.mesh.parent.remove(obj.mesh);
-      // 释放独立 mesh 持有的 faceMat/sideMat (geometry 共享于 TileFactory.geo, 不 dispose)
-      disposeMeshMaterials(obj.mesh);
+      if (flyingWallSet.has(obj.mesh)) recycled.push(obj.mesh);
+      else lateDispose.push(obj.mesh);
     }
+    recycleWallMeshes(recycled);
 
     // 清理 handState/discardTiles/meldGroups
     handState.myHand.length = 0;
@@ -449,17 +517,29 @@ function _finalizeResetAnim() {
     for (const s of [0, 1, 2, 3]) handState.meldGroups[s] = [];
     gameState._flyingWallMeshes = null;
 
-    // 重建 canonical records + 合并 mesh
-    resetWallToCanonical();
+    // 重建 canonical records + 合并 mesh:
+    // prebuild 命中 (飞行期间已分帧构建完成) 时零重建直接采用, 未完成则回退同步重建
+    resetWallToCanonical(prebuild);
     gameState.gameEnded = false;
     if (networkRefs.ui.winOverlay) networkRefs.ui.winOverlay.classList.remove('show');
   } else {
     // 异常情况: assignment 不足 136, fallback 到 doResetBoard + buildWalls
+    if (prebuild) cancelWallPrebuild(prebuild);
     doResetBoard();
     emit(EV.BOARD_RESET);
     gameState._flyingWallMeshes = null;
     gameState.gameEnded = false;
     if (networkRefs.ui.winOverlay) networkRefs.ui.winOverlay.classList.remove('show');
+  }
+
+  // 延迟分批 dispose 手牌/弃牌/副露 mesh 的独立材质 (3 批 × 0/30/60ms):
+  // 这些 mesh 已脱离场景, 延迟销毁无视觉影响, 消除单帧百余次 dispose 的 GC 尖峰
+  const batch = Math.ceil(lateDispose.length / 3);
+  for (let i = 0; i < 3 && i * batch < lateDispose.length; i++) {
+    const part = lateDispose.slice(i * batch, (i + 1) * batch);
+    setTimeout(() => {
+      for (const m of part) disposeMeshMaterials(m);
+    }, i * 30);
   }
 
   // 清理状态
@@ -474,6 +554,7 @@ function _finalizeResetAnim() {
 
 // 强制同步完成重整动画 — 真正执行 finalize, 而非只清空 boardAnimEndTime,
 // 防止发牌在 finalize 之前到达时从旧牌墙位置飞出 (虚空发牌)
+// finalize 内部先把所有 mesh 吸附到最终牌墙位姿再轻量替换, 提前强杀也零跳变
 function forceCompleteResetAnim() {
   if (_resetAnimState && !_resetAnimState.finalized) {
     _finalizeResetAnim();
@@ -530,10 +611,8 @@ function doResetBoard() {
   }
   // 不 kill 会导致孤儿 mesh 残留, 新建墙叠在老墙上, 视觉上"牌墙不同步"
   if (gameState._flyingWallMeshes) {
-    for (const m of gameState._flyingWallMeshes) {
-      if (m && m.parent) m.parent.remove(m);
-      disposeMeshMaterials(m as THREE.Mesh);
-    }
+    // 墙牌 mesh 入池复用 (dissolve 来源, 材质/几何共享于 TileFactory, 无需 dispose)
+    recycleWallMeshes(gameState._flyingWallMeshes);
     gameState._flyingWallMeshes = null;
   }
   if (interactionState.discardArrow) interactionState.discardArrow.visible = false;

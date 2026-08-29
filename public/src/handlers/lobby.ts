@@ -7,6 +7,7 @@
 import { gameState } from '../state/game-state.ts';
 import { networkRefs } from '../state/network-refs.ts';
 import { DIR_NAME } from '../constants.ts';
+import { ZH } from '../i18n/zh.ts';
 import type { ServerMsg } from './index.ts';
 import { toast, showError, handleServerError, renderPlayers, hideLoader } from '../ui.ts';
 
@@ -40,7 +41,7 @@ function onRoomState(m: ServerMsg): void {
   }
   renderPlayers();
   if (m.seats.every((s: RoomSeat) => s && s.name && !s.disconnected)) {
-    if (networkRefs.ui.loaderText) networkRefs.ui.loaderText.textContent = '准备开始...';
+    if (networkRefs.ui.loaderText) networkRefs.ui.loaderText.textContent = ZH.loaderReady;
   }
 }
 

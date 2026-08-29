@@ -1,7 +1,8 @@
 // ============================================================
 // ui.ts — DOM UI (toast / showError / renderPlayers / claimBar / loader)
 // ============================================================
-import { DIR_NAME, PHASE, CFG } from './constants.ts';
+import { DIR_NAME, PHASE, CFG, TURN_TIMEOUT_MS } from './constants.ts';
+import { ZH, phaseName } from './i18n/zh.ts';
 import { gameState } from './state/game-state.ts';
 import { handState, myTotalTiles } from './state/hand-state.ts';
 import { interactionState } from './state/interaction-state.ts';
@@ -21,7 +22,7 @@ function toast(msg: any, dur = 1600) {
 function showError(title: any, msg: any) {
   const { errorOverlay, errorTitle, errorMsg } = networkRefs.ui;
   if (!errorOverlay) return;
-  errorTitle.textContent = title || '出错了';
+  errorTitle.textContent = title || ZH.errorTitle;
   errorMsg.textContent = msg || '';
   errorOverlay.classList.add('show');
 }
@@ -36,7 +37,7 @@ function handleServerError(msg: any) {
     return;
   }
   if (severe.test(msg)) {
-    showError('出错了', msg);
+    showError(ZH.errorTitle, msg);
     return;
   }
   toast(msg, 2000);
@@ -62,17 +63,23 @@ function renderPlayers() {
     dirSpan.className = 'dir';
     dirSpan.textContent = DIR_NAME[s];
     nm.appendChild(dirSpan);
-    nm.appendChild(document.createTextNode(p.name || '空位'));
+    if (s === gameState.dealerSeat) {
+      const dealer = document.createElement('span');
+      dealer.className = 'dealer';
+      dealer.textContent = ZH.dealerTag;
+      nm.appendChild(dealer);
+    }
+    nm.appendChild(document.createTextNode(p.name || ZH.emptySeat));
     if (p.disconnected) {
       const disc = document.createElement('span');
       disc.className = 'me';
-      disc.style.color = '#ff9a8a';
-      disc.textContent = '(断线)';
+      disc.style.color = 'var(--danger-text)';
+      disc.textContent = ZH.disconnectedTag;
       nm.appendChild(disc);
     } else if (isMe) {
       const me = document.createElement('span');
       me.className = 'me';
-      me.textContent = '(你)';
+      me.textContent = ZH.meTag;
       nm.appendChild(me);
     }
     row.appendChild(nm);
@@ -95,10 +102,11 @@ function renderPlayers() {
 function setPhaseUI(p: any) {
   gameState.phase = p;
   const { statusText, diceCenter, dealCenter, discardBtn } = networkRefs.ui;
-  statusText!.textContent = ({ waiting: '等待', dice: '骰子', deal: '发牌', play: '出牌' } as any)[p] || p;
+  statusText!.textContent = phaseName(p);
   if (diceCenter) diceCenter.classList.remove('show');
   if (p !== PHASE.DEAL && dealCenter) dealCenter.classList.remove('show');
   if (p !== PHASE.PLAY && discardBtn) discardBtn.disabled = true;
+  if (p !== PHASE.PLAY) stopTurnCountdown();
 }
 
 // 更新"打出"按钮状态
@@ -117,7 +125,13 @@ function updateDiscardBtn() {
 
 // ============ Claim Bar ============
 let claimTimer: any = null;
-const CLAIM_LABEL = { pong: '碰', kong: '杠', ckong: '暗杠', addKong: '续杠', win: '胡' };
+const CLAIM_LABEL = {
+  pong: ZH.claimPong,
+  kong: ZH.claimKong,
+  ckong: ZH.claimCkong,
+  addKong: ZH.claimAddKong,
+  win: ZH.claimWin,
+};
 
 function hideClaimBar() {
   const { claimBar, claimBtns } = networkRefs.ui;
@@ -154,6 +168,46 @@ function showClaimBar(buttons: any, subText: any, deadline: any) {
   updateLeft();
   if (claimTimer) clearInterval(claimTimer);
   claimTimer = setInterval(updateLeft, 250);
+}
+
+// ============ 回合倒计时 (仅本玩家回合) ============
+// 从收到 TURN_CHANGE / PHASE.PLAY 起本地倒数 TURN_TIMEOUT_MS (与服务端超时同源),
+// 误差即网络延迟; 重连恢复不启动 — 服务端已流逝时间未知, 宁缺勿错
+let countdownTimer: any = null;
+const COUNTDOWN_LOW_MS = 10 * 1000; // 最后 10s 转警示色脉动
+
+function startTurnCountdown() {
+  const wrap = document.getElementById('countdownWrap');
+  const text = document.getElementById('countdownText');
+  const bar = document.getElementById('countdownBar');
+  if (!wrap || !text || !bar) return;
+  stopTurnCountdown();
+  const deadline = Date.now() + TURN_TIMEOUT_MS;
+  wrap.classList.add('show');
+  wrap.setAttribute('aria-hidden', 'false');
+  const update = () => {
+    const left = Math.max(0, deadline - Date.now());
+    text.textContent = `${ZH.countdownLabel} ${Math.ceil(left / 1000)}s`;
+    bar.style.width = `${(left / TURN_TIMEOUT_MS) * 100}%`;
+    const low = left <= COUNTDOWN_LOW_MS;
+    bar.classList.toggle('low', low);
+    wrap.classList.toggle('low', low);
+    if (left <= 0) stopTurnCountdown();
+  };
+  update();
+  countdownTimer = setInterval(update, 250);
+}
+
+function stopTurnCountdown() {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  const wrap = document.getElementById('countdownWrap');
+  if (wrap) {
+    wrap.classList.remove('show', 'low');
+    wrap.setAttribute('aria-hidden', 'true');
+  }
 }
 
 // ============ Loader ============
@@ -206,4 +260,6 @@ export {
   showClaimBar,
   CLAIM_LABEL,
   hideLoader,
+  startTurnCountdown,
+  stopTurnCountdown,
 };

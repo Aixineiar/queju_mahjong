@@ -1,0 +1,56 @@
+/* ============================================================
+   theme/tokens.css — 设计令牌 (深木 + 金 主题)
+   ============================================================
+   game.html / index.html 通过 <link rel="stylesheet"> 共享。
+   引入方式与两种运行模式兼容:
+     - Vite dev/build: root=public, /src/theme/tokens.css 会作为
+       HTML 入口的样式依赖被打包 (build 产物为哈希外链)
+     - npm start (server/static.ts): 按扩展名 .css 直接静态服务
+   约定: 界面颜色/字号/间距/圆角一律引用令牌; 透明度衍生色用
+   color-mix() 或 rgba 变体, 禁止散落硬编码。
+   ------------------------------------------------------------ */
+:root {
+  /* ---- 颜色 ---- */
+  --bg: #14100c;
+  --surface: rgba(20, 16, 12, 0.72);
+  --surface-solid: #1c1712;
+  --border: rgba(212, 160, 76, 0.18);
+  --border-strong: rgba(212, 160, 76, 0.45);
+  --gold: #d4a04c;
+  --gold-strong: #ffe9a0;
+  --gold-deep: #8a5e22;
+  --fg: #f4ead8;
+  --fg-muted: #9a8d7d;
+  --fg-dim: #8a7c68;
+  --danger: #c8473a;
+  --danger-text: #ff9a8a;
+  --success: #6fa873;
+  --warn: #e0a832;
+
+  /* ---- 字号 ---- */
+  --fs-hero: 48px; /* 胡牌标题 */
+  --fs-display: 34px; /* 品牌 */
+  --fs-h1: 22px;
+  --fs-h2: 18px; /* 认领/骰子/发牌按钮 */
+  --fs-h3: 16px;
+  --fs-body: 13px;
+  --fs-caption: 11px;
+  --fs-tiny: 10px;
+
+  /* ---- 间距 ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  /* ---- 圆角 ---- */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 16px;
+
+  /* ---- 阴影 / 模糊 ---- */
+  --shadow-pop: 0 8px 32px rgba(0, 0, 0, 0.5);
+  --blur: 14px;
+}

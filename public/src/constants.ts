@@ -88,6 +88,10 @@ const CFG: CFG = {
   },
 };
 
+// 出牌回合超时 (客户端倒计时 UI 用): 与 server/scheduler.ts TIMING.turnTimeout 同源 (60s)。
+// 权威判定在服务端, 客户端仅作提示, 误差 = 消息网络延迟
+export const TURN_TIMEOUT_MS = 60 * 1000;
+
 // 派生常量
 const GROUND_Y = CFG.table.feltHeight;
 const HALF_W = CFG.tile.w / 2;

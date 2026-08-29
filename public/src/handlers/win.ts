@@ -16,8 +16,9 @@ import { sceneRefs } from '../state/scene-refs.ts';
 import { interactionState } from '../state/interaction-state.ts';
 import { networkRefs } from '../state/network-refs.ts';
 import { DIR_NAME, MSG, MY_SEAT, STAND_TILE_Y, CFG, EMISSIVE, handTrack, alongToWorld } from '../constants.ts';
+import { ZH } from '../i18n/zh.ts';
 import { createStandTile, setEmissive } from '../board.ts';
-import { hideClaimBar, renderPlayers } from '../ui.ts';
+import { hideClaimBar, renderPlayers, stopTurnCountdown } from '../ui.ts';
 import { tipOverTile } from '../animation.ts';
 import { world } from '../physics.ts';
 import { send } from '../network.ts';
@@ -51,6 +52,7 @@ interface _RestartProgressMsg {
 
 function onWinBc(m: ServerMsg): void {
   hideClaimBar();
+  stopTurnCountdown(); // 本局结束, 停止回合倒计时
   gameState.gameEnded = true;
   gameState.winnerSeat = m.seat;
 
@@ -115,10 +117,10 @@ function onWinBc(m: ServerMsg): void {
 
   // 3. 显示胡牌弹窗 (2 秒后自动关闭, 不挡视线)
   // 流局处理 (seat=-1 + draw=true) — 显示"流局"提示, 不高亮赢家; 同时展示番数明细
-  if (networkRefs.ui.winTitle) networkRefs.ui.winTitle.textContent = m.draw ? '流 局' : m.selfDraw ? '自 摸' : '胡 牌';
+  if (networkRefs.ui.winTitle) networkRefs.ui.winTitle.textContent = m.draw ? ZH.winDraw : m.selfDraw ? ZH.winSelfDraw : ZH.winTitle;
   if (networkRefs.ui.winInfo) {
     if (m.draw) {
-      networkRefs.ui.winInfo.textContent = '牌墙已空, 无人胡牌';
+      networkRefs.ui.winInfo.textContent = ZH.winInfoDraw;
     } else {
       const who = m.seat === MY_SEAT ? '你' : DIR_NAME[m.seat];
       let info =
@@ -162,14 +164,14 @@ function showRestartFloat(): void {
     const info = document.getElementById('restartFloatInfo');
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '再 来 一 局';
+      btn.textContent = ZH.btnRestart;
       btn.onclick = () => {
         send({ type: MSG.RESTART });
         btn.disabled = true;
-        btn.textContent = '已 准 备';
+        btn.textContent = ZH.btnReady;
       };
     }
-    if (info) info.textContent = '已准备 0/4';
+    if (info) info.textContent = ZH.restartInfo;
   }
 }
 
@@ -185,7 +187,7 @@ function onRestartProgress(m: ServerMsg): void {
     const btn = document.getElementById('restartFloatBtn') as HTMLButtonElement | null;
     if (btn) {
       btn.disabled = true;
-      btn.textContent = '已 准 备';
+      btn.textContent = ZH.btnReady;
     }
   }
   // 全员准备后隐藏浮动按钮
