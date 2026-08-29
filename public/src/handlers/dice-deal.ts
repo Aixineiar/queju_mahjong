@@ -27,7 +27,7 @@ import * as interaction from '../interaction.ts';
 
 function onPhase(m: ServerMsg) {
   setPhaseUI(m.phase);
-  // P2-4 修复: 牌墙余量同步显示 (PHASE.DICE/DEAL/PLAY 各阶段刷新, PLAY 时由 TURN_CHANGE 推送)
+  // 牌墙余量同步显示 (PHASE.DICE/DEAL/PLAY 各阶段刷新, PLAY 时由 TURN_CHANGE 推送)
   if (networkRefs.ui.wallCount) {
     networkRefs.ui.wallCount.textContent =
       m.phase === PHASE.PLAY && typeof (m as any).wallRemaining === 'number'
@@ -183,7 +183,7 @@ function onDealEnd(_m?: ServerMsg) {
 function onTurnChange(m: ServerMsg) {
   gameState.currentTurn = m.seat;
   gameState.lastDiscardBy = m.lastDiscardBy;
-  // P2-4 修复: TURN_CHANGE 广播附带 wallRemaining, 实时刷新顶栏余牌计数
+  // TURN_CHANGE 广播附带 wallRemaining, 实时刷新顶栏余牌计数
   if (networkRefs.ui.wallCount && typeof (m as any).wallRemaining === 'number') {
     networkRefs.ui.wallCount.textContent = String((m as any).wallRemaining);
   }

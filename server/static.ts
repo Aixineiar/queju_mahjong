@@ -118,7 +118,7 @@ export function createServeStatic(options: ServeStaticOptions) {
 
     const segments = url.split('/').filter(Boolean);
     let root: string, rest: string[];
-    // P3-fix: /lib/*.ts 路由优先级最高 — 浏览器加载 engine.ts 时会 fetch
+    // /lib/*.ts 路由优先级最高 — 浏览器加载 engine.ts 时会 fetch
     // '/lib/mahjong.ts' (vite build 不打包跨 root 的 import)。这里从项目根 lib/
     // 读取并走 transpileTs。该路由必须独立于 useDist 判断 (prod 模式 useDist=true
     // 但 dist/ 下没有 lib/ 目录)。

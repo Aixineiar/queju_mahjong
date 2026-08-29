@@ -10,7 +10,7 @@ export const TIMING = {
   diceAnim: 1700, // 骰子动画时长
   claimWindow: 8000, // 认领窗口超时
   reconnect: 30 * 1000, // 重连窗口
-  // P2-1 修复: 发牌与回合节奏从「17.7s 发牌 + 2.5s 停顿」提速到「7.5s 发牌 + 0.95s 停顿」,
+  // 发牌与回合节奏从「17.7s 发牌 + 2.5s 停顿」提速到「7.5s 发牌 + 0.95s 停顿」,
   // 配合客户端 1x/2x 动画速度开关, 高速牌局不再拖沓; 值变更已在 client CFG.anim.dealFly 同步
   turnDelay: 950, // advanceTurn 默认延时 (弃牌抛物线落桌 + 短停观察)
   dealStep: 55, // 发牌每张间隔 55ms (原 130ms, 提速 58%)

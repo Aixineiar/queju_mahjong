@@ -6,8 +6,8 @@
 // cannon-es 同名的轻量实现, 让 scene/board/animation 代码保持
 // "物理引擎"式的读写姿势, 同时避免引入 ~200KB 的真物理库。
 //
-// P1-4 修复: 移除了历史遗留的 buildTablePhysics 静态碰撞体 + 摩擦/弹性
-// ContactMaterial 配置 (world.step 为 no-op, 这些参数对渲染与动画零影响)。
+// 不提供桌面碰撞体与 ContactMaterial 配置: world.step 是 no-op,
+// 这类参数对渲染与动画没有任何影响。
 // 本模块只保留牌/骰子动画所需的 transform 容器 API; 若未来需要真实动力学
 // (骰子滚落/弃牌碰撞), 把本模块的 import 换回 cannon-es 即可, 调用方无需修改。
 // ------------------------------------------------------------

@@ -5,11 +5,8 @@
 // 客户端代码采用渐进式类型策略: 多数模块已带完整类型,
 // 个别遗留模块内部仍用宽泛的 any, 此 .d.ts 保证 IDE 智能提示可用.
 //
-// C6/C7 清理: 原文件包含 17 个 declare module 块 (13 个空块 + 4 个签名过时),
-// 实际模块 (board/scene/ui/network/interaction/animation/events 等) 均已迁移为
-// 完整 TypeScript, 空块反而把这些模块降级为 any, 过时签名误导 IDE。全部删除,
-// 让 TS 直接使用真实模块类型。Animation 接口的 8 个旧字段 (start/duration/from/
-// to/fromQuat/toQuat/onDone/arc/spin) 同步删除 — 当前动画系统只用 body/t0/update/dead。
+// 本文件不含 declare module 块: 各模块已是完整的 TypeScript, 再声明空模块
+// 只会把它们降级为 any, 过时签名还会误导 IDE。让 TS 直接使用真实模块类型。
 // ------------------------------------------------------------
 
 // === Three.js / cannon-es 简化引用类型 ===

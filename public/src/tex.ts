@@ -18,14 +18,14 @@ const ATLAS_H = ATLAS_ROWS * TILE_H; // 1536
 // 高清牌面素材图集 (由 scripts/bake-tile-atlas.py 从矢量麻将素材烘焙)
 // 布局与本文件一致: 行0 萬 / 行1 筒 / 行2 条 / 行3 字牌
 // 用 import.meta.url 解析, 兼容 Vite 构建与 server.ts 原样静态服务两种模式
-// P2-9 修复: 牌面图集由 PNG 转 WebP, 同尺寸体积约 -60%, 弱网首屏显著提速
+// 牌面图集由 PNG 转 WebP, 同尺寸体积约 -60%, 弱网首屏显著提速
 const ATLAS_IMAGE_URL = new URL('../assets/tiles-atlas.webp', import.meta.url).href;
 
 // 牌 key → atlas 索引(行 * 9 + 列)
 // 行 0: wan 1-9 (索引 0-8)
 // 行 1: tong 1-9 (索引 9-17)
 // 行 2: tiao 1-9 (索引 18-26)
-// 行 3: feng 東南西北中發白 (索引 27-32), 33-35 留空
+// 行 3: feng 東南西北中發白 (索引 27-33), 34-35 留空
 function tileKeyToAtlasIndex(type: any, value: any) {
   if (type === 'wan') return value - 1; // 0-8
   if (type === 'tong') return 9 + (value - 1); // 9-17
@@ -33,11 +33,11 @@ function tileKeyToAtlasIndex(type: any, value: any) {
   if (type === 'feng') {
     const order = ['東', '南', '西', '北', '中', '發', '白'];
     const idx = 27 + order.indexOf(value); // 27-33
-    // P3-6 修复: 未知字牌 (不在 order 中, indexOf 返回 -1 → idx=26 越界回退万9) 改为显式错误
+    // 未知字牌 (不在 order 中, indexOf 返回 -1 → idx=26 越界回退万9) 改为显式错误
     if (order.indexOf(value) < 0) console.error('[tex] 未知字牌类型, 回退显示为白板:', value);
     return idx < 27 ? 33 : idx; // 异常时回退到 33 (白) 而非静默映射万1
   }
-  // P3-6 修复: 完全未知的花色 (非 wan/tong/tiao/feng) 记错误日志, 不再静默回退为万1
+  // 完全未知的花色 (非 wan/tong/tiao/feng) 记错误日志, 不再静默回退为万1
   console.error('[tex] 未知牌型, 回退显示为一万:', type, value);
   return 0;
 }

@@ -59,7 +59,7 @@ function restoreLastDiscard(m: any) {
   if (m.lastDiscardId != null) {
     gameState.lastDiscardId = m.lastDiscardId;
     gameState.lastDiscardBy = m.lastDiscardBy >= 0 ? m.lastDiscardBy : -1;
-    // M3 修复: 旧注释声称「highlightLastDiscard 已在 restoreDiscards 中被 tossDiscard
+    // 旧注释声称「highlightLastDiscard 已在 restoreDiscards 中被 tossDiscard
     // 隐式触发」是错的 — restoreDiscards 直接 set position, 不调 tossDiscard 也不调
     // highlightLastDiscard。重连后必须显式调 highlightLastDiscard() 才能恢复弃牌箭头 +
     // emissive 高亮, 否则要等下一次 TURN_CHANGE 才生效。
@@ -105,8 +105,8 @@ function restoreWallConsumption(m: any) {
   // 牌墙尾消耗(杠后摸牌) — 服务端 backCursor 是从 deck.length-1 递减的索引, 转成消耗数
   const backConsumed = m.wallBackCursor != null ? (m.wallTotal != null ? m.wallTotal - 1 - m.wallBackCursor : 0) : 0;
 
-  // 标记前 frontConsumed 张 wallRecords 为 taken (P1-3 修复: 不再逐张移除 mesh,
-  // 而是统一标记后调用 buildWallMesh 重建合并几何)
+  // 标记前 frontConsumed 张 wallRecords 为 taken: 统一标记后一次性重建
+  // 合并几何, 不逐张移除 mesh
   // setWallStart 已重排 wallRecords 并跳过了 diceMin*2 张(标记为 taken, wallCursor = diceMin*2)
   // 服务端 dealCursor 是从 0 开始的累计摸牌数, 额外标记 frontConsumed 张(不减去 alreadySkipped)
   const alreadySkipped = sceneRefs.wallCursor; // setWallStart 设置的 skipTiles = diceMin*2
@@ -126,7 +126,7 @@ function restoreWallConsumption(m: any) {
   }
   sceneRefs.wallBackCursor = backSkip;
 
-  // 重建合并 mesh (一次完成, 取代原本的逐张移除)
+  // 重建合并 mesh (一次完成)
   buildWallMesh();
 }
 
@@ -243,7 +243,7 @@ function restoreDiscards(m: any) {
 
 // 子函数 7: 按阶段恢复 UI
 function restoreUI(m: any) {
-  // P2-4 修复: 重连后立即用权威游标推算牌墙余量并显示 (TURN_CHANGE 不会重发)
+  // 重连后立即用权威游标推算牌墙余量并显示 (TURN_CHANGE 不会重发)
   if (networkRefs.ui.wallCount && m.wallCursor != null && m.wallBackCursor != null && m.wallTotal != null) {
     const remaining = Math.max(0, m.wallBackCursor - m.wallCursor + 1);
     networkRefs.ui.wallCount.textContent = String(remaining);

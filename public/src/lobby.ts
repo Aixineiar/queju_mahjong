@@ -38,8 +38,8 @@ function renderSeats(focusSeat?: number): void {
   for (let i = 0; i < 4; i++) {
     const s = roomSeats[i];
     const taken = !!(s && s.name);
-    // 必须是真正的 <button>: 此前是 <div onclick>, 无法聚焦也无法用键盘激活,
-    // 等于键盘用户完全无法选座、进不了联机对局。
+    // 必须是真正的 <button>: 用 div + onclick 无法聚焦也无法用键盘激活,
+    // 键盘用户将完全无法选座, 进不了联机对局。
     const el = document.createElement('button');
     el.type = 'button';
     el.className = 'seat' + (taken ? ' taken' : '') + (i === mySeat ? ' me' : '');

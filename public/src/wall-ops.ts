@@ -1,5 +1,5 @@
 // ============================================================
-// wall-ops.ts — 牌墙合并 mesh 操作 (P1-3 修复的运行时层)
+// wall-ops.ts — 牌墙合并 mesh 操作 (运行时层)
 // ============================================================
 // 把牌墙 136 张牌合并为单条 BufferGeometry, DrawCall 从 136 降到 1。
 // 此模块独立于 scene.ts 与 board.ts, 避免二者相互 import 造成循环依赖。
@@ -27,18 +27,14 @@ export function wallTileMatrix(rec: WallRecord): THREE.Matrix4 {
 }
 
 // ============ 预分配合并几何 + 逐牌顶点缓存 ============
-// 关键观察: 每张牌的位姿是固定的 (canonical 136 个位置), 变的只是"哪些还没被取走"。
-//
-// 原实现每取一张牌就 clone 剩余牌的几何 → applyMatrix4 → mergeGeometries。实测
-// 单张牌重建平均 16.3ms —— 60fps 下整整一帧, 一局约 136 次就是 2.2 秒的纯几何
-// 开销, 是帧率尖峰的直接来源, 另外还伴随上 GB 级临时分配。
-//
-// 两步优化:
-//   1. 逐牌顶点数据只算一次 (位姿不变), 存进 WeakMap —— 每局重建 record 对象时
-//      旧缓存随对象一起被回收, 不需要手动失效逻辑;
-//   2. 合并几何按完整牌墙容量一次性预分配, 重建时把未取牌的数据 memcpy 进已有
-//      buffer, 再调整 groups / drawRange —— 零几何分配、零 clone。
-// 实测单张牌重建降到 0.33ms (约 50x), 输出与旧实现逐顶点完全一致。
+// 每张牌的位姿是固定的 (canonical 136 个位置), 变的只是"哪些还没被取走"。
+// 由此两点成立:
+//   1. 逐牌顶点数据只需算一次, 存进 WeakMap —— 每局重建 record 对象时旧缓存
+//      随对象一起被回收, 不需要手动失效逻辑;
+//   2. 合并几何可按完整牌墙容量一次性预分配, 重建时把未取牌的数据 memcpy 进
+//      已有 buffer, 再调整 groups / drawRange —— 零几何分配、零 clone。
+// 否则每取一张牌都要 clone 剩余牌的几何并重新 merge, 单帧开销足以掉帧,
+// 一局累计下来还会产生上 GB 级的临时分配。
 const WALL_CAPACITY = CFG.wall.perSide * CFG.wall.layers * 4; // 136
 
 interface TileVertices {
@@ -119,7 +115,7 @@ function tileVertices(baseGeo: THREE.BufferGeometry, rec: WallRecord): TileVerti
 
 // 基于未取的记录重建合并几何; 替换 sceneRefs.wallMesh.geometry
 //
-// 材质分组 (沿用 M1 方案 H): mergeGeometries(geos, true) 会把每个输入 geometry 整体
+// 材质分组: mergeGeometries(geos, true) 会把每个输入 geometry 整体
 // 作为 1 个 group, 不能保留 tile 内部的 6 个面分组。故手工按
 // 「tile i 的 group gi 绝对 start = i*VPT + grp.start」addGroup,
 // 让 materialIndex 0-5 正确映射到 TileFactory.backMats 6 材质数组:
@@ -239,7 +235,7 @@ export function dissolveWallToMeshes(): THREE.Mesh[] {
     _wallTileObj.rotateX(Math.PI / 2);
     _wallTileObj.updateMatrix();
     mesh.applyMatrix4(_wallTileObj.matrix);
-    // 关键修复: 恢复 matrixAutoUpdate, 否则矩阵被冻结 (matrix 不再从 position/quaternion 重算),
+    // 必须恢复 matrixAutoUpdate, 否则矩阵被冻结 (matrix 不再从 position/quaternion 重算),
     // tweenBody 改 mesh.position/quaternion 对墙牌无效 (墙牌从不飞天)
     mesh.matrixAutoUpdate = true;
     meshes.push(mesh);

@@ -28,7 +28,7 @@
  *   L. 重连窗口期内异名抢座
  *
  * 用法:
- *   NODE_ENV=test PORT=18080 node server.js &  # 启动测试服务器
+ *   NODE_ENV=test PORT=18080 node server.ts &  # 启动测试服务器
  *   PORT=18080 node scripts/e2e-accelerated.mjs
  */
 'use strict';

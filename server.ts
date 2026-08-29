@@ -72,7 +72,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const VENDOR_DIR = path.join(__dirname, 'vendor');
 const DIST_DIR = path.join(__dirname, 'dist');
 const NODE_MODULES_DIR = path.join(__dirname, 'node_modules');
-// P3-fix: 项目根 lib/ 目录 — 单人模式 engine.ts import '/lib/*.ts' 时,
+// 项目根 lib/ 目录 — 单人模式 engine.ts import '/lib/*.ts' 时,
 // server/static.ts 从此处读取并 esbuild 转译 (dev + prod 均生效)
 const LIB_DIR = path.join(__dirname, 'lib');
 const serveStaticHandler = createServeStatic({
@@ -180,7 +180,7 @@ let backCursor = 0; // 从尾取(杠后摸牌); 初始 deck.length-1
 let diceResults: Record<number, number[]> = {}; // seat -> [a,b]
 let diceCursor = 0; // DICE_ORDER 索引
 let dealer = -1; // 庄家 seat
-// P0-1 修复: 发牌序列幂等标志, 序列进行中拒绝重复进入, 防双击/竞态/重发双倍发牌
+// 发牌序列幂等标志, 序列进行中拒绝重复进入, 防双击/竞态/重发双倍发牌
 let dealing = false;
 let currentTurn = -1; // 当前出牌 seat
 let handCounts = [0, 0, 0, 0]; // 各家手牌张数(=hands[s].length, 用于广播 handIdx)
@@ -258,7 +258,7 @@ function broadcastRoom() {
   broadcast({ type: MSG.ROOM_STATE, seats: roomSeatList() });
 }
 
-// P2-4 修复: 牌墙剩余张数 (麻将客户端一级信息), 头尾游标交叉即 0
+// 牌墙剩余张数 (麻将客户端一级信息), 头尾游标交叉即 0
 function wallRemaining(): number {
   return Math.max(0, backCursor - dealCursor + 1);
 }
@@ -331,7 +331,7 @@ function clearAutoTimers() {
   clearDealTimer();
 }
 
-// P3-4 修复: 弃牌落点改由客户端按 idx 计算 (constants.ts/discardCell 单一布局源),
+// 弃牌落点改由客户端按 idx 计算 (constants.ts/discardCell 单一布局源),
 // 服务端不再需要 AUTO_DISCARD_POS 坐标常量 (已删除)
 
 function scheduleActionTimer(seat: number) {
@@ -350,7 +350,7 @@ function scheduleActionTimer(seat: number) {
     let pickIdx = hand.findIndex((t) => t.id === lastDrawnTileId[seat]);
     if (pickIdx < 0) pickIdx = Math.floor(Math.random() * hand.length);
     const tile = hand.splice(pickIdx, 1)[0];
-    // P3-4 修复: 弃牌坐标改由客户端按 idx 自行计算, 服务端只发 idx
+    // 弃牌坐标改由客户端按 idx 自行计算, 服务端只发 idx
     performDiscard(seat, tile, true);
   }, TIMING.turnTimeout);
 }
@@ -509,7 +509,7 @@ function runDealSequence(dealerSeat: number, test: boolean, scenario: string = '
 }
 
 function finishDeal(order: number[]) {
-  dealing = false; // P0-1: 释放幂等锁, 在所有发牌路径终点都需调用
+  dealing = false; // 释放幂等锁, 在所有发牌路径终点都需调用
   currentTurn = order[0]; // 庄家先出
   phase = PHASE.PLAY;
   broadcast({ type: MSG.DEAL_END });
@@ -557,7 +557,7 @@ interface SelfOptionsPayload {
 }
 
 function computeSelfOptions(seat: number): SelfOptionsPayload {
-  // P1-2 安全分步: 委托给纯函数 computeSelfOptionsPure, 不再直接读模块级 hands/melds
+  // 委托给纯函数 computeSelfOptionsPure, 不直接读模块级 hands/melds
   return computeSelfOptionsPure(hands[seat], melds[seat] as unknown as LibMeld[]);
 }
 
@@ -583,7 +583,7 @@ function advanceTurn(delay: number = TIMING.turnDelay) {
   currentTurn = next;
   tick(() => {
     if (gameOver || currentTurn !== next) return;
-    // P1-1 修复: 断线玩家不再跳过回合, 而是走与超时相同的代打路径
+    // 断线玩家不再跳过回合, 而是走与超时相同的代打路径
     // (drawForSeat 广播给其他在线玩家可见, scheduleActionTimer 60s 后代打出牌)
     // 这样断线玩家的手牌数随回合同步推进, 重连后状态一致
     if (!seats[next]) {
@@ -681,7 +681,7 @@ function handleDraw() {
     tenpai: tenpaiResults,
   });
   broadcastRoom();
-  // P2-7 修复: 流局结算后同样保存各家计分
+  // 流局结算后同样保存各家计分
   for (let i = 0; i < 4; i++) {
     if (seats[i]) saveStats(seats[i]!.name, seats[i]!.score, seats[i]!.consecutiveDealerWins);
   }
@@ -769,7 +769,7 @@ function resolveClaims() {
         scheduleActionTimer(pk.seat);
         return;
       }
-      // P2-6 修复: takeFromHand 失败 (状态污染 edge case) 时记错误并推进回合, 避免死局
+      // takeFromHand 失败 (状态污染 edge case) 时记错误并推进回合, 避免死局
       logger.error('game', '续杠裁决异常: 手牌未找到目标牌, 回退推进', { seat: pk.seat });
       advanceTurn();
       return;
@@ -845,7 +845,7 @@ function recordDiscard(seat: number, tile: Tile) {
 
 // 出牌落地 (DISCARD 处理器与超时自动代打共用)
 // tile 已从 hands[seat] 移除
-// P3-4 修复: 弃牌落点改由客户端按 idx 自行计算 (discardCell), 服务端只发 idx
+// 弃牌落点改由客户端按 idx 自行计算 (discardCell), 服务端只发 idx
 function performDiscard(seat: number, tile: Tile, auto: boolean) {
   handCounts[seat] = hands[seat].length;
   kongDrawSeat = -1;
@@ -892,7 +892,7 @@ function doWin(
   const isDealerWin = seat === dealer;
   let score: { fan: number; breakdown: Array<{ name: string; fan: number; reason: string }> } | null = null;
   let bonusFan = 0; // 连庄加成番数
-  let scoreError = false; // P2-2 修复: 算番异常时标记并按基准 1 番结算, 客户端显式提示
+  let scoreError = false; // 算番异常时标记并按基准 1 番结算, 客户端显式提示
   try {
     // 连庄加成: 庄家连续胡牌, 第 N+1 次额外 +N 番 (N=consecutiveDealerWins)
     if (isDealerWin && seats[seat] && seats[seat]!.consecutiveDealerWins > 0) {
@@ -980,7 +980,7 @@ function doWin(
   });
   // 胡牌后广播房间状态, 同步累计计分到所有客户端
   broadcastRoom();
-  // P2-7 修复: 胡牌结算后立即保存各家计分, 防止后续清座时丢失
+  // 胡牌结算后立即保存各家计分, 防止后续清座时丢失
   for (let i = 0; i < 4; i++) {
     if (seats[i]) saveStats(seats[i]!.name, seats[i]!.score, seats[i]!.consecutiveDealerWins);
   }
@@ -1303,7 +1303,7 @@ wss.on('connection', (ws, req) => {
         seats[seat]!.reconnectTimer = tick(() => {
           if (seats[seat] && !seats[seat]!.ws) {
             logger.info('ws', '重连超时, 清座 (大厅阶段)', { seat, name });
-            // P2-7 修复: 清座前保存累计计分/连庄计数, 同名玩家再入座时可恢复
+            // 清座前保存累计计分/连庄计数, 同名玩家再入座时可恢复
             if (seats[seat]) saveStats(name, seats[seat]!.score, seats[seat]!.consecutiveDealerWins);
             seats[seat] = null;
             restartReady.delete(seat);
@@ -1369,7 +1369,7 @@ function checkAllDisconnected() {
             if (seats[i] && seats[i]!.reconnectTimer) {
               clearTimeout(seats[i]!.reconnectTimer!);
             }
-            // P2-7 修复: 全员断线兜底前同样保存计分, 让玩家重新进入时可恢复
+            // 全员断线兜底前同样保存计分, 让玩家重新进入时可恢复
             if (seats[i]) saveStats(seats[i]!.name, seats[i]!.score, seats[i]!.consecutiveDealerWins);
             seats[i] = null;
           }
@@ -1395,7 +1395,7 @@ function checkAllDisconnected() {
 // 重置一局数据 (4 人到齐 / 再来一局 共用)
 function resetRoundState() {
   clearAutoTimers();
-  dealing = false; // P0-1: 重开新局时复位发牌锁
+  dealing = false; // 重开新局时复位发牌锁
   deck = buildDeck();
   dealCursor = 0;
   backCursor = deck.length - 1;
@@ -1534,7 +1534,7 @@ function joinNew(ws: WebSocket, want: number, incomingName: string) {
   }
   ws.mySeat = want;
   ws.myName = incomingName;
-  // P2-7 修复: 新占座时若同名玩家有上一次会话的累计计分/连庄计数, 恢复之
+  // 新占座时若同名玩家有上一次会话的累计计分/连庄计数, 恢复之
   const prevStats = loadStats(incomingName);
   seats[want] = {
     ws,
@@ -1667,7 +1667,7 @@ const HANDLERS: Record<string, (ws: WebSocket, m: Record<string, unknown>) => vo
       return;
     }
     const tile = hands[bySeat].splice(idx, 1)[0];
-    // P3-4 修复: 弃牌坐标不再由客户端发送 (单一布局源在 constants.ts/discardCell),
+    // 弃牌坐标不再由客户端发送 (单一布局源在 constants.ts/discardCell),
     // 服务端只验证合法性, 落点 idx 由 performDiscard 内部基于 discards[bySeat].length 计算
     performDiscard(bySeat, tile, false);
   },
@@ -1794,9 +1794,8 @@ process.on('uncaughtException', (err) => {
   logger.error('fatal', 'uncaughtException, 准备退出', { err: err.message, stack: err.stack });
   setTimeout(() => process.exit(1), 1000);
 });
-// unhandledRejection 不退出: 单个请求的异步异常不应该让整个服务器下线。
-// 历史上 static.ts 的 decodeURIComponent 就因为"一律 exit(1)"这条策略,
-// 把一条 GET /% 放大成了全服宕机。请求级异常应在各自 try/catch 内消化,
+// unhandledRejection 不退出: 单个请求的异步异常不应该让整个服务器下线
+// (一条畸形请求就能打挂全服)。请求级异常应在各自 try/catch 内消化,
 // 这里只记录并继续服务。真正状态损坏的同步异常仍由 uncaughtException 处理。
 process.on('unhandledRejection', (reason) => {
   logger.error('unhandledRejection', '已记录, 进程继续运行', {

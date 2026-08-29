@@ -21,8 +21,8 @@ function toast(msg: any, dur = 1600) {
 
 // ---- 原生 <dialog> 弹窗的统一开关 ----
 // 两个弹窗都改成了 <dialog> + showModal(): 焦点陷阱、Esc 关闭、背景 inert 全部由
-// 浏览器提供。此前它们是 <div role="dialog" aria-modal="true">, 这些行为一个都没有
-// —— aria-modal 是对辅助技术许下的承诺, 兑不了现反而比不加更糟。
+// 浏览器提供。aria-modal 是对辅助技术许下的承诺: 用 div 模拟却不做焦点陷阱、
+// Esc 与背景 inert, 兑不了现反而比不加这个属性更糟。
 // showModal() 重复调用会抛 InvalidStateError, 故先判断 open。
 export function showWinOverlay(): void {
   const d = networkRefs.ui.winOverlay;
@@ -161,13 +161,13 @@ function hideClaimBar() {
 }
 
 // ============ 胡牌弹窗: 自动关闭定时器 (必须可取消) ============
-// 历史缺陷: 这个定时器原本是 onWinBc 里的局部变量, 既不保存句柄也不 clear,
-// 而 dismissed 标志是每次调用新建的闭包。两个后果:
-//   1. 若 4 秒内新一局开始 (4 家都点了"再来一局"), 发牌流程会移除弹窗的 show 类,
-//      但那个待触发的定时器照样执行 —— "再来一局"浮层在新一局发牌途中重新弹出;
+// 定时器与重入保护必须是模块级的:
+//   1. 若 4 秒内新一局开始 (4 家都点了"再来一局"), 发牌流程会关闭弹窗, 但待
+//      触发的定时器照样执行 —— "再来一局"浮层会在新一局发牌途中重新弹出;
 //   2. onWinBc 重入时 (例如重连补发胡牌消息) 会叠加多个彼此独立的 click 监听,
 //      每个都会调用一次 showRestartFloat。
-// 因此定时器与重入保护都提到模块级, 并对外暴露 hideWinOverlay 作为唯一关闭入口。
+// 因此对外暴露 hideWinOverlay 作为唯一关闭入口: 只移除 open 状态不够,
+// 必须连定时器一起取消。
 //
 // 放在 ui.ts 而不是 handlers/win.ts: board.ts 与 dice-deal.ts 也要取消这个定时器,
 // 而 win.ts 依赖 board.ts (createStandTile/setEmissive), 反向依赖会形成循环。
@@ -301,7 +301,7 @@ function hideLoader() {
   if (loader) loader.classList.add('hide');
 }
 
-// ============ 设置: 自动理牌 / 速度 (P2-1 / P2-8 修复) ============
+// ============ 设置: 自动理牌 / 速度 ============
 // 自动理牌: 默认开, localStorage 'mj_autosort' !== '0' 时启用
 export function autoSortEnabled(): boolean {
   try { return localStorage.getItem('mj_autosort') !== '0'; } catch { return true; }
@@ -321,7 +321,7 @@ export function currentSpeed(): 1 | 2 {
 }
 export function applySpeed(mult: 1 | 2): void {
   if (!_baseAnimCaptured) {
-    for (const k of ['dealFly', 'discard', 'meld', 'rearrange', 'dice', 'diceTurn']) {
+    for (const k of ['dealFly', 'discard', 'meld', 'rearrange', 'dice', 'tipOver']) {
       _BASE_ANIM[k] = (CFG.anim as any)[k];
     }
     _baseAnimCaptured = true;

@@ -16,7 +16,7 @@ interface TileFactoryState {
   sideMat: THREE.MeshStandardMaterial | null;
   backMat: THREE.MeshStandardMaterial | null;
   /** 6 材质数组, 与 createBack 一致: 4 侧面纯白 + 顶/底雀纹。
-   *  wall-ops.ts 6 分组合并 mesh 复用此数组, 保证牌墙 4 侧面也是纯白 (M1 修复)。 */
+   *  wall-ops.ts 6 分组合并 mesh 复用此数组, 保证牌墙 4 侧面也是纯白 。 */
   backMats: THREE.Material[] | null;
   _atlasMat: THREE.CanvasTexture | null;
   init(): void;
@@ -26,8 +26,7 @@ interface TileFactoryState {
   dispose(): void;
 }
 
-// 三种面的材质参数。此前三者互相矛盾 (牌背 metalness 0.1 最亮、牌面 0.05 最哑),
-// 不合物理直觉。真实麻将牌是同一种材质 (骨/竹/树脂), 差异只来自抛光程度:
+// 三种面的材质参数。真实麻将牌是同一种材质 (骨/竹/树脂), 差异只来自抛光程度:
 // 正面印图案、打磨最细; 牌背次之; 侧面是切割面, 最粗糙。
 const FINISH = {
   face: { roughness: 0.28, metalness: 0.02 }, // 正面: 最光滑
@@ -36,15 +35,14 @@ const FINISH = {
 } as const;
 
 // 牌面材质缓存 — key 为 `${type}|${value}`, 共 34 种。
-// 此前每张牌都 new 一个 MeshStandardMaterial 并 clone 一次 atlas 纹理, 导致
-// 手牌/弃牌/副露每张 6 个 draw call 且完全无法合批。同一牌型共享材质后,
-// Three.js 才能按材质排序合批, 同时 GPU 上只存在 34 个材质而非上百个。
+// 同一牌型共享材质, Three.js 才能按材质排序合批; 若每张牌各建一个材质,
+// 手牌/弃牌/副露各产生 6 个 draw call 且完全无法合批。
 const _faceMatCache = new Map<string, THREE.MeshStandardMaterial>();
 
 // RoundedBoxGeometry 把 UV 0..1 铺满整张面, 包含倒角圆弧区。
 // 于是牌面素材里靠近边缘的装饰边框会被贴到圆弧上"折弯"—— 34 种牌面无一幸免。
-// 这里从几何体实测平面区的 UV 边界, 再把 atlas 单元格内容重映射到平面区,
-// 让边框落在平整面上。实测值随 geometry 参数变化, 因此运行时测量而非写死。
+// 这里从几何体量出平面区的 UV 边界, 再把 atlas 单元格内容重映射到平面区,
+// 让边框落在平整面上。该边界随 geometry 参数变化, 因此运行时测量而非写死。
 let _faceFlatUV: { u0: number; v0: number } | null = null;
 // 采样边距: 留一点余量, 避免双线性插值越界采到相邻 atlas 单元格 (串色)。
 const UV_SAMPLE_MARGIN = 0.004;
@@ -93,7 +91,7 @@ const TileFactory: TileFactoryState = {
       roughness: FINISH.back.roughness,
       metalness: FINISH.back.metalness,
     });
-    // M1 修复: 6 材质数组 (4 侧面 sideMat + 顶/底 backMat), 与 createBack 一致。
+    // 6 材质数组 (4 侧面 sideMat + 顶/底 backMat), 与 createBack 一致。
     // wall-ops.ts 的合并 mesh 复用此数组 — 牌墙 4 侧面也是纯白, 与手牌一致。
     // 顺序遵循 RoundedBoxGeometry (BoxGeometry) 默认 6 group: +X, -X, +Y, -Y, +Z, -Z
     this.backMats = [this.sideMat, this.sideMat, this.sideMat, this.sideMat, this.backMat, this.backMat];

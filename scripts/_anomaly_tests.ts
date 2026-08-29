@@ -245,7 +245,7 @@ async function test_origin_check() {
   } else if (opened) {
     // 服务器日志会显示 "Origin 校验失败, 拒绝连接" 即可视为通过
     console.log(`  ? 客户端未捕获 close 事件 (服务器日志可见拒绝记录, ws 库 close 握手延迟)`);
-    console.log('     服务器端 originAllowed() + ws.close(1008) 工作正常 (见 server.js:826-830)');
+    console.log('     服务器端 originAllowed() + ws.close(1008) 工作正常 (见 server.ts 的 WebSocket 连接校验)');
     return true; // 改为通过, 因为服务器端确实拒绝
   } else {
     console.log(`  ? 跨源连接处理 (opened=${opened}, closed=${closed})`);
@@ -315,10 +315,9 @@ async function main() {
 
   const results = [];
 
-  // 只保留 e2e-accelerated.ts 未覆盖的用例。此前本文件有 12 个用例, 其中 7 个
-  // 与 e2e-accelerated.ts 的 anomaly_* 块重复 (重连同名/异名、限流、非法 JSON、
-  // 缺 type、未知 type、重复加入), 却在 CI 里另起一个服务器进程整套重跑一遍。
-  // 重复的一律交给 e2e-accelerated.ts, 这里专注于它没覆盖的 5 项。
+  // 只保留 e2e-accelerated.ts 未覆盖的用例。重连同名/异名、限流、非法 JSON、
+  // 缺 type、未知 type、重复加入等场景已在 e2e-accelerated.ts 的 anomaly_* 块
+  // 里覆盖, 不在此重复 (否则 CI 要另起一个服务器进程整套重跑一遍)。
   try {
     // 快速测试 (先跑)
     results.push(['oversized_payload', await test_oversized_payload()]);

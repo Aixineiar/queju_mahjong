@@ -25,7 +25,7 @@ export function safeDecode(raw: string | null, fallback: string): string {
 }
 const MY_NAME = safeDecode(params.get('name'), '玩家');
 
-// P3-3 修复: 调试日志统一开关 (URL ?dbg=1 或 localStorage mj_dbg=1 启用, 默认关闭)
+// 调试日志统一开关 (URL ?dbg=1 或 localStorage mj_dbg=1 启用, 默认关闭)
 // 替代散落的 console.log 性能打点, 生产环境零输出
 export const DBG = (() => {
   try {
@@ -54,20 +54,17 @@ export const IS_MOBILE: boolean = (() => {
 
 // 主配置
 export interface CFGAnim {
-  deal: number;
-  dealFly: number;
+  // 时长 (ms)
+  dealFly: number; // 发牌飞行时长
   discard: number;
   meld: number;
   rearrange: number;
   dice: number;
-  diceTurn: number;
-  claimTimeout: number;
-  turnDelay: number;
-  // 可选的动画调优参数 (调用方用 `|| default` 兜底)
-  flyTilePeak?: number;
-  discardPeakAdd?: number;
-  tipOver?: number;
-  flyToFlatPeakAdd?: number;
+  tipOver: number;
+  // 弧线高度增量 (世界单位)
+  flyTilePeak: number; // 发牌抛物线峰值
+  discardPeakAdd: number; // 弃牌抛物线峰值
+  flyToFlatPeakAdd: number; // 飞向副露区抛物线峰值
 }
 export interface CFG {
   table: { outerSize: number; holeSize: number; feltHeight: number; woodHeight: number; rimWidth: number };
@@ -89,15 +86,16 @@ const CFG: CFG = {
   wall: { offset: 7.6, perSide: 17, layers: 2 },
   dice: { size: 0.45, trayBottomY: -0.77, glassY: 0.35 },
   anim: {
-    deal: 60, // 发牌每张间隔 60ms (客户端参考, 实际由服务器 dealStep 控制)
-    dealFly: 110, // 发牌飞行时长 110ms (P2-1 配合服务端 dealStep 55ms, 多张牌并行飞行, 视觉上更像真实连续发牌)
+    // 发牌飞行时长 110ms (配合服务端 dealStep 55ms, 多张牌并行飞行, 视觉上更像真实连续发牌)
+    dealFly: 110,
     discard: 460,
     meld: 460,
     rearrange: 200,
     dice: 1700,
-    diceTurn: 1200,
-    claimTimeout: 8000,
-    turnDelay: 950,
+    tipOver: 400,
+    flyTilePeak: 1.0,
+    discardPeakAdd: 3.0,
+    flyToFlatPeakAdd: 1.4,
   },
   spacing: {
     handGap: 0.02,

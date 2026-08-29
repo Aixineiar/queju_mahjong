@@ -32,10 +32,9 @@ import {
 } from '../claim-buttons.ts';
 
 function onDiscardBc(m: ServerMsg) {
-  // M2 修复: 记录弃牌起点 = AI 手牌末位坐标 (或 MY_SEAT 超时代打的手牌坐标)。
-  // 原实现直接把 obj 放到弃牌槽 placed.x/z, 导致 tossDiscard 退化为原地起跳
-  // (起点=终点 X/Z), 玩家看到 AI 出牌「突然出现在弃牌槽」。修复后 tossDiscard
-  // 真的从手牌位置飞到弃牌槽。
+  // 记录弃牌起点 = AI 手牌末位坐标 (或 MY_SEAT 超时代打的手牌坐标)。
+  // 起点必须取自手牌位置: 若直接把牌放到弃牌槽, tossDiscard 的起点等于终点,
+  // 动画退化为原地起跳, 看起来像牌"凭空出现"在弃牌槽里。
   let startX: number | null = null;
   let startZ: number | null = null;
   if (m.bySeat === MY_SEAT) {
@@ -63,7 +62,7 @@ function onDiscardBc(m: ServerMsg) {
     if (back!.body) world.removeBody(back!.body);
     relayoutOpp(m.bySeat);
   }
-  // P3-4 修复: 弃牌落点改由客户端按服务端下发的 idx 计算 (单一布局源 discardCell),
+  // 弃牌落点改由客户端按服务端下发的 idx 计算 (单一布局源 discardCell),
   // 兼容旧版本无 idx 字段时按当前弃牌数兜底
   const idx = typeof m.idx === 'number' ? m.idx : handState.discardTiles.filter((d: any) => d.bySeat === m.bySeat).length;
   const placed = discardCell(m.bySeat, idx);
@@ -92,7 +91,7 @@ function onDrawBc(m: ServerMsg) {
     sceneRefs.seatPivot!.add(obj.mesh);
     obj.body.position.set(startPos.x, startPos.y, startPos.z);
     const tr = handTrack(MY_SEAT);
-    // P2-8 修复: 自动理牌开关 (默认开) — 摸牌按 tileSortKey 插入手牌右侧位置, 触发让位动画
+    // 自动理牌开关 (默认开) — 摸牌按 tileSortKey 插入手牌右侧位置, 触发让位动画
     if (autoSortEnabled()) {
       const myKey = tileSortKey(obj as any);
       let i = 0;

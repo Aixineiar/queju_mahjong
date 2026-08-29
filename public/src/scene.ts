@@ -15,9 +15,6 @@ import { showDiceResult } from './animation/dice-anims.ts';
 import { generateWallPositions, generateWallBackPositions, type WallRecord } from './wall-positions.ts';
 import { buildWallMesh, takeWallRecord } from './wall-ops.ts';
 
-// C2 清理: 原 const _tmpQ = new THREE.Quaternion() 是 P1-4 删除 buildTablePhysics
-// 时遗留的孤儿对象, 0 引用, 删除。animation/core.ts:20 有同名独立 _tmpQ, 那边才在用。
-
 function setCam(dist: any, polarDeg: any, aziDeg: any) {
   const p = (polarDeg * Math.PI) / 180,
     a = (aziDeg * Math.PI) / 180;
@@ -28,7 +25,7 @@ function setCam(dist: any, polarDeg: any, aziDeg: any) {
   );
 }
 
-// buildTableMesh 独立构建桌面 mesh (P1-4 修复后物理体已删除, 无需共享 layout 给物理层)
+// buildTableMesh 独立构建桌面 mesh (物理体已删除, 无需共享 layout 给物理层)
 // 视觉与物理各自独立修改, 职责单一
 function tableLayout() {
   const { outerSize, holeSize, feltHeight, woodHeight, rimWidth } = CFG.table;
@@ -176,7 +173,7 @@ function buildTableMesh(layout: any, materials: any) {
   sceneRefs.seatPivot!.add(g);
 }
 
-// P1-4 修复: 删除 buildTablePhysics (14 个无效碰撞体 + 4 组 ContactMaterial)。
+// 删除 buildTablePhysics (14 个无效碰撞体 + 4 组 ContactMaterial)。
 // physics.ts 的 world.step 是 no-op, 所有 KINEMATIC Body 位置由动画系统驱动,
 // 这些物理体对渲染与动画零影响, 只增加内存与维护误导。下文 buildTable 仅构建 mesh。
 function buildTable() {
@@ -336,9 +333,9 @@ function setDealerMark(seat: number) {
   mark.visible = true;
 }
 
-// ============ 牌墙 (P1-3 修复: 合并 mesh 模型) ============
+// ============ 牌墙 (合并 mesh 模型) ============
 // 墙牌始终面朝下, 观众永远看不到正面, 全部用共享背面材质。
-// P1-3 改造: 136 张墙牌不再逐张 createBack() 为独立 mesh, 而是合并为
+// 136 张墙牌不再逐张 createBack() 为独立 mesh, 而是合并为
 // 单条 BufferGeometry + 共享 backMat, DrawCall 从 136 降到 1。
 // 取牌墙某张时, 标记对应 WallRecord.taken=true 并 buildWallMesh() 重建合并几何。
 
@@ -353,7 +350,7 @@ function buildWalls() {
   sceneRefs.seatPivot!.add(sceneRefs.wallGroup);
   sceneRefs.wallMesh = null; // 重置 mesh 引用, buildWallMesh 会重建
 
-  // P1-3: 用 generateWallPositions 生成 canonical 136 个记录 (与原 buildWalls 网格顺序一致),
+  // 用 generateWallPositions 生成 canonical 136 个记录 (与原 buildWalls 网格顺序一致),
   // wallBackRecords 通过位置 key 反查引用同一组 WallRecord 对象, 保证 taken 标记双向同步
   const FULL = CFG.wall.perSide * CFG.wall.layers * 4; // 136
   const positions = generateWallPositions(FULL);
@@ -420,9 +417,9 @@ function setWallStart(dealerSeat: any, diceSum: any, diceMin: any) {
         if (rec) newRecords.push(rec);
       }
     }
-    // 不能假设能被 4 整除: 历史上 wallBackRecords 只有 130 条, 130/4 = 32.5
-    // 会让 srcStart 变成小数, arr[32.5] 取到 undefined 后又原样写回数组,
-    // 于是约 3/4 的局面里每次杠的补牌都从中心冒出。向上取整 + 逐项判空兜底。
+    // 不能假设能被 4 整除: 一旦 wallBackRecords 少了几条, length/4 会得到
+    // 小数步长, arr[小数] 取到 undefined 后又原样写回数组, 于是每次杠的补牌
+    // 都从桌面中心冒出。向上取整 + 逐项判空兜底。
     const wallBackPerSide = Math.ceil(sceneRefs.wallBackRecords.length / 4);
     for (let si = 0; si < 4; si++) {
       const srcSide = (startSide + 3 - si) % 4;
@@ -522,7 +519,7 @@ function buildLights() {
 }
 
 // 环境场景: 木地板 + 暖色房间墙面 + 渐变天幕 + IBL 环境光
-// 取代原本纯黑背景, 营造温暖的麻将茶室氛围
+// 营造温暖的麻将茶室氛围
 function buildEnvironment() {
   const scene = sceneRefs.scene!;
   // 暖色渐变天幕 (替代纯黑背景)

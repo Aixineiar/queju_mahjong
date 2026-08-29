@@ -156,7 +156,7 @@ function finalizeThrow(obj: any) {
   gameState.lastDiscardBy = MY_SEAT;
   if (obj.mesh.parent !== sceneRefs.seatPivot) sceneRefs.seatPivot!.add(obj.mesh);
   tossDiscard(obj, placed.x, placed.z, rotY);
-  // P3-4 修复: 弃牌坐标改由服务端按 idx 推导 (单一布局源), 客户端不再发送 x/z/rotY
+  // 弃牌坐标改由服务端按 idx 推导 (单一布局源), 客户端不再发送 x/z/rotY
   wsSend({ type: MSG.DISCARD, tileId: obj.id });
   highlightLastDiscard();
   // 通知 interaction 清除选中
@@ -339,7 +339,7 @@ function resetBoard(animate = false, onComplete?: any) {
   for (const d of handState.discardTiles) allTiles.push(d.obj);
   for (const s of [0, 1, 2, 3]) for (const g of handState.meldGroups[s]) for (const o of g.objs) allTiles.push(o);
 
-  // 牌墙也飞(剩余未取的牌墙) - P1-3 修复: 拆解合并 mesh 为独立 mesh 供飞行动画使用
+  // 牌墙也飞(剩余未取的牌墙): 拆解合并 mesh 为独立 mesh 供飞行动画使用
   let wallMeshes: any[] = [];
   if (sceneRefs.wallGroup) {
     wallMeshes = dissolveWallToMeshes();
@@ -651,7 +651,7 @@ function doResetBoard() {
   gameState.lastDiscardId = null;
   gameState.lastDiscardObj = null;
 
-  // 牌墙处理: P1-3 修复后改为「合并 mesh + records」模型, 复用判断基于 records 是否完整且全未取
+  // 牌墙处理: 「合并 mesh + records」模型, 复用判断基于 records 是否完整且全未取
   // 复用完整牌墙可避免 136 张几何的重复合并 (首次进入/刷新掉帧的根源)
   const FULL_WALL_COUNT = CFG.wall.perSide * CFG.wall.layers * 4; // 136
   if (

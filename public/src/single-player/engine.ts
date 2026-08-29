@@ -11,11 +11,13 @@
 // (resolveClaim/calcNextDealer/validateDiscard/calcClaimOptions) 的纯函数,
 // 不依赖 ws/http/node, 可在浏览器运行。
 //
-// P3-fix: import 路径改为绝对 URL '/lib/*.ts'。原因: vite root=public/, 跨出 root 的
-// 相对 import 在 vite build 时会被当成外部 URL 不打包进 bundle, 运行时浏览器
-// fetch '/lib/mahjong.ts' 但 public/lib/ 不存在, server/static.ts 走 .ts 转译
-// 分支 readFile ENOENT 返回 500。修复: server/static.ts 加 /lib/ 路由映射到项目根
-// lib/, 同时 vite.config.mjs 加 serveLibInDev 插件让 npm run dev 也能 serve。
+// '/lib/*.ts' 是绝对 URL 而非相对路径。原因: vite root=public/, 跨出 root 的
+// 相对 import 在 vite build 时会被当成外部 URL 而不打包, 运行时浏览器 fetch
+// '/lib/mahjong.ts' 却找不到 public/lib/。故由 server/static.ts 提供 /lib/ 路由
+// 映射到项目根 lib/, 并由 vite.config.mjs 的 serveLibInDev 插件让 npm run dev
+// 也能 serve; 同时这些路径须列入 vite 的 rollupOptions.external。
+//
+// 注: /proto/ 走相对路径 —— 它在 public/ 内, 无需外部路由。
 // ------------------------------------------------------------
 import {
   tileKey,

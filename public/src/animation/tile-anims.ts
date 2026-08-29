@@ -57,7 +57,7 @@ export function flyTileTo(obj: TileObject, along: number, rotY: number, done?: (
     eQ: yawQuat(rotY),
     dur: CFG.anim.dealFly,
     verticalFn: (t: number, _sP_y: number, eP_y: number, _peak: number | null) =>
-      eP_y + Math.sin(t * Math.PI) * (CFG.anim.flyTilePeak || 1.0),
+      eP_y + Math.sin(t * Math.PI) * CFG.anim.flyTilePeak,
     onDone: done ?? null,
   });
 }
@@ -65,7 +65,7 @@ export function flyTileTo(obj: TileObject, along: number, rotY: number, done?: (
 // 弃牌抛物线动画 (t^1.5 水平 + 二次贝塞尔垂直 + 旋转 1.3× 早完成)
 export function tossDiscard(obj: TileObject, cx: number, cz: number, rotY: number): void {
   const yEnd = GROUND_Y + HALF_D;
-  const peak = STAND_TILE_Y + (CFG.anim.discardPeakAdd || 3.0);
+  const peak = STAND_TILE_Y + CFG.anim.discardPeakAdd;
   const upFace = new THREE.Quaternion().setFromAxisAngle(_X_AXIS, -Math.PI / 2);
   tweenBody({
     body: obj.body,
@@ -121,7 +121,7 @@ export function tipOverTile(obj: TileObject, _seat: number): void {
     mesh: obj.mesh,
     eP: { x: sP.x, y: GROUND_Y + HALF_D, z: sP.z },
     eQ,
-    dur: CFG.anim.tipOver || 400,
+    dur: CFG.anim.tipOver,
   });
 }
 
@@ -131,7 +131,7 @@ export function flyToFlat(obj: TileObject, seat: number, alongPos: number, onDon
   const e = flatSlot(seat, alongPos);
   const body = obj.body;
   const sP = body.position.clone();
-  const peak = Math.max(sP.y, STAND_TILE_Y) + (CFG.anim.flyToFlatPeakAdd || 1.4);
+  const peak = Math.max(sP.y, STAND_TILE_Y) + CFG.anim.flyToFlatPeakAdd;
   tweenBody({
     body,
     mesh: obj.mesh,

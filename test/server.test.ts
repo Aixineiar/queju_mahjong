@@ -170,9 +170,9 @@ test('originAllowed: 同源 http 放行', () => {
 });
 
 test('originAllowed: 白名单内 Origin 放行, 且不受客户端可控的 Host 头影响', () => {
-  // 关键安全属性: 判定只依据白名单, 完全不看 Host。
-  // 旧实现用 origin === `http://${host}` 做"同源"判断, 而 Host 由客户端提供,
-  // 反代/隧道后不可信 —— 伪造 Host 即可让任意 Origin 通过, 构成 CSWSH 漏洞。
+  // 关键安全属性: 判定只依据白名单, 完全不看 Host。Host 由客户端提供,
+  // 经反代/隧道后不可信 —— 若拿它做"同源"判断, 伪造 Host 即可让任意
+  // Origin 通过, 构成 CSWSH 漏洞。
   assert.strictEqual(originAllowed({ headers: { origin: 'http://localhost:8080' } }), true);
   assert.strictEqual(
     originAllowed({ headers: { origin: 'http://localhost:8080', host: 'evil.com' } }),
@@ -201,8 +201,7 @@ test('originAllowed: 跨源拒绝', () => {
 });
 
 test('originAllowed: 不在白名单的 Origin 一律拒绝 (伪造 Host 不能放行)', () => {
-  // 旧实现拿 origin 与客户端提供的 Host 比对, 于是只要伪造 Host 就能放行任意 Origin。
-  // 现在 Host 完全不参与判定: Origin 自洽也不够, 必须显式出现在白名单里。
+  // Host 完全不参与判定: Origin 自洽也不够, 必须显式出现在白名单里。
   assert.strictEqual(
     originAllowed({ headers: { origin: 'https://example.com', host: 'example.com' } }),
     false,
@@ -233,9 +232,9 @@ test('playerOrderOf: 第一个总是庄家', () => {
 
 // 用导出的 drawForSeat 构造"非空的真实局面", 让下面这批断言真正有意义。
 //
-// 历史问题: 这些用例原本都在 resetRoundState() 之后立刻执行, 各家手牌全是空数组。
-// 于是 "handCounts 与 hands 一致" 比较的是 [] 与 [], "yourHand 是请求者自己的手牌"
-// 比较的是 [] 与 [] —— 无论实现坏成什么样都不可能失败, 只是把覆盖率数字刷上去了。
+// 必须先构造非空局面: 若各家手牌都是空数组, "handCounts 与 hands 一致"和
+// "yourHand 是请求者自己的手牌"比较的都是 [] 与 [], 实现坏成什么样都不会失败,
+// 只会把覆盖率数字刷上去。
 function seedHands(counts: [number, number, number, number]) {
   resetRoundState();
   for (let i = 0; i < Math.max(...counts); i++) {

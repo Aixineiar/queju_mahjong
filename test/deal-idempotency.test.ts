@@ -1,4 +1,4 @@
-// test/fixes-2026.test.ts — 2026 修复回归测试 (P0 发牌幂等 + P1-2 纯函数)
+// test/deal-idempotency.test.ts — 发牌幂等性与纯函数判定回归
 // 自启服务器子进程, 避免依赖外部运行中的服务器
 import { test } from 'node:test';
 import assert from 'node:assert';
@@ -107,7 +107,7 @@ test('P0-1: 连发两次 START_DEAL 不再双倍发牌 (handCounts 保持庄14�
   }
 });
 
-test('computeSelfOptionsPure: 纯函数可独立调用 (P1-2 分步验证)', async () => {
+test('computeSelfOptionsPure: 纯函数可独立调用 (分步验证)', async () => {
   const { computeSelfOptionsPure } = await import('../lib/self-options.ts');
   // 14 张七对手牌 (7 对) → canWin 应为 true
   const hand: any[] = [];

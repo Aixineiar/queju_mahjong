@@ -18,7 +18,7 @@ const WALL_SIDES = [
   { x: CFG.wall.offset, z: 0, rotY: Math.PI / 2 }, // 东 (seat 3)
 ];
 
-// C4 清理: 原 getLayerY() 函数重复了 constants.ts:LAYER_Y 的派生计算, 改为复用单一源
+// 原 getLayerY() 函数重复了 constants.ts:LAYER_Y 的派生计算, 改为复用单一源
 
 function getSpacing() {
   return CFG.tile.w + CFG.tile.gap;
@@ -33,7 +33,7 @@ export interface WallPosition {
   layer: number;
 }
 
-// P1-3 修复: 牌墙改为「单条合并 mesh + 记录数组」模型, 136 张墙牌合并为 1 个 BufferGeometry,
+// 牌墙改为「单条合并 mesh + 记录数组」模型, 136 张墙牌合并为 1 个 BufferGeometry,
 // DrawCall 从 136 降到 1。WallRecord 是单一布局源, wallRecords (头序) 与 wallBackRecords (尾序)
 // 引用同一组对象, 标记 taken 即同时影响两条取牌路径。
 export interface WallRecord extends WallPosition {
@@ -86,11 +86,10 @@ export function generateWallPositions(count: number) {
 //
 // 必须与 generateWallPositions 产出【完全相同的位置集合】, 只是顺序相反 ——
 // 因为 wallRecords 与 wallBackRecords 引用同一批 WallRecord 对象, 靠位置键匹配。
-// 原实现用 `c += 2` 步进且每次推进两列, perSide 为奇数 (17) 时会越过最后一列,
-// 生成第 17 列这个不存在的"幻影位置": 136 条里只有 130 条能对上正面位置,
-// 剩下 6 条在 byPosKey 查表时丢失 —— 于是 wallBackRecords 只剩 130 条,
-// 再被 scene.ts 按 /4 切分时得到 32.5 这种小数步长, 写回 66 个 undefined。
-// 表现是: 约 3/4 的局面里每次杠的补牌都从桌面中心凭空冒出, 牌墙视觉上永不减少。
+// 必须逐列推进 (c 每次 +1), 不能每次推进两列: perSide 为奇数 (17) 时后者会
+// 越过最后一列, 生成不存在的"幻影位置", 这些位置在 byPosKey 查表时丢失,
+// 于是两份记录数量不一致 —— 后续按 /4 切分重排会得到小数步长并写回 undefined,
+// 表现为杠后补牌从桌面中心凭空冒出、牌墙视觉上永不减少。
 export function generateWallBackPositions(count: number) {
   const positions: WallPosition[] = [];
   const { perSide, layers } = CFG.wall;

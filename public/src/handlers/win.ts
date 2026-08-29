@@ -130,7 +130,7 @@ function onWinBc(m: ServerMsg): void {
       let info =
         `${who} 胡牌` +
         (m.fromSeat !== undefined && m.fromSeat >= 0 && !m.selfDraw ? `（${DIR_NAME[m.fromSeat]} 点炮）` : '');
-      // P2-2 修复: 算番异常时服务端带 scoreError=true, 客户端显式提示「按基准 1 番计」
+      // 算番异常时服务端带 scoreError=true, 客户端显式提示「按基准 1 番计」
       if ((m as any).scoreError) {
         info += '\n[结算异常: 算番失败, 已按基准 1 番计]';
       } else if (m.score && m.score.breakdown && m.score.breakdown.length > 0) {
@@ -147,7 +147,7 @@ function onWinBc(m: ServerMsg): void {
   }
   showWinOverlay();
 
-  // P2-3 修复: 4 秒后自动关闭 (原 2 秒阅读时间不足), 同时支持点击遮罩立即关闭。
+  // 4 秒后自动关闭 (原 2 秒阅读时间不足), 同时支持点击遮罩立即关闭。
   // 定时器的生命周期管理放在 ui.ts —— 发牌、牌桌重置、重开新局都要取消它, 而
   // win.ts 不能反向被 board.ts 依赖 (board.ts 是 win.ts 的上游, 会形成循环)。
   armWinOverlayAutoDismiss(showRestartFloat);

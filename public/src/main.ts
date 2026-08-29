@@ -144,7 +144,7 @@ function bindButtons() {
     });
   }
 
-  // P2-8 自动理牌开关 (默认开); P2-1 动画速度 1x/2x 开关
+  // 自动理牌开关 (默认开) 与动画速度 1x/2x 开关
   const asb = networkRefs.ui.autoSortBtn;
   if (asb) {
     const syncAuto = () => {

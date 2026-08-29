@@ -274,7 +274,7 @@ function onTouchMove(e: TouchEvent) {
     const dx = e.touches[0].clientX - e.touches[1].clientX;
     const dy = e.touches[0].clientY - e.touches[1].clientY;
     const dist = Math.hypot(dx, dy);
-    // P2-5 修复: 捏合改用「围绕 controls.target 缩放距离」, 与 OrbitControls 内部球坐标体系保持一致,
+    // 捏合改用「围绕 controls.target 缩放距离」, 与 OrbitControls 内部球坐标体系保持一致,
     // 手指抬起重新启用 controls 时不再出现视角突跳; 同时置 dirty 标记让主循环立即 resync
     const target = sceneRefs.controls.target;
     const offset = sceneRefs.camera.position.clone().sub(target);
@@ -316,7 +316,7 @@ function bindInteraction() {
     el.addEventListener('touchend', onTouchEnd, { passive: false });
     // 移动端隐藏鼠标光标
     el.style.cursor = 'default';
-    // P3-3 修复: 移动端模式提示也走 dlog (默认静默, ?dbg=1 时输出)
+    // 移动端模式提示也走 dlog (默认静默, ?dbg=1 时输出)
     dlog('[interaction] 移动端模式已启用: 触摸手势 + 降低渲染质量');
   }
 }

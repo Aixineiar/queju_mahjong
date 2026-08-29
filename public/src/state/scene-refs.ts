@@ -33,7 +33,7 @@ export interface SceneRefs {
   diceMeshes: THREE.Mesh[];
   diceBodies: CANNON.Body[];
   wallGroup: THREE.Group | null;
-  /** P1-3 修复: 合并后的牌墙 mesh (单条 BufferGeometry), 136 张墙牌共 1 个 DrawCall */
+  /** 合并后的牌墙 mesh (单条 BufferGeometry), 136 张墙牌共 1 个 DrawCall */
   wallMesh: THREE.Mesh | null;
   /** 牌墙头 (正常摸牌顺序) 的记录数组 */
   wallRecords: WallRecord[];
