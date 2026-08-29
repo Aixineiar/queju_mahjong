@@ -5,9 +5,7 @@
 // - onWinBc: 展示所有人手牌正面、赢家高亮、弹窗与"再来一局"按钮
 // - showRestartFloat: 显示浮动"再来一局"按钮
 // - onRestartProgress: 更新准备进度
-// - onWinBc: 展示所有人手牌正面、赢家高亮、弹窗与"再来一局"按钮
-// - showRestartFloat: 显示浮动"再来一局"按钮
-// - onRestartProgress: 更新准备进度
+// - hideWinOverlay: 统一的关闭入口 (同时取消自动关闭定时器), 供发牌/重置流程调用
 import * as CANNON from '../physics.ts';
 import { gameState } from '../state/game-state.ts';
 import { handState } from '../state/hand-state.ts';
@@ -18,7 +16,13 @@ import { networkRefs } from '../state/network-refs.ts';
 import { DIR_NAME, MSG, MY_SEAT, STAND_TILE_Y, CFG, EMISSIVE, handTrack, alongToWorld } from '../constants.ts';
 import { ZH } from '../i18n/zh.ts';
 import { createStandTile, setEmissive } from '../board.ts';
-import { hideClaimBar, renderPlayers, stopTurnCountdown } from '../ui.ts';
+import {
+  hideClaimBar,
+  renderPlayers,
+  stopTurnCountdown,
+  armWinOverlayAutoDismiss,
+  showWinOverlay,
+} from '../ui.ts';
 import { tipOverTile } from '../animation.ts';
 import { world } from '../physics.ts';
 import { send } from '../network.ts';
@@ -141,19 +145,12 @@ function onWinBc(m: ServerMsg): void {
       networkRefs.ui.winInfo.textContent = info;
     }
   }
-  if (networkRefs.ui.winOverlay) networkRefs.ui.winOverlay.classList.add('show');
+  showWinOverlay();
 
-  // P2-3 修复: 4 秒后自动关闭 (原 2 秒阅读时间不足), 同时支持点击遮罩立即关闭
-  let dismissed = false;
-  const dismiss = () => {
-    if (dismissed) return;
-    dismissed = true;
-    if (networkRefs.ui.winOverlay) networkRefs.ui.winOverlay.classList.remove('show');
-    try { networkRefs.ui.winOverlay?.removeEventListener('click', dismiss); } catch {}
-    showRestartFloat();
-  };
-  if (networkRefs.ui.winOverlay) networkRefs.ui.winOverlay.addEventListener('click', dismiss);
-  setTimeout(dismiss, 4000);
+  // P2-3 修复: 4 秒后自动关闭 (原 2 秒阅读时间不足), 同时支持点击遮罩立即关闭。
+  // 定时器的生命周期管理放在 ui.ts —— 发牌、牌桌重置、重开新局都要取消它, 而
+  // win.ts 不能反向被 board.ts 依赖 (board.ts 是 win.ts 的上游, 会形成循环)。
+  armWinOverlayAutoDismiss(showRestartFloat);
 }
 
 function showRestartFloat(): void {

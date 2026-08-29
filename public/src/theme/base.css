@@ -1,0 +1,69 @@
+/* ============================================================
+   theme/base.css — 两个页面共用的基础样式
+   ============================================================
+   抽自 game.html / index.html 内联 <style> 中完全相同的那部分规则。
+   此前它们各存一份并已经发生漂移 (典型: .corner 在 game 是 72px/--sp-3,
+   在 lobby 是 60px/--sp-4)。共用一份后, 尺寸差异改为在各自页面里显式覆盖,
+   差异是"刻意的"还是"忘了同步"一眼就能看出来。
+
+   加载顺序: tokens.css -> base.css -> game.css / lobby.css
+   ------------------------------------------------------------ */
+
+/* ---- 基础重置 ---- */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+button {
+  font-family: inherit;
+}
+
+/* ---- 四角装饰 ----
+   尺寸与定位由各页面覆盖: 游戏页是全屏牌桌 (72px), 大厅是居中卡片 (60px)。 */
+.corner {
+  position: fixed;
+  width: 72px;
+  height: 72px;
+  border: 1px solid var(--border-strong);
+  pointer-events: none;
+  z-index: 2;
+}
+.corner.tl {
+  top: var(--sp-3);
+  left: var(--sp-3);
+  border-right: none;
+  border-bottom: none;
+}
+.corner.tr {
+  top: var(--sp-3);
+  right: var(--sp-3);
+  border-left: none;
+  border-bottom: none;
+}
+.corner.bl {
+  bottom: var(--sp-3);
+  left: var(--sp-3);
+  border-right: none;
+  border-top: none;
+}
+.corner.br {
+  bottom: var(--sp-3);
+  right: var(--sp-3);
+  border-left: none;
+  border-top: none;
+}
+
+/* ---- 通用动画偏好 ---- */
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+}

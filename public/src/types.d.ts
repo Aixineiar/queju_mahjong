@@ -85,10 +85,11 @@ export interface UIRefs {
   autoSortBtn?: HTMLButtonElement;
   speedBtn?: HTMLButtonElement;
   wallCount?: HTMLElement;
-  winOverlay?: HTMLElement;
+  // 弹窗是原生 <dialog>, 需要 showModal()/close()
+  winOverlay?: HTMLDialogElement;
   winTitle?: HTMLElement;
   winInfo?: HTMLElement;
-  errorOverlay?: HTMLElement;
+  errorOverlay?: HTMLDialogElement;
   toast?: HTMLElement;
   [key: string]: any; // 允许动态属性访问
 }

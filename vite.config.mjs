@@ -127,7 +127,14 @@ export default defineConfig({
       // P3-fix: '/lib/*.ts' 是运行时由 server.ts /lib/ 路由或 vite
       // serveLibInDev 插件动态转译的模块, 不在 vite root (public/) 内,
       // 故 rollup 不打包, 运行时 fetch。
-      external: ['/lib/mahjong.ts', '/lib/game-flow.ts', '/proto/protocol.mjs'],
+      // 注意: 新增从 public/ 内引用 lib/ 的模块时, 必须同步加到这里,
+      // 否则 vite build 会报 "Rollup failed to resolve import"。
+      external: [
+        '/lib/mahjong.ts',
+        '/lib/game-flow.ts',
+        '/lib/self-options.ts', // 服务端与单机引擎共用 (computeSelfOptionsPure)
+        '/proto/protocol.mjs',
+      ],
       output: {
         // 将 three 拆为独立 chunk, 便于浏览器缓存
         manualChunks: {

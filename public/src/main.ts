@@ -13,7 +13,15 @@ import { initScene, buildWalls } from './scene.ts';
 import * as interaction from './interaction.ts';
 import * as board from './board.ts';
 import { connect, send, startSinglePlayer } from './network.ts';
-import { toast, hideLoader, autoSortEnabled, toggleAutoSort, currentSpeed, applySpeed } from './ui.ts';
+import {
+  toast,
+  hideLoader,
+  autoSortEnabled,
+  toggleAutoSort,
+  currentSpeed,
+  applySpeed,
+  hideErrorOverlay,
+} from './ui.ts';
 import { on, EV } from './events.ts';
 import { frameBegin, section, frameEnd } from './perf.ts';
 
@@ -56,10 +64,10 @@ function collectUIElements() {
     claimBar: $<HTMLDivElement>('claimBar') ?? undefined,
     claimBtns: $<HTMLDivElement>('claimBtns') ?? undefined,
     claimSub: $<HTMLDivElement>('claimSub') ?? undefined,
-    winOverlay: $<HTMLDivElement>('winOverlay') ?? undefined,
+    winOverlay: $<HTMLDialogElement>('winOverlay') ?? undefined,
     winTitle: $<HTMLHeadingElement>('winTitle') ?? undefined,
     winInfo: $<HTMLParagraphElement>('winInfo') ?? undefined,
-    errorOverlay: $<HTMLDivElement>('errorOverlay') ?? undefined,
+    errorOverlay: $<HTMLDialogElement>('errorOverlay') ?? undefined,
     errorTitle: $<HTMLHeadingElement>('errorTitle') ?? undefined,
     errorMsg: $<HTMLParagraphElement>('errorMsg') ?? undefined,
     loader: $<HTMLDivElement>('loader') ?? undefined,
@@ -67,7 +75,7 @@ function collectUIElements() {
   // 错误弹窗按钮
   const errorBtn = $<HTMLButtonElement>('errorBtn');
   if (errorBtn) {
-    errorBtn.addEventListener('click', () => networkRefs.ui.errorOverlay?.classList.remove('show'));
+    errorBtn.addEventListener('click', () => hideErrorOverlay());
   }
 }
 

@@ -19,12 +19,29 @@ function toast(msg: any, dur = 1600) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), dur);
 }
 
+// ---- 原生 <dialog> 弹窗的统一开关 ----
+// 两个弹窗都改成了 <dialog> + showModal(): 焦点陷阱、Esc 关闭、背景 inert 全部由
+// 浏览器提供。此前它们是 <div role="dialog" aria-modal="true">, 这些行为一个都没有
+// —— aria-modal 是对辅助技术许下的承诺, 兑不了现反而比不加更糟。
+// showModal() 重复调用会抛 InvalidStateError, 故先判断 open。
+export function showWinOverlay(): void {
+  const d = networkRefs.ui.winOverlay;
+  if (!d || d.open) return;
+  d.showModal();
+}
+
+export function hideErrorOverlay(): void {
+  const d = networkRefs.ui.errorOverlay;
+  if (!d || !d.open) return;
+  d.close();
+}
+
 function showError(title: any, msg: any) {
   const { errorOverlay, errorTitle, errorMsg } = networkRefs.ui;
   if (!errorOverlay) return;
-  errorTitle.textContent = title || ZH.errorTitle;
-  errorMsg.textContent = msg || '';
-  errorOverlay.classList.add('show');
+  if (errorTitle) errorTitle.textContent = title || ZH.errorTitle;
+  if (errorMsg) errorMsg.textContent = msg || '';
+  if (!errorOverlay.open) errorOverlay.showModal();
 }
 
 // 错误分级: 根据消息内容判断严重程度
@@ -141,6 +158,62 @@ function hideClaimBar() {
     clearInterval(claimTimer);
     claimTimer = null;
   }
+}
+
+// ============ 胡牌弹窗: 自动关闭定时器 (必须可取消) ============
+// 历史缺陷: 这个定时器原本是 onWinBc 里的局部变量, 既不保存句柄也不 clear,
+// 而 dismissed 标志是每次调用新建的闭包。两个后果:
+//   1. 若 4 秒内新一局开始 (4 家都点了"再来一局"), 发牌流程会移除弹窗的 show 类,
+//      但那个待触发的定时器照样执行 —— "再来一局"浮层在新一局发牌途中重新弹出;
+//   2. onWinBc 重入时 (例如重连补发胡牌消息) 会叠加多个彼此独立的 click 监听,
+//      每个都会调用一次 showRestartFloat。
+// 因此定时器与重入保护都提到模块级, 并对外暴露 hideWinOverlay 作为唯一关闭入口。
+//
+// 放在 ui.ts 而不是 handlers/win.ts: board.ts 与 dice-deal.ts 也要取消这个定时器,
+// 而 win.ts 依赖 board.ts (createStandTile/setEmissive), 反向依赖会形成循环。
+let winOverlayTimer: ReturnType<typeof setTimeout> | null = null;
+let winOverlayDismissed = false;
+let winOverlayDismiss: (() => void) | null = null;
+
+function resetWinOverlayState() {
+  if (winOverlayTimer !== null) {
+    clearTimeout(winOverlayTimer);
+    winOverlayTimer = null;
+  }
+  if (winOverlayDismiss && networkRefs.ui.winOverlay) {
+    try {
+      networkRefs.ui.winOverlay.removeEventListener('click', winOverlayDismiss);
+    } catch {
+      /* 元素已被移除, 忽略 */
+    }
+  }
+  winOverlayDismiss = null;
+  winOverlayDismissed = false;
+}
+
+// 统一的关闭入口。发牌 / 牌桌重置 / 重开新局都必须走这里 —— 只移除 show 类是不够的,
+// 残留的定时器仍会稍后触发, 把"再来一局"浮层弹到新一局中间。
+export function hideWinOverlay(): void {
+  resetWinOverlayState();
+  const d = networkRefs.ui.winOverlay;
+  if (d && d.open) d.close();
+}
+
+// 装上"4 秒后自动关闭 + 点击遮罩立即关闭"。onAfterDismiss 在关闭后调用
+// (用于显示浮动"再来一局"按钮)。重复调用会先取消上一次的, 不会叠加。
+export function armWinOverlayAutoDismiss(onAfterDismiss: () => void): void {
+  // 重入保护: 清掉上一次的定时器与监听, 避免叠加多个独立的 dismiss
+  resetWinOverlayState();
+  winOverlayDismiss = () => {
+    if (winOverlayDismissed) return;
+    winOverlayDismissed = true;
+    hideWinOverlay();
+    onAfterDismiss();
+  };
+  if (networkRefs.ui.winOverlay) {
+    networkRefs.ui.winOverlay.addEventListener('click', winOverlayDismiss);
+  }
+  winOverlayTimer = setTimeout(winOverlayDismiss, 4000);
 }
 
 function showClaimBar(buttons: any, subText: any, deadline: any) {

@@ -23,7 +23,7 @@ import {
   discardCell,
 } from '../constants.ts';
 import { resetBoard, createStandTile, createStandTileBack, obtainTileObj, setEmissive, highlightLastDiscard } from '../board.ts';
-import { hideLoader, toast, renderPlayers, updateDiscardBtn, showClaimBar, hideClaimBar } from '../ui.ts';
+import { hideLoader, toast, renderPlayers, updateDiscardBtn, showClaimBar, hideClaimBar, showWinOverlay } from '../ui.ts';
 import { layFlatTile, meldAlong } from '../animation.ts';
 import { setWallStart, setDealerMark } from '../scene.ts';
 import { ZH, phaseName } from '../i18n/zh.ts';
@@ -281,7 +281,7 @@ function restoreUI(m: any) {
   if (m.gameOver) {
     if (networkRefs.ui.winTitle) networkRefs.ui.winTitle.textContent = ZH.winEndedTitle;
     if (networkRefs.ui.winInfo) networkRefs.ui.winInfo.textContent = ZH.winEndedInfo;
-    if (networkRefs.ui.winOverlay) networkRefs.ui.winOverlay.classList.add('show');
+    showWinOverlay();
   }
 }
 

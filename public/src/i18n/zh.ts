@@ -93,6 +93,10 @@ export const ZH: Record<string, string> = {
   claimAddKong: '续杠',
   claimSelfWin: '自摸胡',
   claimContinue: '继续',
+  // 带占位符的动态文案, 由 claim-buttons.ts 的 fmt() 填充
+  claimOfferSubtitle: '{seat} 打出 {tile}',
+  tenpaiDiscardHint: '打{discard}听{waits}',
+  tenpaiListenHint: '听{waits}',
   winDraw: '流 局',
   winSelfDraw: '自 摸',
   winInfoDraw: '牌墙已空, 无人胡牌',

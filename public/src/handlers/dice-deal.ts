@@ -19,7 +19,7 @@ import {
   forceCompleteResetAnim,
   highlightLastDiscard,
 } from '../board.ts';
-import { toast, setPhaseUI, updateDiscardBtn, hideClaimBar, renderPlayers, startTurnCountdown, stopTurnCountdown } from '../ui.ts';
+import { toast, setPhaseUI, updateDiscardBtn, hideClaimBar, renderPlayers, startTurnCountdown, stopTurnCountdown, hideWinOverlay } from '../ui.ts';
 import { popWallTile, popWallTileJumpDeal, showDiceResult, startJumpDeal, setWallStart, setDealerMark } from '../scene.ts';
 import { flyTileTo } from '../animation.ts';
 import { world } from '../physics.ts';
@@ -59,7 +59,7 @@ function onPhase(m: ServerMsg) {
     // 再来一局时 PHASE.DEAL 可能在重整牌墙动画期间到达, 此时牌墙还没重建好
     gameState._pendingWallStart =
       m.diceSum && m.diceMin ? { dealer: m.dealer, diceSum: m.diceSum, diceMin: m.diceMin } : null;
-    if (networkRefs.ui.winOverlay) networkRefs.ui.winOverlay.classList.remove('show');
+    hideWinOverlay(); // 同上: 必须取消定时器, 只移除 show 类不够
     hideClaimBar();
     for (const s of [0, 1, 2, 3]) {
       for (const g of handState.meldGroups[s])

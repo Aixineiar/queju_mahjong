@@ -29,14 +29,23 @@ const isViteDev =
 const wsHost = isViteDev ? `${location.hostname}:8080` : location.host;
 const ws = isSingleLobby ? null : new WebSocket(`${proto}://${wsHost}`);
 
-function renderSeats(): void {
+// focusSeat: 重绘后把焦点还给刚操作过的座位。
+// renderSeats 会整体重建 DOM, 不还原焦点的话键盘用户点一次选座后焦点就丢了
+// (回到 body), 得重新 Tab 一遍才能继续操作。
+function renderSeats(focusSeat?: number): void {
   const box = document.getElementById('seats') as HTMLElement;
   box.innerHTML = '';
   for (let i = 0; i < 4; i++) {
     const s = roomSeats[i];
     const taken = !!(s && s.name);
-    const el = document.createElement('div');
+    // 必须是真正的 <button>: 此前是 <div onclick>, 无法聚焦也无法用键盘激活,
+    // 等于键盘用户完全无法选座、进不了联机对局。
+    const el = document.createElement('button');
+    el.type = 'button';
     el.className = 'seat' + (taken ? ' taken' : '') + (i === mySeat ? ' me' : '');
+    el.disabled = taken;
+    el.setAttribute('aria-pressed', String(i === mySeat));
+    el.setAttribute('aria-label', `${EL_SEAT_NAME[i]}位: ${taken ? s!.name! : ZH.emptySeat}`);
     // 安全: 用 DOM API 而非 innerHTML 拼接, 避免玩家名包含 HTML 注入
     const dirDiv = document.createElement('div');
     dirDiv.className = 'dir';
@@ -50,9 +59,15 @@ function renderSeats(): void {
       if (taken) return;
       mySeat = i === mySeat ? -1 : i;
       updateGo();
-      renderSeats();
+      renderSeats(i);
     };
     box.appendChild(el);
+  }
+  if (focusSeat != null) {
+    const btns = box.querySelectorAll('button.seat');
+    const target = btns[focusSeat] as HTMLButtonElement | undefined;
+    // 座位被占用时按钮是 disabled, 焦点会自动落到 body, 这里无需额外处理
+    if (target && !target.disabled) target.focus();
   }
 }
 

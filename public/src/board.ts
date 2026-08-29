@@ -27,7 +27,7 @@ import {
   discardCell,
 } from './constants.ts';
 import { tossDiscard, flyToGrid, flyFromGridToWall, _X_AXIS } from './animation.ts';
-import { toast, hideClaimBar, updateDiscardBtn } from './ui.ts';
+import { toast, hideClaimBar, updateDiscardBtn, hideWinOverlay } from './ui.ts';
 import { emit, EV } from './events.ts';
 import { send as wsSend } from './network.ts';
 import { makeTileBody, yawQuat } from './geo.ts';
@@ -556,7 +556,7 @@ function _finalizeResetAnim() {
     // prebuild 命中 (飞行期间已分帧构建完成) 时零重建直接采用, 未完成则回退同步重建
     resetWallToCanonical(prebuild);
     gameState.gameEnded = false;
-    if (networkRefs.ui.winOverlay) networkRefs.ui.winOverlay.classList.remove('show');
+    hideWinOverlay(); // 同时取消 4s 自动关闭定时器, 否则"再来一局"会弹到新一局中间
   } else {
     // 异常情况: assignment 不足 136, fallback 到 doResetBoard + buildWalls
     if (prebuild) cancelWallPrebuild(prebuild);
@@ -564,7 +564,7 @@ function _finalizeResetAnim() {
     emit(EV.BOARD_RESET);
     gameState._flyingWallMeshes = null;
     gameState.gameEnded = false;
-    if (networkRefs.ui.winOverlay) networkRefs.ui.winOverlay.classList.remove('show');
+    hideWinOverlay(); // 同时取消 4s 自动关闭定时器, 否则"再来一局"会弹到新一局中间
   }
 
   // 延迟分批 dispose 手牌/弃牌/副露 mesh 的独立材质 (3 批 × 0/30/60ms):
@@ -676,7 +676,7 @@ function doResetBoard() {
   }
 
   gameState.gameEnded = false;
-  if (networkRefs.ui.winOverlay) networkRefs.ui.winOverlay.classList.remove('show');
+  hideWinOverlay(); // 取消 4s 自动关闭定时器, 否则"再来一局"会弹到新一局中间
   hideClaimBar();
 }
 
