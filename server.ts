@@ -185,6 +185,9 @@ let dealing = false;
 let currentTurn = -1; // 当前出牌 seat
 let handCounts = [0, 0, 0, 0]; // 各家手牌张数(=hands[s].length, 用于广播 handIdx)
 let hands: Tile[][] = [[], [], [], []]; // 各家暗手牌 [{id,type,value}...]
+// 各家最近摸到的那张牌 id。超时自动代打时优先打这张 (摸切), 而不是随机挑一张 ——
+// 随机出牌会把刚摸进的听牌/胡牌张打掉, 对这个玩家是纯粹的损失。
+let lastDrawnTileId: (number | null)[] = [null, null, null, null];
 let melds: Meld[][] = [[], [], [], []]; // 各家副露 [{kind,tiles:[...],fromSeat}]
 // 碰之后当前家只打不摸 (CLAIM 自摸操作的服务器校验 + 重连状态)
 let mustDiscardOnly = false;
@@ -341,7 +344,12 @@ function scheduleActionTimer(seat: number) {
     const hand = hands[seat];
     if (!hand.length) return;
     logger.warn('game', '出牌超时, 服务器自动代打', { seat });
-    const tile = hand.splice(Math.floor(Math.random() * hand.length), 1)[0];
+    // 摸切: 优先打出刚摸进的那张。随机出牌会把刚摸到的听牌/胡牌张打掉,
+    // 对这个玩家是纯粹的损失, 也不符合麻将惯例。摸到的牌已被副露取走时
+    // (例如暗杠后) 才回退到随机。
+    let pickIdx = hand.findIndex((t) => t.id === lastDrawnTileId[seat]);
+    if (pickIdx < 0) pickIdx = Math.floor(Math.random() * hand.length);
+    const tile = hand.splice(pickIdx, 1)[0];
     // P3-4 修复: 弃牌坐标改由客户端按 idx 自行计算, 服务端只发 idx
     performDiscard(seat, tile, true);
   }, TIMING.turnTimeout);
@@ -522,6 +530,7 @@ function drawForSeat(seat: number, fromBack: boolean) {
   }
   hands[seat].push(tile);
   handCounts[seat] = hands[seat].length;
+  lastDrawnTileId[seat] = tile.id ?? null;
   // DRAW_BC 消息按接收者过滤, 对手只收 id 不收 type/value
   for (let s = 0; s < 4; s++) {
     const seatObj = seats[s];
@@ -846,6 +855,8 @@ function performDiscard(seat: number, tile: Tile, auto: boolean) {
     tile: tile.type + '|' + tile.value,
   });
   recordDiscard(seat, tile);
+  // 出牌后"刚摸到的牌"这一状态即失效, 否则下一次代打可能挑中一张已经打掉的牌
+  if (lastDrawnTileId[seat] === tile.id) lastDrawnTileId[seat] = null;
   const idx = discards[seat].length - 1;
   broadcast({
     type: MSG.DISCARD_BC,
@@ -1390,6 +1401,7 @@ function resetRoundState() {
   backCursor = deck.length - 1;
   handCounts = [0, 0, 0, 0];
   hands = [[], [], [], []];
+  lastDrawnTileId = [null, null, null, null];
   melds = [[], [], [], []];
   discards = [[], [], [], []];
   lastDiscard = null;

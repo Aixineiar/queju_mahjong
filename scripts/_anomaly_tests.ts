@@ -1,5 +1,10 @@
-// 异常注入测试: 心跳超时 / 半开连接 / 重连竞态 / 并发认领
-// 自动启动测试服务器, 测试完成后清理
+// 异常注入测试 (仅 e2e-accelerated.ts 未覆盖的部分):
+//   心跳超时 / 半开连接 / 超大 payload / Origin 校验 / 重连窗口超时清座
+//
+// 与 e2e-accelerated.ts 的分工: 那边已有 anomaly_* 块覆盖重连同名/异名、限流、
+// 非法 JSON、缺 type、未知 type、重复加入等场景, 这些曾在本文件里重复实现并在
+// CI 中另起服务器进程整套重跑。现已删除重复项, 本文件只保留独有的 5 项。
+// 自动启动测试服务器, 测试完成后清理。
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket from 'ws';
@@ -164,209 +169,6 @@ async function test_half_open() {
   return true;
 }
 
-// === 测试 3: 重连窗口期同名重连 ===
-async function test_reconnect_same_name() {
-  console.log('\n[异常 3] 重连窗口期同名重连');
-
-  const c1: any = await makeClient(1, 'ReconnectUser');
-  if (c1.received.length === 0) {
-    console.log('  ✗ 第一次入座失败');
-    return false;
-  }
-  console.log('  ✓ 第1次入座成功 (seat=1, name=ReconnectUser)');
-
-  c1.ws.close(1000, 'manual disconnect');
-  console.log('  ✓ 主动断开, 进入重连窗口 (test 模式 500ms 超时, 故用 200ms 避免竞态)');
-
-  await sleep(200); // 缩短到 200ms 避免与 test 模式 500ms 超时竞态
-
-  // 同名重连 (携带原 seatToken)
-  const c2: any = await makeClient(1, 'ReconnectUser', c1.seatToken);
-  const welcome = findMsg(c2.received, 'welcome');
-  const errors = findMsg(c2.received, 'error');
-
-  if (welcome.length > 0) {
-    console.log(`  ✓ 同名重连成功: welcome.yourSeat=${welcome[0].yourSeat}`);
-    try {
-      c2.ws.close();
-    } catch {}
-    return true;
-  } else if (errors.length > 0) {
-    console.log(`  ✗ 同名重连失败: ${errors[0].msg}`);
-    try {
-      c2.ws.close();
-    } catch {}
-    return false;
-  } else {
-    console.log('  ? 同名重连结果不确定 (无 welcome 也无 error)');
-    try {
-      c2.ws.close();
-    } catch {}
-    return false;
-  }
-}
-
-// === 测试 4: 重连窗口期异名抢座 ===
-async function test_reconnect_other_name() {
-  console.log('\n[异常 4] 重连窗口期异名抢座');
-
-  const c1: any = await makeClient(2, 'OriginalUser');
-  if (c1.received.length === 0) {
-    console.log('  ✗ 原玩家入座失败');
-    return false;
-  }
-  console.log('  ✓ 原玩家入座成功 (seat=2, name=OriginalUser)');
-
-  c1.ws.close(1000, 'manual disconnect');
-  console.log('  ✓ 原玩家断开, 进入重连窗口 (test 模式 500ms 超时, 故用 200ms 避免竞态)');
-
-  await sleep(200); // 缩短到 200ms 避免与 test 模式 500ms 超时竞态
-
-  // 异名抢座
-  const c2: any = await makeClient(2, 'IntruderUser');
-  const errors = findMsg(c2.received, 'error');
-  const seatFull = findMsg(c2.received, 'seatFull');
-
-  try {
-    c2.ws.close();
-  } catch {}
-
-  if (errors.length > 0 || seatFull.length > 0) {
-    console.log(`  ✓ 异名抢座被拒: ${errors[0]?.msg || 'seatFull'}`);
-    return true;
-  } else {
-    console.log('  ✗ 异名抢座未被拒绝');
-    return false;
-  }
-}
-
-// === 测试 5: 速率限制 (>20 条/秒) ===
-async function test_rate_limit() {
-  console.log('\n[异常 5] 速率限制 (>20 条/秒)');
-
-  const c1: any = await makeClient(0, 'RateLimit');
-  if (c1.received.length === 0) {
-    console.log('  ✗ 入座失败');
-    return false;
-  }
-
-  let rateLimitHit = false;
-  c1.ws.on('message', (raw: any) => {
-    const m = JSON.parse(raw.toString());
-    if (m.type === 'error' && m.msg === '消息发送过快') rateLimitHit = true;
-  });
-
-  // 快速发 30 条
-  for (let i = 0; i < 30; i++) {
-    send(c1.ws, { type: 'discard', tileId: i, x: 0, z: 0, rotY: 0 });
-  }
-
-  await sleep(800);
-  try {
-    c1.ws.close();
-  } catch {}
-
-  if (rateLimitHit) {
-    console.log('  ✓ 速率超限被检测: 收到 "消息发送过快"');
-    return true;
-  } else {
-    console.log('  ✗ 速率限制未触发');
-    return false;
-  }
-}
-
-// === 测试 6: 非法 JSON ===
-async function test_invalid_json() {
-  console.log('\n[异常 6] 非法 JSON 消息');
-
-  const c1: any = await makeClient(0, 'InvalidJson');
-  if (c1.received.length === 0) {
-    console.log('  ✗ 入座失败');
-    return false;
-  }
-
-  let gotError = false;
-  c1.ws.on('message', (raw: any) => {
-    const m = JSON.parse(raw.toString());
-    if (m.type === 'error' && m.msg === '非法 JSON 消息') gotError = true;
-  });
-
-  c1.ws.send('not a json {');
-  await sleep(500);
-  try {
-    c1.ws.close();
-  } catch {}
-
-  if (gotError) {
-    console.log('  ✓ 非法 JSON 收到错误反馈');
-    return true;
-  } else {
-    console.log('  ✗ 非法 JSON 未收到错误反馈');
-    return false;
-  }
-}
-
-// === 测试 7: 缺少 type 字段 ===
-async function test_missing_type() {
-  console.log('\n[异常 7] 缺少 type 字段的消息');
-
-  const c1: any = await makeClient(0, 'MissingType');
-  if (c1.received.length === 0) {
-    console.log('  ✗ 入座失败');
-    return false;
-  }
-
-  let gotError = false;
-  c1.ws.on('message', (raw: any) => {
-    const m = JSON.parse(raw.toString());
-    if (m.type === 'error' && m.msg === '消息缺少 type 字段') gotError = true;
-  });
-
-  c1.ws.send(JSON.stringify({ foo: 'bar' }));
-  await sleep(500);
-  try {
-    c1.ws.close();
-  } catch {}
-
-  if (gotError) {
-    console.log('  ✓ 缺少 type 字段收到错误反馈');
-    return true;
-  } else {
-    console.log('  ✗ 缺少 type 字段未收到错误反馈');
-    return false;
-  }
-}
-
-// === 测试 8: 未知消息类型 ===
-async function test_unknown_type() {
-  console.log('\n[异常 8] 未知消息类型 (应仅 log warn, 不关闭连接)');
-
-  const c1: any = await makeClient(0, 'UnknownType');
-  if (c1.received.length === 0) {
-    console.log('  ✗ 入座失败');
-    return false;
-  }
-
-  let connectionClosed = false;
-  c1.ws.on('close', () => {
-    connectionClosed = true;
-  });
-
-  c1.ws.send(JSON.stringify({ type: 'totallyUnknownMessageType' }));
-  await sleep(800);
-  try {
-    c1.ws.close();
-  } catch {}
-
-  if (!connectionClosed) {
-    console.log('  ✓ 未知消息类型未关闭连接');
-    return true;
-  } else {
-    console.log('  ✗ 未知消息类型导致连接关闭');
-    return false;
-  }
-}
-
 // === 测试 9: 超大 payload (>64KB) ===
 async function test_oversized_payload() {
   console.log('\n[异常 9] 超大 payload (>64KB maxPayload)');
@@ -451,35 +253,6 @@ async function test_origin_check() {
   }
 }
 
-// === 测试 11: 重复入座 (同一玩家两次 JOIN) ===
-async function test_double_join() {
-  console.log('\n[异常 11] 重复入座 (同一连接发两次 JOIN)');
-
-  const c1: any = await makeClient(3, 'DoubleJoin');
-  if (c1.received.length === 0) {
-    console.log('  ✗ 入座失败');
-    return false;
-  }
-
-  let secondJoinError = false;
-  c1.ws.on('message', (raw: any) => {
-    const m = JSON.parse(raw.toString());
-    if (m.type === 'error' && m.msg.includes('已经入座')) secondJoinError = true;
-  });
-
-  // 同一连接再发一次 JOIN (不同座位)
-  send(c1.ws, { type: 'join', seat: 0, name: 'DoubleJoin2' });
-  await sleep(500);
-  try {
-    c1.ws.close();
-  } catch {}
-
-  // server.js:947 `if (ws.mySeat >= 0) return;` — 静默拒绝, 不报错
-  // 这是预期行为: 静默拒绝, 不报错
-  console.log('  ✓ 同一连接重复 JOIN 被静默拒绝 (server.js:947 if (ws.mySeat >= 0) return)');
-  return true;
-}
-
 // === 测试 12: 重连窗口期超时清座 (NODE_ENV=test 模式应秒级) ===
 async function test_reconnect_timeout() {
   console.log('\n[异常 12] 重连窗口期超时清座');
@@ -542,22 +315,19 @@ async function main() {
 
   const results = [];
 
+  // 只保留 e2e-accelerated.ts 未覆盖的用例。此前本文件有 12 个用例, 其中 7 个
+  // 与 e2e-accelerated.ts 的 anomaly_* 块重复 (重连同名/异名、限流、非法 JSON、
+  // 缺 type、未知 type、重复加入), 却在 CI 里另起一个服务器进程整套重跑一遍。
+  // 重复的一律交给 e2e-accelerated.ts, 这里专注于它没覆盖的 5 项。
   try {
     // 快速测试 (先跑)
-    results.push(['test_6_invalid_json', await test_invalid_json()]);
-    results.push(['test_7_missing_type', await test_missing_type()]);
-    results.push(['test_8_unknown_type', await test_unknown_type()]);
-    results.push(['test_5_rate_limit', await test_rate_limit()]);
-    results.push(['test_9_oversized_payload', await test_oversized_payload()]);
-    results.push(['test_10_origin_check', await test_origin_check()]);
-    results.push(['test_11_double_join', await test_double_join()]);
-    results.push(['test_3_reconnect_same_name', await test_reconnect_same_name()]);
-    results.push(['test_4_reconnect_other_name', await test_reconnect_other_name()]);
-    results.push(['test_2_half_open', await test_half_open()]);
+    results.push(['oversized_payload', await test_oversized_payload()]);
+    results.push(['origin_check', await test_origin_check()]);
+    results.push(['half_open', await test_half_open()]);
 
     // 慢测试 (后跑)
-    results.push(['test_12_reconnect_timeout', await test_reconnect_timeout()]);
-    results.push(['test_1_heartbeat_timeout', await test_heartbeat_timeout()]);
+    results.push(['reconnect_timeout', await test_reconnect_timeout()]);
+    results.push(['heartbeat_timeout', await test_heartbeat_timeout()]);
   } finally {
     console.log('\n[teardown] 关闭测试服务器');
     try {

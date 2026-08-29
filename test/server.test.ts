@@ -16,6 +16,7 @@ const {
   playerOrderOf,
   resetRoundState,
   getState,
+  drawForSeat, // 供 seedHands 构造非空局面
 } = server;
 
 // ------------------------------------------------------------
@@ -230,7 +231,24 @@ test('playerOrderOf: 第一个总是庄家', () => {
 // resetRoundState + getState: 状态重置
 // ------------------------------------------------------------
 
-test('resetRoundState: 重置后状态干净', () => {
+// 用导出的 drawForSeat 构造"非空的真实局面", 让下面这批断言真正有意义。
+//
+// 历史问题: 这些用例原本都在 resetRoundState() 之后立刻执行, 各家手牌全是空数组。
+// 于是 "handCounts 与 hands 一致" 比较的是 [] 与 [], "yourHand 是请求者自己的手牌"
+// 比较的是 [] 与 [] —— 无论实现坏成什么样都不可能失败, 只是把覆盖率数字刷上去了。
+function seedHands(counts: [number, number, number, number]) {
+  resetRoundState();
+  for (let i = 0; i < Math.max(...counts); i++) {
+    for (let seat = 0; seat < 4; seat++) {
+      if (i < counts[seat]) drawForSeat(seat, false);
+    }
+  }
+}
+
+test('resetRoundState: 重置后状态干净 (先污染再重置)', () => {
+  // 必须先造出脏状态, 否则"重置后是空的"对任何实现都成立
+  seedHands([13, 13, 13, 13]);
+  assert.deepStrictEqual(getState().handCounts, [13, 13, 13, 13], '前置条件: 应已发牌');
   resetRoundState();
   const s = getState();
   assert.strictEqual(s.gameOver, false);
@@ -245,49 +263,72 @@ test('resetRoundState: 重置后状态干净', () => {
 // buildReconnectState: 重连状态包
 // ------------------------------------------------------------
 
-test('buildReconnectState: 返回完整字段', () => {
-  resetRoundState();
+test('buildReconnectState: 返回完整字段 (且值不是 undefined)', () => {
+  seedHands([13, 13, 13, 13]);
   const rs = buildReconnectState(0);
-  // 必填字段
-  assert.ok('phase' in rs);
-  assert.ok('dealer' in rs);
-  assert.ok('currentTurn' in rs);
-  assert.ok('gameOver' in rs);
-  assert.ok('diceResults' in rs);
-  assert.ok('handCounts' in rs);
-  assert.ok('yourHand' in rs);
-  assert.ok('melds' in rs);
-  assert.ok('claimOffer' in rs);
-  assert.ok('isMyTurn' in rs);
-  assert.ok('mustDiscardOnly' in rs);
+  const required = [
+    'phase',
+    'dealer',
+    'currentTurn',
+    'gameOver',
+    'diceResults',
+    'handCounts',
+    'yourHand',
+    'melds',
+    'claimOffer',
+    'isMyTurn',
+    'mustDiscardOnly',
+  ];
+  for (const k of required) {
+    assert.ok(k in rs, `缺少字段 ${k}`);
+    // 旧断言只检查 'k in rs', 值为 undefined 也能通过。这里要求字段确实有值。
+    assert.notStrictEqual((rs as any)[k], undefined, `字段 ${k} 不应为 undefined`);
+  }
 });
 
-test('buildReconnectState: handCounts 与 hands 一致', () => {
-  resetRoundState();
+test('buildReconnectState: handCounts 与各家实际手牌一致', () => {
+  seedHands([13, 13, 12, 13]); // 庄家 13, 让 4 家张数不全相同
   const rs = buildReconnectState(0);
   const s = getState();
   assert.deepStrictEqual(
     rs.handCounts,
-    s.hands.map((h: any) => h.length)
+    s.hands.map((h: any) => h.length),
+    'handCounts 应逐家等于实际手牌张数'
   );
+  assert.deepStrictEqual(rs.handCounts, [13, 13, 12, 13]);
 });
 
-test('buildReconnectState: yourHand 是请求者自己的手牌', () => {
-  resetRoundState();
-  const rs = buildReconnectState(2);
+test('buildReconnectState: yourHand 是请求者自己的手牌 (按座位隔离)', () => {
+  // 4 家张数刻意不同, 才能验证"给你的是你自己的那份"而不是别家的
+  seedHands([13, 13, 5, 13]);
   const s = getState();
+
+  const rs0 = buildReconnectState(0);
   assert.deepStrictEqual(
-    rs.yourHand,
-    s.hands[2].map((t: any) => ({ id: t.id, type: t.type, value: t.value }))
+    rs0.yourHand,
+    s.hands[0].map((t: any) => ({ id: t.id, type: t.type, value: t.value })),
+    'seat 0 应拿到自己的手牌'
   );
+  assert.strictEqual(rs0.yourHand.length, 13);
+
+  const rs2 = buildReconnectState(2);
+  assert.deepStrictEqual(
+    rs2.yourHand,
+    s.hands[2].map((t: any) => ({ id: t.id, type: t.type, value: t.value })),
+    'seat 2 应拿到自己的手牌'
+  );
+  assert.strictEqual(rs2.yourHand.length, 5, 'seat 2 只发了 5 张, 不能拿到别家的 13 张');
+  assert.notDeepStrictEqual(rs0.yourHand, rs2.yourHand, '不同座位的手牌不应相同');
 });
 
-test('buildReconnectState: melds 是 4 家副露的深拷贝', () => {
-  resetRoundState();
-  const rs = buildReconnectState(0);
-  assert.deepStrictEqual(rs.melds, [[], [], [], []]);
-  // 修改 rs.melds 不应影响内部状态
-  rs.melds[0].push({ kind: 'pong', tiles: [], fromSeat: 0 });
-  const s = getState();
-  assert.strictEqual(s.melds[0].length, 0);
+test('buildReconnectState: melds 每次都是独立副本 (不共享引用)', () => {
+  seedHands([13, 13, 13, 13]);
+  const a = buildReconnectState(0);
+  const b = buildReconnectState(0);
+  // 两份重连包必须完全独立: 改一份不应影响另一份, 也不应影响服务端状态
+  a.melds[0].push({ kind: 'pong', tiles: [], fromSeat: 0 } as any);
+  assert.strictEqual(b.melds[0].length, 0, '改 a 不应影响 b');
+  assert.strictEqual(getState().melds[0].length, 0, '改 a 不应影响服务端状态');
+  assert.notStrictEqual(a.melds, b.melds, '两次调用应返回不同的数组对象');
+  assert.notStrictEqual(a.melds[0], b.melds[0], '逐家数组也不应共享引用');
 });
