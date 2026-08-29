@@ -108,7 +108,7 @@ test('P0-1: 连发两次 START_DEAL 不再双倍发牌 (handCounts 保持庄14�
 });
 
 test('computeSelfOptionsPure: 纯函数可独立调用 (P1-2 分步验证)', async () => {
-  const { computeSelfOptionsPure } = await import('../server/self-options.ts');
+  const { computeSelfOptionsPure } = await import('../lib/self-options.ts');
   // 14 张七对手牌 (7 对) → canWin 应为 true
   const hand: any[] = [];
   for (let i = 1; i <= 7; i++) { hand.push({ type: 'wan', value: i }); hand.push({ type: 'wan', value: i }); }

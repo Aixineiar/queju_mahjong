@@ -35,8 +35,6 @@ export interface Meld {
   tiles: Tile[];
   fromSeat: number;
   meldIdx?: number;
-  slot?: number;
-  objs?: unknown[];
 }
 
 /** 听牌提示项 */

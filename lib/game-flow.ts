@@ -32,7 +32,6 @@ export interface ClaimResult {
 
 export interface CalcNextDealerArgs {
   winner: number;
-  selfDraw: boolean;
   isDraw: boolean;
   currentDealer: number;
 }
@@ -73,8 +72,9 @@ export function resolveClaim(offer: ClaimOffer): ClaimResult {
  * 计算下一局庄家
  * 庄家胡牌或流局 → 连庄; 否则下家做庄
  *
+ * 连庄只取决于"是不是庄家自己胡的", 与自摸/点炮无关 —— 所以没有 selfDraw 参数。
+ *
  * @param args.winner 胡牌者 seat (-1 表示流局)
- * @param args.selfDraw 是否自摸
  * @param args.isDraw 是否流局
  * @param args.currentDealer 当前庄家
  * @returns 新庄家 seat

@@ -43,7 +43,7 @@ import { TIMING, tick, TEST_MODE, MANUAL_TEST, TEST_DEAL_ENABLED } from './serve
 import type { Seat, Meld, Claim } from './server/types.ts';
 import { resolveClaim, calcNextDealer, validateDiscard, calcClaimOptions, type SimpleTile } from './lib/game-flow.ts';
 import { saveStats, loadStats } from './server/stats.ts';
-import { computeSelfOptionsPure } from './server/self-options.ts';
+import { computeSelfOptionsPure } from './lib/self-options.ts';
 
 // WebSocket 扩展 (附加业务字段)
 declare module 'ws' {
@@ -197,6 +197,11 @@ let kongDrawSeat = -1;
 let pendingKong: { seat: number; kind: string; value: Tile; md: Meld } | null = null;
 const restartReady = new Set<number>(); // 已点"再来一局"的 seat 集合
 let discards: Tile[][] = [[], [], [], []];
+// 权威的"最后一次弃牌"记录。
+// 不能靠 discards.flat().at(-1) 推导: 那样拿到的是"座位号最大的那家最后一次弃牌",
+// 而不是时间上最近的一张 —— 只要最后出牌的不是座位号最大的那家, 重连后客户端
+// 的高亮箭头就会指向错误的牌。出牌时记录、开局重置, 顺带省掉每次重连的 flat() 拷贝。
+let lastDiscard: { seat: number; tile: Tile } | null = null;
 // 缓存最后一次 winBc 消息, 用于胡牌后重连时补发给客户端
 // 让玩家重连后能看到胡牌弹窗 + 再来一局按钮
 let lastWinBcSnapshot: object | null = null;
@@ -614,9 +619,11 @@ function handleDraw() {
   const tenpaiResults = seats.map((s, i) => {
     if (!s) return false;
     try {
-      // 13 张时调 tenpai (流局时各家 13 张, 庄家也是 13 张因最后摸的已打出)
       const hand = hands[i];
-      if (hand.length === 13) {
+      // 听牌长度随副露数变化: 零副露 13 张, 每多一个副露少 3 张。
+      // 硬编码 13 会让所有碰/杠过的家一律被误判成"未听牌", 每次流局白扣 1 番。
+      const waitLen = (4 - melds[i].length) * 3 + 1;
+      if (hand.length === waitLen) {
         const waits = tenpai(hand, melds[i].length);
         return waits.length > 0;
       }
@@ -625,9 +632,13 @@ function handleDraw() {
       return false;
     }
   });
-  const listeners = tenpaiResults.filter(Boolean).length;
-  const nonListeners = 4 - listeners;
-  if (listeners > 0 && listeners < 4 && nonListeners > 0) {
+  // 只统计实际坐了人的座位。用 4 - listeners 会把空座位算成"不听牌者",
+  // 与下面只给在场座位结算的循环不一致, 导致奖罚数额对不上。
+  const occupied = seats.map((s) => !!s);
+  const listeners = tenpaiResults.filter((r, i) => r && occupied[i]).length;
+  const nonListeners = tenpaiResults.filter((r, i) => !r && occupied[i]).length;
+  // listeners < 4 是冗余条件 (nonListeners > 0 已蕴含), 去掉
+  if (listeners > 0 && nonListeners > 0) {
     // 不听者各 -1, 听者各 +(nonListeners/listeners) 番 (取整)
     const penalty = 1;
     const reward = Math.floor((nonListeners * penalty) / listeners);
@@ -691,7 +702,7 @@ function openClaimWindow(tile: Tile, bySeat: number, opts?: { robKong?: boolean 
   }
   // 开认领窗口
   const deadline = Date.now() + TIMING.claimWindow;
-  claim = { tile, fromSeat: bySeat, offers, pending: new Set<number>(), responses: {}, timer: null, deadline };
+  claim = { tile, fromSeat: bySeat, offers, responses: {}, timer: null, deadline };
   for (const sStr of Object.keys(offers)) {
     const s = +sStr;
     const seat = seats[s];
@@ -739,7 +750,12 @@ function resolveClaims() {
         });
         broadcast({ type: MSG.TURN_CHANGE, seat: pk.seat, lastDiscardBy: -1, draw: false, wallRemaining: wallRemaining() });
         kongDrawSeat = pk.seat;
-        drawForSeat(pk.seat, true);
+        // 牌墙已空时必须立刻流局: 丢弃 drawForSeat 的返回值会让该家少一张牌,
+        // 之后 canWin 再也匹配不上, 整局都带着损坏的手牌数继续打下去。
+        if (!drawForSeat(pk.seat, true)) {
+          handleDraw();
+          return;
+        }
         sendSelfOptions(pk.seat);
         scheduleActionTimer(pk.seat);
         return;
@@ -775,7 +791,11 @@ function resolveClaims() {
     currentTurn = winner;
     broadcast({ type: MSG.TURN_CHANGE, seat: winner, lastDiscardBy: fromSeat, draw: false, wallRemaining: wallRemaining() });
     kongDrawSeat = winner;
-    drawForSeat(winner, true); // 杠后从牌墙尾摸
+    // 同上: 牌墙已空时立刻流局, 不能让该家带着少一张牌的手继续打
+    if (!drawForSeat(winner, true)) {
+      handleDraw();
+      return;
+    }
     sendSelfOptions(winner); // 摸后可能再杠/自摸胡
     scheduleActionTimer(winner);
     return;
@@ -809,7 +829,9 @@ function resolveClaims() {
 }
 
 function recordDiscard(seat: number, tile: Tile) {
-  discards[seat].push({ id: tile.id, type: tile.type, value: tile.value });
+  const rec = { id: tile.id, type: tile.type, value: tile.value } as Tile;
+  discards[seat].push(rec);
+  lastDiscard = { seat, tile: rec };
 }
 
 // 出牌落地 (DISCARD 处理器与超时自动代打共用)
@@ -912,7 +934,7 @@ function doWin(
     seats[dealer]!.consecutiveDealerWins = 0;
   }
   const prevDealer = dealer;
-  dealer = calcNextDealer({ winner: seat, selfDraw, isDraw: false, currentDealer: prevDealer });
+  dealer = calcNextDealer({ winner: seat, isDraw: false, currentDealer: prevDealer });
   if (dealer === prevDealer) {
     logger.info('game', '连庄', {
       dealer,
@@ -963,7 +985,11 @@ function doKong(seat: number, kind: string, value: Tile) {
     broadcast({ type: MSG.MELD_BC, seat, kind: 'ckong', tiles: taken, fromSeat: seat, meldIdx: mIdx });
     broadcast({ type: MSG.TURN_CHANGE, seat, lastDiscardBy: -1, draw: false, wallRemaining: wallRemaining() });
     kongDrawSeat = seat;
-    drawForSeat(seat, true);
+    // 同上: 牌墙已空时立刻流局, 不能带着少一张牌的手继续打
+    if (!drawForSeat(seat, true)) {
+      handleDraw();
+      return true;
+    }
     sendSelfOptions(seat);
     scheduleActionTimer(seat);
     return true;
@@ -1011,7 +1037,11 @@ function doKong(seat: number, kind: string, value: Tile) {
     });
     broadcast({ type: MSG.TURN_CHANGE, seat, lastDiscardBy: -1, draw: false, wallRemaining: wallRemaining() });
     kongDrawSeat = seat;
-    drawForSeat(seat, true);
+    // 同上: 牌墙已空时立刻流局, 不能带着少一张牌的手继续打
+    if (!drawForSeat(seat, true)) {
+      handleDraw();
+      return true;
+    }
     sendSelfOptions(seat);
     scheduleActionTimer(seat);
     return true;
@@ -1023,8 +1053,9 @@ function doKong(seat: number, kind: string, value: Tile) {
 function buildReconnectState(seat: number) {
   // 完整重连状态包 — 含 lastDiscardId/wallCursor/claim/selfOptions,
   // 让玩家在任何时候重连都能恢复正常对局
-  const flatDiscards = discards.flat();
-  const lastDisc = flatDiscards.length > 0 ? flatDiscards[flatDiscards.length - 1] : null;
+  // 用权威的 lastDiscard 记录, 不再用 discards.flat().at(-1) —— 后者取到的是
+  // "座位号最大的那家最后弃的牌", 而非时间上最近的一张。
+  const lastDisc = lastDiscard;
   return {
     phase,
     dealer,
@@ -1047,8 +1078,8 @@ function buildReconnectState(seat: number) {
     ),
     discards: discards.map((arr) => arr.map((t) => ({ id: t.id, type: t.type, value: t.value }))),
     // 最后弃牌信息 (客户端高亮箭头用)
-    lastDiscardId: lastDisc ? lastDisc.id : null,
-    lastDiscardBy: lastDisc ? discards.findIndex((arr) => arr.includes(lastDisc)) : -1,
+    lastDiscardId: lastDisc ? lastDisc.tile.id : null,
+    lastDiscardBy: lastDisc ? lastDisc.seat : -1,
     // 牌墙游标 (让客户端知道牌墙消耗到哪了)
     wallCursor: dealCursor,
     wallBackCursor: backCursor,
@@ -1361,6 +1392,7 @@ function resetRoundState() {
   hands = [[], [], [], []];
   melds = [[], [], [], []];
   discards = [[], [], [], []];
+  lastDiscard = null;
   claim = null;
   mustDiscardOnly = false;
   gameOver = false;
@@ -1495,7 +1527,6 @@ function joinNew(ws: WebSocket, want: number, incomingName: string) {
   seats[want] = {
     ws,
     name: incomingName,
-    ready: true,
     lastPongAt: Date.now(),
     disconnectedAt: null,
     reconnectTimer: null,
@@ -1751,9 +1782,14 @@ process.on('uncaughtException', (err) => {
   logger.error('fatal', 'uncaughtException, 准备退出', { err: err.message, stack: err.stack });
   setTimeout(() => process.exit(1), 1000);
 });
+// unhandledRejection 不退出: 单个请求的异步异常不应该让整个服务器下线。
+// 历史上 static.ts 的 decodeURIComponent 就因为"一律 exit(1)"这条策略,
+// 把一条 GET /% 放大成了全服宕机。请求级异常应在各自 try/catch 内消化,
+// 这里只记录并继续服务。真正状态损坏的同步异常仍由 uncaughtException 处理。
 process.on('unhandledRejection', (reason) => {
-  logger.error('fatal', 'unhandledRejection, 准备退出', { reason: String(reason) });
-  setTimeout(() => process.exit(1), 1000);
+  logger.error('unhandledRejection', '已记录, 进程继续运行', {
+    reason: reason instanceof Error ? { err: reason.message, stack: reason.stack } : String(reason),
+  });
 });
 
 // 导出内部函数供单元测试

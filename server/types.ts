@@ -13,13 +13,11 @@ export interface Meld {
   fromSeat: number;
   meldIdx?: number;
   upgrade?: boolean;
-  slot?: number;
 }
 
 export interface Seat {
   ws: import('ws').WebSocket | null;
   name: string;
-  ready: boolean;
   disconnectedAt: number | null;
   reconnectTimer: NodeJS.Timeout | null;
   lastPongAt: number;
@@ -36,7 +34,6 @@ export interface Seat {
 export interface Claim {
   tile: Tile;
   fromSeat: number;
-  pending: Set<number>;
   offers: Record<number, string[]>;
   responses: Record<number, { action: 'win' | 'kong' | 'pong' | 'pass'; value?: Tile }>;
   timer: NodeJS.Timeout | null;

@@ -168,9 +168,30 @@ test('originAllowed: 同源 http 放行', () => {
   assert.strictEqual(originAllowed(req), true);
 });
 
-test('originAllowed: 同源 https 放行', () => {
-  const req = { headers: { origin: 'https://example.com', host: 'example.com' } };
-  assert.strictEqual(originAllowed(req), true);
+test('originAllowed: 白名单内 Origin 放行, 且不受客户端可控的 Host 头影响', () => {
+  // 关键安全属性: 判定只依据白名单, 完全不看 Host。
+  // 旧实现用 origin === `http://${host}` 做"同源"判断, 而 Host 由客户端提供,
+  // 反代/隧道后不可信 —— 伪造 Host 即可让任意 Origin 通过, 构成 CSWSH 漏洞。
+  assert.strictEqual(originAllowed({ headers: { origin: 'http://localhost:8080' } }), true);
+  assert.strictEqual(
+    originAllowed({ headers: { origin: 'http://localhost:8080', host: 'evil.com' } }),
+    true,
+    '白名单内的 Origin 应放行; Host 头被忽略, 不再参与判定'
+  );
+});
+
+test('originAllowed: ALLOWED_ORIGINS 可显式配置白名单', () => {
+  const saved = process.env.ALLOWED_ORIGINS;
+  try {
+    process.env.ALLOWED_ORIGINS = 'https://mahjong.example.com, http://192.168.1.10:8080';
+    assert.strictEqual(originAllowed({ headers: { origin: 'https://mahjong.example.com' } }), true);
+    assert.strictEqual(originAllowed({ headers: { origin: 'http://192.168.1.10:8080' } }), true);
+    // 配置白名单后, 连本机默认来源也一并收紧
+    assert.strictEqual(originAllowed({ headers: { origin: 'http://localhost:8080' } }), false);
+  } finally {
+    if (saved === undefined) delete process.env.ALLOWED_ORIGINS;
+    else process.env.ALLOWED_ORIGINS = saved;
+  }
 });
 
 test('originAllowed: 跨源拒绝', () => {
@@ -178,9 +199,14 @@ test('originAllowed: 跨源拒绝', () => {
   assert.strictEqual(originAllowed(req), false);
 });
 
-test('originAllowed: 有 Origin 无 host 拒绝', () => {
-  const req = { headers: { origin: 'http://localhost:8080' } };
-  assert.strictEqual(originAllowed(req), false);
+test('originAllowed: 不在白名单的 Origin 一律拒绝 (伪造 Host 不能放行)', () => {
+  // 旧实现拿 origin 与客户端提供的 Host 比对, 于是只要伪造 Host 就能放行任意 Origin。
+  // 现在 Host 完全不参与判定: Origin 自洽也不够, 必须显式出现在白名单里。
+  assert.strictEqual(
+    originAllowed({ headers: { origin: 'https://example.com', host: 'example.com' } }),
+    false,
+    '未在 ALLOWED_ORIGINS 中配置的来源应拒绝'
+  );
 });
 
 // ------------------------------------------------------------

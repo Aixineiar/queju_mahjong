@@ -83,6 +83,14 @@ export function generateWallPositions(count: number) {
 }
 
 // 生成 wallBack 位置 (与 buildWalls 顺序一致: side 3→0 逆序, 每个 side 从左到右)
+//
+// 必须与 generateWallPositions 产出【完全相同的位置集合】, 只是顺序相反 ——
+// 因为 wallRecords 与 wallBackRecords 引用同一批 WallRecord 对象, 靠位置键匹配。
+// 原实现用 `c += 2` 步进且每次推进两列, perSide 为奇数 (17) 时会越过最后一列,
+// 生成第 17 列这个不存在的"幻影位置": 136 条里只有 130 条能对上正面位置,
+// 剩下 6 条在 byPosKey 查表时丢失 —— 于是 wallBackRecords 只剩 130 条,
+// 再被 scene.ts 按 /4 切分时得到 32.5 这种小数步长, 写回 66 个 undefined。
+// 表现是: 约 3/4 的局面里每次杠的补牌都从桌面中心凭空冒出, 牌墙视觉上永不减少。
 export function generateWallBackPositions(count: number) {
   const positions: WallPosition[] = [];
   const { perSide, layers } = CFG.wall;
@@ -94,19 +102,14 @@ export function generateWallBackPositions(count: number) {
     const side = WALL_SIDES[si];
     const cos = Math.cos(side.rotY);
     const sin = Math.sin(side.rotY);
-    for (let c = 0; c < perSide; c += 2) {
-      // c0
-      const localX0 = (c - (perSide - 1) / 2) * sp;
-      const x0 = side.x + localX0 * cos;
-      const z0 = side.z - localX0 * sin;
-      positions.push({ x: x0, y: layerY[top], z: z0, rotY: side.rotY, layer: top });
-      positions.push({ x: x0, y: layerY[bot], z: z0, rotY: side.rotY, layer: bot });
-      // c1
-      const localX1 = (c + 1 - (perSide - 1) / 2) * sp;
-      const x1 = side.x + localX1 * cos;
-      const z1 = side.z - localX1 * sin;
-      positions.push({ x: x1, y: layerY[top], z: z1, rotY: side.rotY, layer: top });
-      positions.push({ x: x1, y: layerY[bot], z: z1, rotY: side.rotY, layer: bot });
+    // 逐列推进 (c 每次 +1), 每列压入上下两层 —— 与 generateWallPositions
+    // 用同一套坐标公式, 保证两份记录是彼此的排列, 且不产生越界列。
+    for (let c = 0; c < perSide; c++) {
+      const localX = (c - (perSide - 1) / 2) * sp;
+      const x = side.x + localX * cos;
+      const z = side.z - localX * sin;
+      positions.push({ x, y: layerY[top], z, rotY: side.rotY, layer: top });
+      positions.push({ x, y: layerY[bot], z, rotY: side.rotY, layer: bot });
     }
   }
   return positions.slice(0, count);

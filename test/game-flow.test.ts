@@ -80,23 +80,26 @@ test('resolveClaim: 部分响应部分未响应 → 取响应中的最高优先�
 // calcNextDealer 测试: 连庄/换庄逻辑
 // ============================================================
 
-test('calcNextDealer: 庄家胡牌 → 连庄', () => {
-  assert.equal(calcNextDealer({ winner: 0, selfDraw: true, isDraw: false, currentDealer: 0 }), 0);
-  assert.equal(calcNextDealer({ winner: 0, selfDraw: false, isDraw: false, currentDealer: 0 }), 0);
-});
-
-test('calcNextDealer: 闲家胡牌 → 换庄 (下家做庄)', () => {
-  assert.equal(calcNextDealer({ winner: 1, selfDraw: false, isDraw: false, currentDealer: 0 }), 1);
-  assert.equal(calcNextDealer({ winner: 2, selfDraw: false, isDraw: false, currentDealer: 1 }), 2);
-  assert.equal(calcNextDealer({ winner: 0, selfDraw: false, isDraw: false, currentDealer: 3 }), 0);
-});
-
-test('calcNextDealer: 流局 → 连庄', () => {
-  assert.equal(calcNextDealer({ winner: -1, selfDraw: false, isDraw: true, currentDealer: 2 }), 2);
-});
-
-test('calcNextDealer: 闲家自摸 → 换庄', () => {
-  assert.equal(calcNextDealer({ winner: 1, selfDraw: true, isDraw: false, currentDealer: 0 }), 1);
+// 连庄只取决于"是不是庄家自己胡的", 与自摸/点炮无关 —— 因此没有 selfDraw 参数。
+// 历史教训: 这里曾有一条标题为「庄家自摸 → 连庄」的用例传 selfDraw: true,
+// 但 calcNextDealer 从来不读该参数, 那条断言与「庄家胡牌 → 连庄」完全等价,
+// 标题宣称的行为代码并未实现。改成表驱动, 明确覆盖真正的分支。
+test('calcNextDealer: 连庄/换庄 (表驱动)', () => {
+  const cases = [
+    { name: '庄家胡牌 → 连庄', winner: 0, isDraw: false, currentDealer: 0, expect: 0 },
+    { name: '庄家在 seat 3 胡牌 → 连庄', winner: 3, isDraw: false, currentDealer: 3, expect: 3 },
+    { name: '闲家胡牌 → 换庄', winner: 1, isDraw: false, currentDealer: 0, expect: 1 },
+    { name: '闲家胡牌 → 下家做庄 (seat 2 庄)', winner: 1, isDraw: false, currentDealer: 2, expect: 3 },
+    { name: '跨 seat 边界换庄 (3→0)', winner: 0, isDraw: false, currentDealer: 3, expect: 0 },
+    { name: '流局 → 连庄', winner: -1, isDraw: true, currentDealer: 2, expect: 2 },
+  ];
+  for (const c of cases) {
+    assert.equal(
+      calcNextDealer({ winner: c.winner, isDraw: c.isDraw, currentDealer: c.currentDealer }),
+      c.expect,
+      c.name
+    );
+  }
 });
 
 // ============================================================
@@ -195,14 +198,6 @@ test('calcClaimOptions: 可胡 → 含 win', () => {
 // ============================================================
 // 边界 case 补充
 // ============================================================
-
-test('calcNextDealer: 庄家自摸 → 连庄 (winner=currentDealer, selfDraw=true)', () => {
-  assert.equal(calcNextDealer({ winner: 2, selfDraw: true, isDraw: false, currentDealer: 2 }), 2);
-});
-
-test('calcNextDealer: 跨 seat 边界换庄 (3→0)', () => {
-  assert.equal(calcNextDealer({ winner: 0, selfDraw: false, isDraw: false, currentDealer: 3 }), 0);
-});
 
 test('validateDiscard: 认领窗口期 + 不是你的回合 → 优先返回认领窗口错误', () => {
   // claimActive=true 时, 即使不是你的回合也优先返回"等待碰杠胡处理"

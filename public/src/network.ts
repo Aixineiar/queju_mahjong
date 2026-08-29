@@ -2,12 +2,12 @@
 // network.ts — WebSocket 客户端 + 单机模式入口
 // ============================================================
 // - 连接/指数退避重连/重连倒计时 UI, 区分主动关闭与被动关闭
-// - seatToken 持久化到 localStorage + sessionStorage + BroadcastChannel 跨标签页共享
+// - seatToken 持久化到 sessionStorage (不落 localStorage), 用 BroadcastChannel 跨标签页共享
 // - S→C 消息带 seq 序号, 检测到跳号 (丢消息) 时主动断开重连, 通过重连状态包恢复完整局面
 // - 单机模式 (?mode=single): 用本地 LocalEngine 替代 WebSocket, 同样经过 handleServer 派发
 // ------------------------------------------------------------
 import { networkRefs } from './state/network-refs.ts';
-import { MSG } from './constants.ts';
+import { MSG, DBG, safeDecode } from './constants.ts';
 import { ZH } from './i18n/zh.ts';
 import { handleServer } from './handlers/index.ts';
 import { toast } from './ui.ts';
@@ -28,24 +28,34 @@ export function startSinglePlayer(yourSeat: number, yourName: string) {
     // engine 已注入 seq, 单机无需重连/跳号检测, 直接派发
     handleServer(msg);
   });
-  // 暴露到 window 便于调试 (生产环境可关闭, 不影响功能)
-  if (typeof window !== 'undefined') {
+  // 暴露到 window 便于调试。必须门控: 该实例持有四家全部暗手牌与牌墙剩余牌,
+  // 生产环境下任何页面脚本都能读到, 等于内置一个作弊接口。
+  if (DBG && typeof window !== 'undefined') {
     (window as any).__engine = singlePlayerEngine;
   }
 }
 
-// seatToken 鉴权 — 服务端在 WELCOME 消息中返回, 重连时携带防止同名踢人攻击
-// 持久化到 localStorage (跨标签页共享), 配合 BroadcastChannel 通知其他标签页;
-// 同时保留 sessionStorage 作为备份, 双重持久化提高可靠性
+// seatToken 鉴权 — 服务端在 WELCOME 消息中返回, 重连时携带防止同名踢人攻击。
+//
+// 只存 sessionStorage, 不再存 localStorage: token 等价于"这个座位的所有权凭证",
+// 而 localStorage 持久化且跨标签页可读 —— 任何 XSS 或同域脚本都能长期窃取,
+// 关掉浏览器后依然留着。sessionStorage 随标签页关闭即失效, 暴露窗口小得多。
+// 跨标签页同步改用 BroadcastChannel (见下), 不再依赖共享存储。
+// 旧版本曾把 token 写进 localStorage, 启动时顺手清掉遗留值。
 let seatToken: string | null = null;
-const SEAT_TOKEN_STORAGE_KEY = 'mj_seat_token';
+const SEAT_TOKEN_STORAGE_KEY_LEGACY = 'mj_seat_token'; // 仅用于清理旧版遗留
 const SEAT_TOKEN_STORAGE_KEY_SESSION = 'mj_seat_token_session';
+try {
+  localStorage.removeItem(SEAT_TOKEN_STORAGE_KEY_LEGACY);
+} catch {
+  /* localStorage 不可用 (隐私模式), 忽略 */
+}
 
 // 消息序列号: 检测服务端广播丢消息
 let clientSeq = 0; // C→S 消息序列号
 let lastServerSeq = -1; // S→C 期望的下一个序列号 (-1 表示尚未建立)
 
-// BroadcastChannel 跨标签页同步 token (老浏览器不支持时退化为仅 localStorage)
+// BroadcastChannel 跨标签页同步 token (老浏览器不支持时退化为仅本标签页内存)
 let tokenChannel: BroadcastChannel | null = null;
 try {
   tokenChannel = new BroadcastChannel('mj_seat_token_sync');
@@ -72,29 +82,23 @@ try {
 }
 
 function loadSeatToken(): string | null {
-  // 优先从 sessionStorage 读 (本标签页最近一次设置), 不存在再从 localStorage 读 (跨标签页共享)
+  // 只读 sessionStorage。不再回退到 localStorage —— 那会让 token 长期留在磁盘上,
+  // 任何同域脚本都能读到, 且关掉浏览器也不失效。
   try {
     const sess = sessionStorage.getItem(SEAT_TOKEN_STORAGE_KEY_SESSION);
     if (sess) return sess;
   } catch {
     /* sessionStorage 不可用 (隐私模式), 仅内存保存 */
   }
-  try {
-    return localStorage.getItem(SEAT_TOKEN_STORAGE_KEY);
-  } catch {
-    return seatToken;
-  }
+  return seatToken;
 }
 
 function saveSeatToken(token: any) {
   seatToken = token;
   try {
     if (token) {
-      // 双重持久化: localStorage (跨标签页共享) + sessionStorage (本标签页快速读取)
-      localStorage.setItem(SEAT_TOKEN_STORAGE_KEY, token);
       sessionStorage.setItem(SEAT_TOKEN_STORAGE_KEY_SESSION, token);
     } else {
-      localStorage.removeItem(SEAT_TOKEN_STORAGE_KEY);
       sessionStorage.removeItem(SEAT_TOKEN_STORAGE_KEY_SESSION);
     }
   } catch {
@@ -159,8 +163,8 @@ function connect() {
     if (networkRefs.ui.loaderText) networkRefs.ui.loaderText.textContent = ZH.loaderWaiting;
     const params = new URLSearchParams(location.search);
     const seat = parseInt(params.get('seat') ?? '-1', 10);
-    const name = decodeURIComponent(params.get('name') || '玩家');
-    // 重连时携带 seatToken (从 localStorage 读取, 跨标签页共享)
+    const name = safeDecode(params.get('name'), '玩家');
+    // 重连时携带 seatToken (从 sessionStorage 读取, 跨标签页由 BroadcastChannel 同步)
     const token = loadSeatToken();
     clientSeq = 0;
     lastServerSeq = -1;
@@ -252,8 +256,8 @@ window.addEventListener('beforeunload', () => {
       /* 忽略 */
     }
   }
-  // 页面卸载时不清理 token (让刷新后能重连), 关闭标签页时由浏览器清理 sessionStorage
-  // 注: 用户主动 close 标签页时, 浏览器会自动清理 sessionStorage, localStorage 保留供下次会话
+  // 页面卸载时不清理 token (让刷新后能重连); 关闭标签页时浏览器自动清理 sessionStorage,
+  // token 随会话一起失效 —— 这正是只存 sessionStorage 的目的。
 });
 
 // 页面隐藏 (visibilitychange) 时提示用户, 节省资源

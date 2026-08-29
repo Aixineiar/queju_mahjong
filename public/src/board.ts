@@ -109,7 +109,12 @@ function setEmissive(mesh: any, color: any) {
   if (!mesh.material) return;
   const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
   const face = mats[4] || mats[0];
-  if (face && face.emissive) face.emissive.setHex(color);
+  if (!face || !face.emissive) return;
+  // 必须跳过 TileFactory 的共享单例材质: 它们是所有牌共用的, 改 emissive 会让
+  // 整面牌墙和所有暗牌一起发光, 而且永远无法还原。典型触发路径是胡牌高亮 —— 它
+  // 会遍历副露 objs, 而暗杠的背面牌材质槽 4 正是共享的 backMat。
+  if (face === TileFactory.sideMat || face === TileFactory.backMat) return;
+  face.emissive.setHex(color);
 }
 
 function highlightLastDiscard() {
@@ -162,7 +167,10 @@ function finalizeThrow(obj: any) {
 
 // ============ 取牌对象 (用于副露渲染) ============
 function obtainTileObj(seat: any, tv: any, isBack: any) {
-  if (seat === MY_SEAT && !isBack) {
+  // 注意: 这里不能按 isBack 跳过 MY_SEAT 分支。暗杠时 play.ts 会把首尾两张标为
+  // isBack, 若因此不从 myHand 移除, 手牌会永久残留幽灵牌 —— myTotalTiles() 虚高,
+  // 之后每次打出真牌都会被服务端拒绝"你没有这张牌"。暗牌必须离开手牌, 只是改以牌背呈现。
+  if (seat === MY_SEAT) {
     // 关键: 用 id 匹配 (不是 type/value), 保证 splice 的牌与服务端 takeFromHand 取的是同一张
     // 否则手里有多张同牌时, 客户端 splice 的 id 可能与服务端不一致,
     // 导致后续打出剩余牌时服务端报"你没有这张牌"
@@ -185,7 +193,26 @@ function obtainTileObj(seat: any, tv: any, isBack: any) {
       const o = handState.myHand.splice(i, 1)[0];
       // 手牌变化, 通知 interaction
       emit(EV.HAND_CHANGED);
+      if (isBack) {
+        // 暗杠暗牌: 复用同一 id 换成背面牌实例, 继承原位置避免视觉跳变
+        sceneRefs.seatPivot?.remove(o.mesh);
+        if (o.body) world.removeBody(o.body);
+        const back: any = createStandTileBack(o.id);
+        sceneRefs.seatPivot!.add(back.mesh);
+        back.body.position.copy(o.body.position);
+        back.body.quaternion.copy(o.body.quaternion);
+        back.mesh.position.copy(back.body.position);
+        back.mesh.quaternion.copy(back.body.quaternion);
+        interactionState.dirtyBodies.set(back.body, back.mesh);
+        return back;
+      }
       return o;
+    }
+    if (tv.id != null) {
+      console.error('[sync] obtainTileObj: id 与 type/value 均匹配失败, 手牌计数将与服务端不一致', {
+        tileId: tv.id,
+        myHandIds: handState.myHand.map((o: any) => o.id),
+      });
     }
   }
   if (seat !== MY_SEAT) {
@@ -292,6 +319,14 @@ function _assignNearestPositions(everything: any, gridPositions: any, wallPositi
 }
 
 function resetBoard(animate = false, onComplete?: any) {
+  // 两次重置可能重叠 (例如胡牌后 4 家几乎同时点"再来一局", 两条 PHASE.DICE 相继
+  // 到达)。_resetAnimState 是单槽, 若不先收尾上一次就直接覆盖, 上一次的定时器
+  // 仍会触发, 而它的守卫 `if (_resetAnimState && !_resetAnimState.finalized)`
+  // 读到的已是新状态 —— 于是旧定时器动画新对象、并提前 finalize 新流程,
+  // 表现为动画错乱和牌墙 mesh 泄漏。进入前强制收尾。
+  if (_resetAnimState && !_resetAnimState.finalized) {
+    forceCompleteResetAnim();
+  }
   if (!animate) {
     doResetBoard();
     if (typeof onComplete === 'function') onComplete();
@@ -573,16 +608,14 @@ function forceCompleteResetAnim() {
 function disposeMeshMaterials(mesh: THREE.Mesh | { material: unknown }) {
   const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
   for (const mat of mats as any[]) {
-    if (!mat || mat === TileFactory.sideMat || mat === TileFactory.backMat) continue;
-    // faceMat.map 是 atlas 纹理的 clone, 需单独 dispose (底层图像共享, 不释放)
-    if (
-      mat.map &&
-      mat.map !== (TileFactory.sideMat as any).map &&
-      mat.map !== (TileFactory.backMat as any).map &&
-      typeof mat.map.dispose === 'function'
-    ) {
-      mat.map.dispose();
-    }
+    // 共享材质 (侧面 / 牌背 / 按牌型缓存的牌面) 不能随单张牌释放, 否则其他牌会
+    // 立刻失去材质; 它们的生命周期由 TileFactory 统一管理。
+    if (!mat || TileFactory.isShared(mat)) continue;
+    // 只 dispose 材质本身, 绝不 dispose 其 map:
+    // 所有 faceMat 的 map 都是 atlas 的 clone, 共享同一个 source。three.js 按
+    // source 引用计数, 若把 clone 全部 dispose 掉, 计数归零会删除 2304×1536
+    // (~14MB) 的 GPU 纹理, 下一局又要重新上传一次 —— 正好抵消掉共享 atlas 的意义,
+    // 表现为每局开始时的明显卡顿。atlas 的生命周期归 Tex 管。
     if (typeof mat.dispose === 'function') mat.dispose();
   }
 }

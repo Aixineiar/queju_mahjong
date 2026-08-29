@@ -360,26 +360,30 @@ function _exportCsv(): void {
 //   perf.history()      // 打印完整历史
 //   perf.disable()      // 关闭监控
 //   perf.enable()       // 开启监控
-window.perf = {
-  summary: () => {
-    console.table(perf._history.slice(-10));
-  },
-  slowFrames: () => {
-    console.table(perf._slowFrames);
-  },
-  history: () => {
-    console.table(perf._history);
-  },
-  disable: () => {
-    perf.enabled = false;
-    if (perf._hud) perf._hud.style.display = 'none';
-    console.log('[perf] 已关闭');
-  },
-  enable: () => {
-    perf.enabled = true;
-    if (perf._hud) perf._hud.style.display = 'block';
-    console.log('[perf] 已开启');
-  },
-};
+// 只在显式开启 (?perf=1) 时挂到 window: 未开启时 perf 内部状态全空,
+// 挂上去只会让用户调用得到一堆空表, 平白多一个全局符号。
+if (PERF_ENABLED) {
+  window.perf = {
+    summary: () => {
+      console.table(perf._history.slice(-10));
+    },
+    slowFrames: () => {
+      console.table(perf._slowFrames);
+    },
+    history: () => {
+      console.table(perf._history);
+    },
+    disable: () => {
+      perf.enabled = false;
+      if (perf._hud) perf._hud.style.display = 'none';
+      console.log('[perf] 已关闭');
+    },
+    enable: () => {
+      perf.enabled = true;
+      if (perf._hud) perf._hud.style.display = 'block';
+      console.log('[perf] 已开启');
+    },
+  };
+}
 
 export { perf, frameBegin, section, frameEnd };

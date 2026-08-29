@@ -60,6 +60,13 @@ const Tex: any = {
     for (let v = 1; v <= 9; v++) this._drawFaceToAtlas(ctx, 'tiao', v);
     for (const ch of ['東', '南', '西', '北', '中', '發', '白']) this._drawFaceToAtlas(ctx, 'feng', ch);
     const tex = new THREE.CanvasTexture(c);
+    // 必须关闭 mipmap: 整张 2304×1536 atlas 共用一条 mip 链, 从第 3 级往上相邻
+    // 256×384 单元格的内容就开始互相渗透, 牌面边缘出现邻牌的"鬼影"。
+    // 牌在场景中距离变化不大, 关掉 mip 改用线性过滤的代价可以接受。
+    // tile-factory.ts 里 clone 出的 faceTex 同步了这两个设置 —— 否则每个 clone
+    // 都会各自重建 mip 链, 比不关更糟。
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
     tex.anisotropy = 8;
     tex.colorSpace = THREE.SRGBColorSpace;
     this._atlasTexture = tex;

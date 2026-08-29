@@ -34,7 +34,10 @@ import {
   type SimpleTile,
   type ClaimResponse,
 } from '/lib/game-flow.ts';
-import { DICE_ORDER, PHASE, MSG } from '/proto/protocol.mjs';
+import { computeSelfOptionsPure, type SelfOptions } from '/lib/self-options.ts';
+// 相对路径而非 '/proto/protocol.mjs': 根绝对路径在浏览器可用 (由 server/static.ts
+// 从 public/ 提供), 但在 Node 下会解析到文件系统根目录, 让本模块无法被测试导入。
+import { DICE_ORDER, PHASE, MSG } from '../../proto/protocol.mjs';
 
 // AI 名字 (座位 1/2/3, 人类固定座位 0)
 const AI_NAMES = ['西风居士', '北辰道长', '东岭先生'];
@@ -71,13 +74,6 @@ interface ClaimState {
   responses: Record<number, ClaimResponse>;
   timer: number | null;
   deadline: number;
-}
-
-interface SelfOptions {
-  canWin: boolean;
-  ckong: { type: string; value: number | string }[];
-  addKong: { type: string; value: number | string }[];
-  tenpaiHints: { discard: { type: string; value: number | string } | null; waits: WaitTile[] }[] | null;
 }
 
 class LocalEngine {
@@ -255,71 +251,14 @@ class LocalEngine {
     this.lastWinBcSnapshot = null;
   }
 
-  // ============ 自摸选项计算 (与 server.ts computeSelfOptions 等价) ============
-
+  // ============ 自摸选项计算 ============
+  // 复用 lib/self-options.ts 的纯函数, 与联机服务端严格同一实现。
+  // 原先这里是复制粘贴的分支, 把胡牌/听牌手牌长度硬编码成 14 / 13 —— 只在零副露
+  // 时成立。有 1 个副露时胡牌是 11 张、听牌是 10 张, 于是碰/杠之后永远判不出
+  // 自摸胡, 也永远拿不到听牌提示; AI 的 maybeAiActAfterDraw 同样因此永不自摸。
+  // 共用一份实现才能杜绝这类漂移。
   private computeSelfOptions(seat: number): SelfOptions {
-    const hand = this.hands[seat];
-    const meldCount = this.melds[seat].length;
-    const canWinFlag = hand.length === 14 ? canWin(hand, meldCount) : false;
-
-    // 统计手牌中每张牌的数量
-    const tileCountByKey: Record<string, { type: string; value: number | string; count: number }> = {};
-    for (const t of hand) {
-      const key = tileKey(t);
-      if (!tileCountByKey[key]) tileCountByKey[key] = { type: t.type, value: t.value as any, count: 0 };
-      tileCountByKey[key].count++;
-    }
-
-    // 暗杠: 手中有 4 张同牌
-    const ckongList: { type: string; value: number | string }[] = [];
-    for (const key of Object.keys(tileCountByKey)) {
-      if (tileCountByKey[key].count === 4) {
-        ckongList.push({ type: tileCountByKey[key].type, value: tileCountByKey[key].value });
-      }
-    }
-
-    // 续杠: 手中有 1 张与已有碰同牌
-    const addKongList: { type: string; value: number | string }[] = [];
-    for (const md of this.melds[seat]) {
-      if (md.kind === 'pong') {
-        const firstTile = md.tiles[0];
-        if (tileCountByKey[tileKey(firstTile)]) {
-          addKongList.push({ type: firstTile.type, value: firstTile.value as any });
-        }
-      }
-    }
-
-    // 听牌提示
-    let tenpaiHints: SelfOptions['tenpaiHints'] = null;
-    if (hand.length === 14 && meldCount < 5) {
-      const hints: NonNullable<SelfOptions['tenpaiHints']> = [];
-      for (let i = 0; i < hand.length; i++) {
-        const tryHand = hand.slice(0, i).concat(hand.slice(i + 1));
-        try {
-          const waits = tenpai(tryHand, meldCount);
-          if (waits.length > 0) {
-            hints.push({
-              discard: { type: hand[i].type, value: hand[i].value },
-              waits,
-            });
-          }
-        } catch {
-          /* tenpai 异常: 跳过 */
-        }
-      }
-      if (hints.length > 0) tenpaiHints = hints;
-    } else if (hand.length === 13 && meldCount < 5) {
-      try {
-        const waits = tenpai(hand, meldCount);
-        if (waits.length > 0) {
-          tenpaiHints = [{ discard: null, waits }];
-        }
-      } catch {
-        /* tenpai 异常: 跳过 */
-      }
-    }
-
-    return { canWin: canWinFlag, ckong: ckongList, addKong: addKongList, tenpaiHints };
+    return computeSelfOptionsPure(this.hands[seat], this.melds[seat] as unknown as LibMeld[]);
   }
 
   private sendSelfOptions(seat: number) {
@@ -528,7 +467,10 @@ class LocalEngine {
       if (i === this.humanSeat || this.isAiSeat(i)) {
         try {
           const hand = this.hands[i];
-          if (hand.length === 13) {
+          // 听牌长度随副露数变化: 零副露 13 张, 每多一个副露少 3 张。
+          // 硬编码 13 会让所有碰/杠过的家都被误判成"未听牌", 每次流局白扣 1 番。
+          const waitLen = (4 - this.melds[i].length) * 3 + 1;
+          if (hand.length === waitLen) {
             const waits = tenpai(hand, this.melds[i].length);
             tenpaiResults[i] = waits.length > 0;
           }
@@ -661,7 +603,12 @@ class LocalEngine {
             wallRemaining: this.wallRemaining(),
           });
           this.kongDrawSeat = pk.seat;
-          this.drawForSeat(pk.seat, true);
+          // 牌墙已空时必须立刻流局: 丢弃 drawForSeat 的返回值会让该家少一张牌,
+          // 之后 canWin 再也匹配不上, 整局都带着损坏的手牌数继续打下去。
+          if (!this.drawForSeat(pk.seat, true)) {
+            this.handleDraw();
+            return;
+          }
           this.sendSelfOptions(pk.seat);
           if (pk.seat !== this.humanSeat) this.maybeAiActAfterDraw();
           return;
@@ -702,7 +649,11 @@ class LocalEngine {
         wallRemaining: this.wallRemaining(),
       });
       this.kongDrawSeat = winner;
-      this.drawForSeat(winner, true);
+      // 同上: 牌墙已空时立刻流局, 不能让该家带着少一张牌的手继续打
+      if (!this.drawForSeat(winner, true)) {
+        this.handleDraw();
+        return;
+      }
       this.sendSelfOptions(winner);
       if (winner !== this.humanSeat) this.maybeAiActAfterDraw();
       return;
@@ -817,7 +768,6 @@ class LocalEngine {
     const prevDealer = this.dealer;
     this.dealer = calcNextDealer({
       winner: seat,
-      selfDraw,
       isDraw: false,
       currentDealer: prevDealer,
     });
@@ -864,7 +814,11 @@ class LocalEngine {
         wallRemaining: this.wallRemaining(),
       });
       this.kongDrawSeat = seat;
-      this.drawForSeat(seat, true);
+      // 同上: 牌墙已空时立刻流局, 不能带着少一张牌的手继续打
+      if (!this.drawForSeat(seat, true)) {
+        this.handleDraw();
+        return true;
+      }
       this.sendSelfOptions(seat);
       if (seat !== this.humanSeat) this.maybeAiActAfterDraw();
       return true;
@@ -912,7 +866,11 @@ class LocalEngine {
         wallRemaining: this.wallRemaining(),
       });
       this.kongDrawSeat = seat;
-      this.drawForSeat(seat, true);
+      // 同上: 牌墙已空时立刻流局, 不能带着少一张牌的手继续打
+      if (!this.drawForSeat(seat, true)) {
+        this.handleDraw();
+        return true;
+      }
       this.sendSelfOptions(seat);
       if (seat !== this.humanSeat) this.maybeAiActAfterDraw();
       return true;
@@ -1029,24 +987,6 @@ class LocalEngine {
   }
 
   // ============ C→S 消息入口 (network.ts 调用) ============
-
-  // 调试用: 暴露内部状态 (生产可移除)
-  public debugState() {
-    return {
-      phase: this.phase,
-      dealer: this.dealer,
-      currentTurn: this.currentTurn,
-      dealing: this.dealing,
-      gameOver: this.gameOver,
-      deckSize: this.deck.length,
-      dealCursor: this.dealCursor,
-      backCursor: this.backCursor,
-      handCounts: [...this.handCounts],
-      humanSeat: this.humanSeat,
-      hasClaim: !!this.claim,
-      msgSeq: this.msgSeq,
-    };
-  }
 
   send(m: Record<string, unknown>) {
     try {
@@ -1182,7 +1122,9 @@ class LocalEngine {
 function aiPickDiscard(hand: Tile[], melds: Meld[]): Tile {
   const meldCount = melds.length;
   // (1) 听牌优先: 尝试打每张, 看是否入听
-  if (hand.length === 14) {
+  // 胡牌长度 = 未完成面子数 * 3 + 2 (零副露 14, 每多一个副露减 3)。
+  // 硬编码 14 会让有副露的 AI 永远进不来这条分支, 于是从不主动往听牌方向打。
+  if (hand.length === (4 - meldCount) * 3 + 2) {
     const candidates: { tile: Tile; waits: WaitTile[] }[] = [];
     for (let i = 0; i < hand.length; i++) {
       const tryHand = hand.slice(0, i).concat(hand.slice(i + 1));

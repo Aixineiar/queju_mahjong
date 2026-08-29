@@ -102,8 +102,18 @@ export function createServeStatic(options: ServeStaticOptions) {
   const { publicDir, vendorDir, distDir, nodeModulesDir, libDir, hasNodeModules } = options;
   const useDist = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
 
-  return async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    let url = decodeURIComponent((req.url || '/').split('?')[0]);
+  const handleRequest = async function (req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let url: string;
+    try {
+      url = decodeURIComponent((req.url || '/').split('?')[0]);
+    } catch {
+      // 畸形 URI (如 GET /%) 会让 decodeURIComponent 抛 URIError。这里必须捕获:
+      // serveStatic 是 async, 抛出的异常会变成 unhandled rejection, 被进程级 handler
+      // 升级为 process.exit(1) —— 等于任何人一条请求就能打挂整个服务器。
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('bad request');
+      return;
+    }
     if (url === '/') url = '/index.html';
 
     const segments = url.split('/').filter(Boolean);
@@ -214,6 +224,17 @@ export function createServeStatic(options: ServeStaticOptions) {
       res.writeHead(200, headers);
       res.end(data);
     });
+  };
+
+  // 外层兜底: 任何未预期的异步异常只影响本次请求, 不再升级为进程退出。
+  return async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try {
+      await handleRequest(req, res);
+    } catch (err: any) {
+      console.error('[static] 请求处理异常:', req.url, err?.message || err);
+      if (!res.headersSent) res.writeHead(500);
+      res.end('internal error');
+    }
   };
 }
 

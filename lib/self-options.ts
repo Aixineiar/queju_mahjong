@@ -1,9 +1,14 @@
 // ============================================================
-// server/self-options.ts — 自摸可操作项计算 (P1-2 安全分步: 纯函数提取)
+// lib/self-options.ts — 自摸可操作项计算 (服务端与单机引擎共用)
 // ------------------------------------------------------------
-// 把 server.ts 内的 computeSelfOptions 抽为纯函数, 输入 (hand, melds) → 输出
-// 可操作项, 不再依赖模块级可变全局, 便于单元测试与未来多房间实例化。
-// 服务端调用方仍负责把权威 hands[seat]/melds[seat] 传入。
+// 输入 (hand, melds) → 输出可操作项, 不依赖任何模块级可变全局, 便于单元测试
+// 与未来多房间实例化。调用方负责把权威 hands[seat]/melds[seat] 传入。
+//
+// 放在 lib/ 而不是 server/ 是刻意的: 单机引擎 (public/src/single-player/engine.ts)
+// 需要同一套判定。此前 engine.ts 自己复制了一份, 而那份把"胡牌手牌长度"硬编码成
+// 14 / 13 —— 只在零副露时成立。有 1 个副露时胡牌是 11 张、听牌是 10 张,
+// 于是碰/杠过的手牌永远判不出自摸胡、也永远拿不到听牌提示。共用一个实现才能
+// 杜绝这类漂移。浏览器经 /lib/*.ts 路由加载 (见 server/static.ts 与 vite.config.mjs)。
 // ------------------------------------------------------------
 import {
   canWin,
@@ -13,7 +18,7 @@ import {
   type Tile,
   type Meld as LibMeld,
   type WaitTile,
-} from '../lib/mahjong.ts';
+} from './mahjong.ts';
 
 export interface CkongItem { type: string; value: number | string }
 export interface AddKongItem { type: string; value: number | string }

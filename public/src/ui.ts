@@ -158,8 +158,16 @@ function showClaimBar(buttons: any, subText: any, deadline: any) {
     claimBtns.appendChild(el);
   }
   claimBar.classList.add('show');
-  const deadlineMs = deadline || Date.now() + 8000;
+  // 0 是合法输入, 表示"服务器没有设超时" —— 自摸胡/暗杠/续杠就该常驻等玩家决定
+  // (见 handlers/play.ts 的自摸分支注释)。`deadline || ...` 会把 0 当假值,
+  // 凭空多出 8 秒倒计时, 玩家一犹豫选项就永久消失且无法找回。
+  const hasDeadline = typeof deadline === 'number' && deadline > 0;
+  const deadlineMs = hasDeadline ? deadline : 0;
   const updateLeft = () => {
+    if (!hasDeadline) {
+      claimSub!.textContent = subText;
+      return;
+    }
     const leftMs = deadlineMs - Date.now();
     const left = Math.max(0, Math.ceil(leftMs / 1000));
     claimSub!.textContent = subText + `（${left}s）`;
@@ -167,7 +175,8 @@ function showClaimBar(buttons: any, subText: any, deadline: any) {
   };
   updateLeft();
   if (claimTimer) clearInterval(claimTimer);
-  claimTimer = setInterval(updateLeft, 250);
+  // 无超时时不起 interval: 否则 250ms 一次的空转既无意义又阻止不了任何事
+  claimTimer = hasDeadline ? setInterval(updateLeft, 250) : null;
 }
 
 // ============ 回合倒计时 (仅本玩家回合) ============

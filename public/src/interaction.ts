@@ -84,6 +84,17 @@ function onPointerDown(e: any) {
   selectHand(obj);
   interactionState.pending = { obj, sx: e.clientX, sy: e.clientY };
   if (sceneRefs.controls) sceneRefs.controls.enabled = false;
+  // 指针捕获: 拖到画布外才松手时仍能收到 pointerup / pointercancel。
+  // 缺了它, 在画布外释放就永远等不到 onPointerUp —— dragging 卡在 true、
+  // controls 永久禁用、牌悬在半空, 相机再也不能转动。
+  const target = e.currentTarget as HTMLElement | null;
+  if (target && typeof target.setPointerCapture === 'function') {
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {
+      /* 个别浏览器对已释放的 pointerId 会抛错, 忽略即可 */
+    }
+  }
 }
 
 function makeGhost(srcObj: any, x: any, z: any, rotY: any) {
@@ -292,6 +303,9 @@ function bindInteraction() {
   el.addEventListener('pointerdown', onPointerDown);
   el.addEventListener('pointermove', onPointerMove);
   el.addEventListener('pointerup', onPointerUp);
+  // 浏览器手势/失焦会发 pointercancel 而不是 pointerup, 必须与 up 同等处理,
+  // 否则拖动状态残留 (相机锁死)。与 onPointerDown 的 setPointerCapture 配合。
+  el.addEventListener('pointercancel', onPointerUp);
   el.addEventListener('contextmenu', onContext);
   el.style.cursor = 'grab';
 

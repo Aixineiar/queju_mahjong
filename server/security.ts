@@ -22,28 +22,46 @@ export function sanitizeText(s: unknown, maxLen: number = 32): string {
       // sanitizeText 需要识别控制字符
       // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001F\u007F]/g, '') // 控制字符
+      // 顺序很重要: 必须先截断再转义。先转义会把 "&" 变成 5 字符的 "&amp;",
+      // 截断时可能正好切在实体中间 ("&am"), 页面上就直接显示半截实体。
+      .slice(0, maxLen)
+      .trim()
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;')
-      .slice(0, maxLen)
-      .trim()
   );
 }
 
-// Origin 白名单校验: 同源 http/https 校验
+// 允许的 WebSocket Origin —— 显式白名单。
+//
+// 不要退回 `origin === http://${host}` 这种"同源"判断: Host 头由客户端提供,
+// 经过反代 / 隧道 / 端口映射后可能与真实来源不一致, 等于把校验依据交给攻击者
+// 可控的值, 可被用来绕过 CSWSH (跨站 WebSocket 劫持)。
+// 默认只允许本机; 跨机或上线部署时用 ALLOWED_ORIGINS 逗号分隔显式配置, 例如:
+//   ALLOWED_ORIGINS="https://mahjong.example.com,http://192.168.1.10:8080"
+function allowedOrigins(): string[] {
+  const raw = process.env.ALLOWED_ORIGINS;
+  if (raw) {
+    return raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  const port = process.env.PORT || '8080';
+  return [`http://localhost:${port}`, `http://127.0.0.1:${port}`];
+}
+
+// Origin 白名单校验
 // 缺失 Origin 头: 仅允许 localhost 非浏览器客户端 (本地运维工具)
 export function originAllowed(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
-  const host = req.headers.host;
   if (!origin) {
     const ip = req.socket?.remoteAddress;
     return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
   }
-  if (!host) return false;
-  // 允许 http://host 或 https://host (含端口)
-  return origin === `http://${host}` || origin === `https://${host}`;
+  return allowedOrigins().includes(String(origin));
 }
 
 // 速率限制器接口

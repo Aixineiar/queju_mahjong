@@ -1,12 +1,29 @@
 // ============================================================
 // constants.ts — 全局常量与座位相关工具
 // ============================================================
-import { DIR_NAME, PHASE, MSG, tileSortKey } from '/proto/protocol.mjs';
+// 用相对路径而不是 '/proto/protocol.mjs': 根绝对路径在浏览器里能取到 (由
+// server/static.ts 从 public/ 提供), 但在 Node 下会被解析成文件系统根目录,
+// 导致这个模块无法被单元测试直接导入。相对路径两种环境都成立。
+import { DIR_NAME, PHASE, MSG, tileSortKey } from '../proto/protocol.mjs';
 
 // URL 参数
-const params = new URLSearchParams(location.search);
+// 同样做环境守卫: Node / SSR 下没有 location, 不能让模块导入直接抛 ReferenceError
+const params = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
 const MY_SEAT = parseInt(params.get('seat') ?? '-1', 10);
-const MY_NAME = decodeURIComponent(params.get('name') || '玩家');
+
+// 安全解码: 畸形 percent-encoding (如 ?name=%E4%B) 会让 decodeURIComponent 抛
+// URIError。调用点在模块顶层, 一旦抛出整个模块导入失败 —— 页面直接白屏,
+// 连错误提示都来不及渲染。解码失败时回退到默认值, 而不是让整个应用起不来。
+// network.ts 的座次名解析复用同一实现, 避免两处行为不一致。
+export function safeDecode(raw: string | null, fallback: string): string {
+  if (raw == null || raw === '') return fallback;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return fallback;
+  }
+}
+const MY_NAME = safeDecode(params.get('name'), '玩家');
 
 // P3-3 修复: 调试日志统一开关 (URL ?dbg=1 或 localStorage mj_dbg=1 启用, 默认关闭)
 // 替代散落的 console.log 性能打点, 生产环境零输出
@@ -25,6 +42,9 @@ export function dlog(...args: any[]): void {
 // 移动端检测 (触摸 + 小屏/移动 UA 任一命中), 全前端唯一的判定来源,
 // 交互手势与渲染降级共用, 避免两套启发式结论不一致
 export const IS_MOBILE: boolean = (() => {
+  // 环境守卫: Node / SSR 下没有 window, 不能让模块导入直接抛 ReferenceError。
+  // 没有 window 就判定为非移动端 (默认值分支, 不影响浏览器行为)。
+  if (typeof window === 'undefined') return false;
   const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
   const isSmallScreen = window.innerWidth < 768 || window.innerHeight < 600;
   const ua = navigator.userAgent.toLowerCase();

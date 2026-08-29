@@ -398,6 +398,16 @@ function setWallStart(dealerSeat: any, diceSum: any, diceMin: any) {
     }
   }
 
+  // 两份记录必须是彼此的排列 (引用同一批 WallRecord 对象)。集合对不上时,
+  // 杠后补牌会退化成桌面中心凭空冒出、牌墙视觉上不减少, 且症状只在部分点数下
+  // 出现, 极难排查 —— 所以这里显式报警而不是静默出错。
+  if (sceneRefs.wallBackRecords.length !== sceneRefs.wallRecords.length) {
+    console.error(
+      `[wall] wallBackRecords(${sceneRefs.wallBackRecords.length}) 与 wallRecords(${sceneRefs.wallRecords.length}) 数量不一致, ` +
+        `杠后补牌会从桌面中心冒出。检查 generateWallBackPositions 是否仍是 generateWallPositions 的排列。`
+    );
+  }
+
   // 重排 records, 让目标面排到最前面, 后续面按顺时针跟在后面
   if (startSide > 0) {
     const newRecords: WallRecord[] = [];
@@ -406,22 +416,29 @@ function setWallStart(dealerSeat: any, diceSum: any, diceMin: any) {
       const srcSide = (startSide + si) % 4;
       const srcStart = srcSide * tilesPerSide;
       for (let i = 0; i < tilesPerSide; i++) {
-        newRecords.push(sceneRefs.wallRecords[srcStart + i]);
+        const rec = sceneRefs.wallRecords[srcStart + i];
+        if (rec) newRecords.push(rec);
       }
     }
-    const wallBackPerSide = sceneRefs.wallBackRecords.length / 4;
+    // 不能假设能被 4 整除: 历史上 wallBackRecords 只有 130 条, 130/4 = 32.5
+    // 会让 srcStart 变成小数, arr[32.5] 取到 undefined 后又原样写回数组,
+    // 于是约 3/4 的局面里每次杠的补牌都从中心冒出。向上取整 + 逐项判空兜底。
+    const wallBackPerSide = Math.ceil(sceneRefs.wallBackRecords.length / 4);
     for (let si = 0; si < 4; si++) {
       const srcSide = (startSide + 3 - si) % 4;
       const srcStart = srcSide * wallBackPerSide;
       for (let i = 0; i < wallBackPerSide; i++) {
-        newBackRecords.push(sceneRefs.wallBackRecords[srcStart + i]);
+        const rec = sceneRefs.wallBackRecords[srcStart + i];
+        if (rec) newBackRecords.push(rec);
       }
     }
     for (let i = 0; i < sceneRefs.wallRecords.length; i++) {
-      sceneRefs.wallRecords[i] = newRecords[i];
+      const rec = newRecords[i];
+      if (rec) sceneRefs.wallRecords[i] = rec;
     }
     for (let i = 0; i < sceneRefs.wallBackRecords.length; i++) {
-      sceneRefs.wallBackRecords[i] = newBackRecords[i];
+      const rec = newBackRecords[i];
+      if (rec) sceneRefs.wallBackRecords[i] = rec;
     }
   }
 
