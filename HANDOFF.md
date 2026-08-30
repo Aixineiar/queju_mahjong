@@ -1,8 +1,9 @@
 # 交手文档
 
-当前状态：`npm run typecheck` / `eslint .` / `node --test`（120 用例）/ `npm run build` /
-`test:e2e:fast`（40 用例）/ `test:multi-round`（3 局）全部通过，工作区干净。
-基线于 commit `25376cd` 复验通过。
+当前分支：`refactor/game-core`（第 1 项架构重构已完成）。
+`npm run typecheck` / `eslint .` / `npm test`（120 用例）/ `npm run build` /
+`test:e2e:fast`（40 用例）/ `test:multi-round`（3 局）/ `test:engine-smoke`
+全部通过。重构前基线 `25376cd` 的验证结果见文末附录。
 
 下面是**已知但尚未处理**的事项，按优先级排列。每项都写清了背景、影响面、建议步骤与验证方式。
 
@@ -12,14 +13,15 @@
 
 ---
 
-## 1. 架构重构：抽取 `lib/game-core.ts`
+## 1. ✅ 已完成：抽取 `lib/game-core.ts`
 
-**优先级：高 · 风险：高 · 建议单独一个分支做**
+**状态：已在分支 `refactor/game-core` 完成**（基线 `25376cd`，备份标签 `backup/pre-refactor-20260831`，
+文件快照在仓库外 `queju_backup_20260831/`）。下面保留问题背景与实现约定，供后续维护参考。
 
-### 问题
+### 问题（重构前）
 
 单机引擎 `public/src/single-player/engine.ts`（✅ 实测 1179 行）是 `server.ts` 的一份 fork。
-两个实现各自维护一份游戏流程，目前只有**规则类纯函数**是共享的。
+两个实现各自维护一份游戏流程，只有**规则类纯函数**是共享的。
 
 - ✅ 共享：`lib/` 下**3 个文件**（`mahjong.ts` / `game-flow.ts` / `self-options.ts`），
   导出 9 个共享函数：`canWin` / `calcScore` / `tenpai` / `tileKey` / `validateDiscard` /
@@ -36,38 +38,78 @@
 **这种重复已经出过一次真实缺陷**：`computeSelfOptions` 曾被复制进 engine.ts，那份把
 "胡牌手牌长度"写死成 `14 / 13`——只在零副露时成立。结果碰 / 杠之后单机模式永远判不出
 自摸胡、也拿不到听牌提示。该 fork 已通过把它上移到 `lib/self-options.ts` 修掉，但其余
-16 处仍是同一类隐患。
+20 处仍是同一类隐患。
 
-### 目标
+### 方案（已落地）
 
-把 `server.ts` 中约 800 行的纯流程逻辑抽成 `lib/game-core.ts`，以依赖注入的方式接收
-`broadcast` / `send` / 定时器，然后让 `engine.ts` 瘦身为一层 AI 适配器。
+一局的**全部**流程状态机收敛进 `lib/game-core.ts` 的 `GameCore` 类，21 个同名函数
+只剩一份实现；两端各自提供一个 `GameHost` 适配器，把 I/O 注进去。
 
-### 难点
+```
+lib/game-core.ts   GameCore  —— 一局状态机 (牌堆/手牌/副露/回合/认领/结算)
+   ↑                            所有 I/O 走 GameHost 接口
+   ├── server.ts                服务端适配器: WebSocket 广播、tick 定时器、
+   │                            logger、座位计分、清座时持久化
+   └── single-player/engine.ts  单机适配器: 本地回调派发、setTimeout、3 个 AI bot
+```
 
-- ✅ `server.ts` 有 20+ 个模块级可变 `let`（`deck` / `hands` / `melds` / `dealCursor` /
-  `backCursor` / `phase` / `currentTurn` / `lastDrawnTileId` / `pendingKong` …，见 174–212 行）。
-  抽纯函数需要把它们收敛成一个可传递的状态对象，
-  或者把 `server.ts` 改写成持有一个 `GameCore` 实例。
-- ✅ `engine.ts` 是 class（实测 **42 个字段**，原写"约 60 个"），与函数式状态机形态不同，
-  统一形态需要取舍。
+`GameHost` 的关键方法（`lib/game-core.ts` 顶部有完整注释）：
 
-### 建议步骤
+- **消息**：`broadcast` / `broadcastRoom` / `sendToSeat` /
+  `sendTileToAll(owner, build)`（发牌、摸牌按接收者过滤：自己看牌面、他人看背面）/
+  `offerClaim`（服务端发 CLAIM_OFFER；单机只邀请人类、其余交给 AI）/
+  `offerSelfOptions`
+- **定时器**：`schedule` / `cancel` / `clearAutoTimers` / `scheduleActionTimer` /
+  `scheduleDiceTimer` / `scheduleDealTimer`
+- **座位与计分**：`isOccupied` / `seatName` / `getScore` / `addScore` /
+  `getDealerWins` / `addDealerWin` / `clearDealerWins`
+- **生命周期钩子**（单机靠它们驱动 AI）：`onRoundReset` / `onDiceTurn` / `onDealReady` /
+  `onTurnReady` / `onRoundEnd` / `persistStats`
 
-1. 先抽最易漂移、最无争议的几个纯概念，验证两端行为一致：
-   `buildDeck` / `drawForSeat` / `wallRemaining` / `takeFromHand` /
-   `snapshotHandsOut` / `resetRoundState`
-2. 再动 `advanceTurn` / `handleDraw` / `performDiscard`
-3. 最后才是 `doWin` / `doKong` / `resolveClaims`（这三个涉及计分与副露，最复杂）
-4. 每完成一个概念立刻跑一次验证，不要攒着
+**依赖方向的硬约束**：`lib/` 不得反向 import `public/`。所以 `MSG` / `PHASE` /
+`DICE_ORDER` 由 `host.proto` 注入，而不是直接 import `public/proto/protocol.mjs`
+——后者在浏览器里是 `/proto/protocol.mjs`（由 `server/static.ts` 提供），
+在 Node 下却会被解析成文件系统根路径而失败。
+
+### 实测收益
+
+| 文件                        | 重构前    | 重构后                     |
+| --------------------------- | --------- | -------------------------- |
+| `server.ts`                 | 1831      | **1165**                   |
+| `single-player/engine.ts`   | 1179      | **533**（只剩适配器 + AI） |
+| `lib/game-core.ts`          | —         | **1040**（新增，两端共用） |
+| 打包产物 `assets/game-*.js` | 133.79 kB | **123.61 kB**              |
+
+### 过程中修掉的两个真实缺陷
+
+1. **`resetRoundState()` 不重置 `phase`**。原实现沿用调用方各自补一句 `phase = WAITING`，
+   收敛时漏掉一处，导致全员断线兜底后服务器卡在非 WAITING 阶段、新玩家入座不再自动开局
+   （e2e 场景 4 直接超时暴露）。现已把 `phase = WAITING` 收回 `resetRoundState()` 内部。
+2. **`GameCore` 构造函数回调了 `host`**。构造函数里调 `resetRoundState()` →
+   `host.clearAutoTimers()`，而此时 engine 的 `this.core` 还没被赋值，直接抛
+   `Cannot read properties of undefined`。构造函数现只做纯字段初始化，
+   需要 `host` 参与的清理留给调用方显式调用。**不要在构造函数里调用注入的回调。**
+
+### 新增的测试覆盖
+
+单机引擎此前**零自动化覆盖**——它 import `/lib/*.ts` 绝对 URL，Node 会解析到文件系统根
+路径而失败，无法被测试导入。新增：
+
+- `scripts/_lib-resolver.mjs` — Node 侧解析钩子，把 `/lib/*` 映射到项目 `lib/`。
+  注意它**自注册**（内部调 `module.register(import.meta.url)`）；只加
+  `--import` 是不够的，`--import` 仅执行模块，不会把 `resolve` 导出注册成钩子。
+- `scripts/engine-smoke.ts` + `npm run test:engine-smoke` — 在 Node 下驱动
+  `LocalEngine` 走完骰子 → 发牌 → 出牌 → 碰牌 → 胡牌结算，校验状态机不变量
+  （含"手牌长度 = (4 − 副露数) × 3 + 1"这条正是当初出缺陷的不变式）。
 
 ### 验证
 
 ```bash
 npm run typecheck && npx eslint . && npm test
 npm run build
-npm run test:e2e:fast   # 40 用例，WebSocket 客户端直连
-npm run test:multi-round # 3 局连续稳定性
+npm run test:e2e:fast       # 40 用例，WebSocket 客户端直连（需先起测试服务器）
+npm run test:multi-round    # 3 局连续稳定性（同上）
+npm run test:engine-smoke   # 单机引擎冒烟（约 3 分钟，不需要服务器）
 ```
 
 > ⚠️ **不是 `npm run test:e2e`**。40 用例在 `scripts/e2e-accelerated.ts` 里，
@@ -79,7 +121,10 @@ npm run test:multi-round # 3 局连续稳定性
 
 往 `lib/` 加新文件并被 `public/` 引用时，**必须同步加进 `vite.config.mjs` 的
 `rollupOptions.external`**，否则 `npm run build` 会报
-`Rollup failed to resolve import`。这个坑踩过一次。
+`Rollup failed to resolve import`。这个坑踩过两次（本次加 `/lib/game-core.ts` 时又踩了）。
+
+改 `GameCore` 时**两端都要跑**：联机走 `test:e2e:fast` + `test:multi-round`，
+单机走 `test:engine-smoke`。只跑一边等于没验证——这正是 fork 时代出缺陷的原因。
 
 ---
 
@@ -204,17 +249,30 @@ HTTP 接口（`/health` `/metrics` `/api/rooms`，90–167 行）、
 建议二选一：删掉 `e2e-test.ts` 并把 `test:e2e` 指向 accelerated；
 或直接废弃 `test:e2e` 脚本名，避免下一个人照着命令跑、白等 5 分钟。
 
-### 3.7 本仓库仍有 3 处任务编号注释未清理
+### 3.7 ✅ 已清理：3 处形似任务编号的 `P2` 注释
 
-`npm run test:e2e` 之外最讽刺的一条：本文件结尾要求"注释里不要再留任务编号"，
-但仓库里还有 3 处（均为 `P2`）：
+本文件结尾要求"注释里不要再留任务编号"，但仓库里曾有 3 处 `P2`：
 
-- `public/src/board.ts:498` — `// P2 优化: 吸附到终末位姿 → 轻量替换 …`
-- `public/src/wall-ops.ts:255` — `// ============ 飞行期间分帧预构建 (P2 优化: …) ============`
-- `public/src/wall-ops.ts:374` — `// P2 优化: 传入 prebuild (飞行期间分帧预构建) …`
+- `public/src/board.ts:498`、`public/src/wall-ops.ts:255`、`public/src/wall-ops.ts:374`
 
-注：`P2` 在这里其实指的是"第二阶段动画"（phase 2），不是任务编号，
-但字面上与"任务编号"规范冲突，建议改写为"阶段2"以消除歧义。
+`P2` 在这里其实指"第二阶段动画"（phase 2），不是任务编号 —— 同文件
+`wall-ops.ts:256` 就写着"重整动画**阶段2** 期间"。但字面上与任务编号无法区分，
+已统一改写为"阶段2 优化"消除歧义。
+
+### 3.8 `npm run format:check` 在 master 上就是红的
+
+✅ 实测：基线 `25376cd` 上 `npx prettier --check .` 报 **20 个文件**不合规，
+即 CI 里的 `Prettier check` 一步（ci.yml 42–43 行）一直是失败的。
+
+清单：`lib/self-options.ts`、`public/src/{ui,lobby,scene,main}.ts`、
+`public/src/animation/wall-anims.ts`、`public/src/handlers/{dice-deal,play,reconnect,win}.ts`、
+`public/src/i18n/zh.ts`、`public/src/theme/{game,lobby,tokens}.css`、`server.ts`、
+`server/stats.ts`、`test/deal-idempotency.test.ts`、`README.md`、
+`public/src/single-player/engine.ts`。
+
+本次重构**只格式化了自己改动的文件**（`server.ts` / `engine.ts` / `lib/game-core.ts`），
+没有顺手把其余 17 个文件一并重排 —— 那会掺进大量与重构无关的 diff。
+要修的话建议单独一次提交：跑 `npm run format` 全量格式化后单独 review，别和逻辑改动混在一起。
 
 ---
 
@@ -241,7 +299,8 @@ npx eslint .              # 静态检查
 npm test                  # 120 单元用例
 npm run build             # 构建（改过依赖结构就必须跑）
 npm run test:e2e:fast     # 40 端到端用例（需先起测试服务器，见下）
-npm run test:multi-round  # 连续多局稳定性
+npm run test:multi-round  # 连续多局稳定性（同上）
+npm run test:engine-smoke # 单机引擎冒烟（约 3 分钟，不需要服务器）
 ```
 
 e2e 与多局回归都需要先起一台测试服务器（会用 `NODE_ENV=test` 压缩所有等待时长）：
@@ -250,19 +309,31 @@ e2e 与多局回归都需要先起一台测试服务器（会用 `NODE_ENV=test`
 npm run test:e2e:fast:server   # 等价于 NODE_ENV=test PORT=18080 node server.ts
 ```
 
+> ⚠️ **起服务器前先确认 18080 没被上一次的进程占着**。旧进程不会自己退出，
+> 新实例会 `EADDRINUSE` 静默失败，于是你"测"的其实是上一版代码 —— 这个坑本次踩了两次。
+> 检查：`curl -s http://localhost:18080/health`（看 `uptime` 字段是不是刚起的）。
+> Windows 下按端口杀进程：
+> `Get-NetTCPConnection -LocalPort 18080 -State Listen | %{ Stop-Process -Id $_.OwningProcess -Force }`
+
 改完记得：
 
 - 新增 `lib/` 引用要同步 `vite.config.mjs` 的 `rollupOptions.external`
   （✅ 当前已有 3 项：`/lib/mahjong.ts`、`/lib/game-flow.ts`、`/lib/self-options.ts`）；
 - 注释里不要再留任务编号和叙述改动历史的措辞
-  （⚠️ 仓库里仍有 3 处 `P2` 未清理，见 3.7）；
+  （✅ 3 处形似任务编号的 `P2` 注释已改写为"阶段2"，见 3.7；
+  ⚠️ 但 `npm run format:check` 本身在 master 上就是红的，见 3.8）；
 - 别用 `npm run test:e2e`，它会挂起（见 3.6）。
 
 ---
 
 ## 附录：文档准确性核验记录
 
-2026-08-31 对本文档的**每一条量化断言**做了实测复核（基线 commit `25376cd`）。
+2026-08-31 对本文档的**每一条量化断言**做了实测复核（基线 commit `25376cd`，
+即**重构前**的状态；重构后的行数等见第 1 节表格）。
+
+重构完成后在分支 `refactor/game-core` 上重跑了同一套验证，结果一致：
+`typecheck` / `eslint .` / 120 单元用例 / `build` / 40 e2e / 3 局多局回归 /
+单机引擎冒烟，全部通过。
 
 ### 实测属实 ✅
 
