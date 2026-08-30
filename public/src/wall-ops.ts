@@ -252,7 +252,7 @@ export function dissolveWallToMeshes(): THREE.Mesh[] {
   return meshes;
 }
 
-// ============ 飞行期间分帧预构建 (P2 优化: finalize 零成本替换) ============
+// ============ 飞行期间分帧预构建 (阶段2 优化: finalize 零成本替换) ============
 // 重整动画阶段2 期间后台分帧构建新牌墙的 records + 合并几何,
 // finalize 时若已完成则直接采用 (resetWallToCanonical), 把原「finalize 单帧
 // 136 次 clone+applyMatrix4 + mergeGeometries ≈20-50ms 阻塞」拆散到飞行期间,
@@ -371,7 +371,7 @@ export function startWallPrebuild(): WallPrebuild {
 
 // 重整动画 finalize 后调用: 把 canonical records 重置为未取 + 重建合并 mesh
 // (assign 中已飞的 mesh 由调用方在外部回收/销毁)
-// P2 优化: 传入 prebuild (飞行期间分帧预构建) 且已完成时直接采用其 records/backRecords
+// 阶段2 优化: 传入 prebuild (飞行期间分帧预构建) 且已完成时直接采用其 records/backRecords
 // 与 geometry, 跳过同步的 136 次 clone+merge; 未完成则取消之并走原有同步重建路径 (回退)。
 export function resetWallToCanonical(prebuild?: WallPrebuild | null) {
   const FULL = CFG.wall.perSide * CFG.wall.layers * 4;

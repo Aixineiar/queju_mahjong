@@ -495,7 +495,7 @@ function resetBoard(animate = false, onComplete?: any) {
 // finalize 逻辑 — 用 assignments 的 wallPos 信息组装牌墙(无缝衔接)
 // 飞回动画完成后, mesh 已在 wallPos 位置, finalize 直接把它们收编为新 wallGroup
 // 不 kill 不替换, 实现真正的无缝过渡(无闪烁)
-// P2 优化: 吸附到终末位姿 → 轻量替换 (飞行期间预构建的 geometry) → 延迟分批销毁,
+// 阶段2 优化: 吸附到终末位姿 → 轻量替换 (飞行期间预构建的 geometry) → 延迟分批销毁,
 // finalize 同帧只剩 O(136) 次引用操作, 不再有单帧 20-50ms 的重建阻塞
 function _finalizeResetAnim() {
   if (!_resetAnimState) return;
