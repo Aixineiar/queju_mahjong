@@ -1,15 +1,16 @@
 // ============================================================
 // single-player/engine.ts — 本地单机引擎 (无 WebSocket)
 // ============================================================
-// 在浏览器内进程运行, 复刻 server.ts 的权威状态机:
-//   - 维护 deck/hands/melds/discards/turn 等全部游戏状态
-//   - 处理来自人类玩家的 C→S 消息 (JOIN/ROLL_DICE/START_DEAL/DISCARD/CLAIM/RESTART)
-//   - 通过 onMessage 回调把 S→C 广播直接派发给客户端 handleServer
-//   - 驱动 3 个 AI bot: 自动投骰/发牌/出牌/认领/自摸/续杠/再来一局
+// 在浏览器内进程运行。与 server.ts 共用同一套权威流程实现:
+// 一局的所有状态机与规则流转都在 lib/game-core.ts 的 GameCore 里,
+// 本文件只负责两件事:
+//   1. 把 GameCore 需要的 I/O 接成本地实现 (消息直接回调给客户端、setTimeout 定时)
+//   2. 驱动 3 个 AI bot (投骰 / 发牌 / 出牌 / 认领 / 自摸 / 续杠 / 再来一局)
 //
-// 复用 lib/mahjong.ts (canWin/calcScore/tenpai/tileKey) + lib/game-flow.ts
-// (resolveClaim/calcNextDealer/validateDiscard/calcClaimOptions) 的纯函数,
-// 不依赖 ws/http/node, 可在浏览器运行。
+// 以前这里逐行复制了 server.ts 的 21 个流程函数, 是 fork 而非复用。那份副本
+// 已经出过一次真实缺陷: computeSelfOptions 把胡牌手牌长度写死成 14 / 13,
+// 只在零副露时成立, 碰/杠之后单机模式永远判不出自摸胡。现在两端共用
+// GameCore, 任何单点修复都会同时生效于联机与单机。
 //
 // '/lib/*.ts' 是绝对 URL 而非相对路径。原因: vite root=public/, 跨出 root 的
 // 相对 import 在 vite build 时会被当成外部 URL 而不打包, 运行时浏览器 fetch
@@ -19,24 +20,10 @@
 //
 // 注: /proto/ 走相对路径 —— 它在 public/ 内, 无需外部路由。
 // ------------------------------------------------------------
-import {
-  tileKey,
-  canWin,
-  calcScore,
-  tenpai,
-  type Tile,
-  type Meld as LibMeld,
-  type WaitTile,
-} from '/lib/mahjong.ts';
-import {
-  resolveClaim,
-  calcNextDealer,
-  validateDiscard,
-  calcClaimOptions,
-  type SimpleTile,
-  type ClaimResponse,
-} from '/lib/game-flow.ts';
-import { computeSelfOptionsPure, type SelfOptions } from '/lib/self-options.ts';
+import { canWin, tenpai, tileKey, type Tile, type WaitTile } from '/lib/mahjong.ts';
+import type { ClaimResponse } from '/lib/game-flow.ts';
+import { validateDiscard } from '/lib/game-flow.ts';
+import { GameCore, type GameHost, type GameProtocol, type GameTiming, type Meld } from '/lib/game-core.ts';
 // 相对路径而非 '/proto/protocol.mjs': 根绝对路径在浏览器可用 (由 server/static.ts
 // 从 public/ 提供), 但在 Node 下会解析到文件系统根目录, 让本模块无法被测试导入。
 import { DICE_ORDER, PHASE, MSG } from '../../proto/protocol.mjs';
@@ -56,58 +43,20 @@ const LOCAL_TIMING = {
   aiRestartDelay: 400, // AI 再来一局准备延迟
 };
 
-// 边界断言: lib 的 Meld 与 server 的 Meld 字段兼容, 在边界处一次性断言
-const claimCanWin = (hand: SimpleTile[], meldCount: number): boolean =>
-  canWin(hand as Tile[], meldCount);
-const claimTileKey = (t: SimpleTile): string => tileKey(t as Tile);
-
-interface Meld {
-  kind: 'pong' | 'kong' | 'ckong' | 'addKong';
-  tiles: Tile[];
-  fromSeat: number;
-  meldIdx?: number;
-  upgrade?: boolean;
-}
-
-interface ClaimState {
-  tile: Tile;
-  fromSeat: number;
-  offers: Record<number, string[]>;
-  responses: Record<number, ClaimResponse>;
-  timer: number | null;
-  deadline: number;
-}
-
 class LocalEngine {
-  // ----- 游戏状态 (与 server.ts 模块级状态一一对应) -----
-  private deck: Tile[] = [];
-  private dealCursor = 0;
-  private backCursor = 0;
-  private hands: Tile[][] = [[], [], [], []];
-  private melds: Meld[][] = [[], [], [], []];
-  private discards: Tile[][] = [[], [], [], []];
-  private handCounts = [0, 0, 0, 0];
-  private diceResults: Record<number, number[]> = {};
-  private diceCursor = 0;
-  private dealer = -1;
-  private currentTurn = -1;
-  private phase: string = PHASE.WAITING;
-  private gameOver = false;
-  private dealing = false;
-  private mustDiscardOnly = false;
-  private claim: ClaimState | null = null;
-  private pendingKong: { seat: number; kind: string; value: Tile; md: Meld } | null = null;
-  private kongDrawSeat = -1;
-  private scores = [0, 0, 0, 0];
-  private consecutiveDealerWins = [0, 0, 0, 0];
-  private restartReady = new Set<number>();
+  // ----- 一局状态全部持有在 GameCore 里 (与联机服务端同一实现) -----
+  private readonly core: GameCore;
+
+  // ----- 单机特有的房间级状态 -----
+  // 座位/玩家信息
+  private readonly humanSeat: number;
+  private readonly seatNames: string[] = ['', '', '', ''];
+  private readonly onMessage: (msg: any) => void;
+  private readonly scores = [0, 0, 0, 0];
+  private readonly consecutiveDealerWins = [0, 0, 0, 0];
+  private readonly restartReady = new Set<number>();
   private lastWinBcSnapshot: object | null = null;
   private msgSeq = 0;
-
-  // 座位/玩家信息
-  private humanSeat: number;
-  private seatNames: string[] = ['', '', '', ''];
-  private readonly onMessage: (msg: any) => void;
 
   constructor(yourSeat: number, yourName: string, onMessage: (msg: any) => void) {
     this.humanSeat = yourSeat;
@@ -118,6 +67,8 @@ class LocalEngine {
     for (let i = 0; i < 4; i++) {
       this.seatNames[i] = i === yourSeat ? yourName : AI_NAMES[aiIdx++];
     }
+
+    this.core = new GameCore(this.makeHost());
 
     // 模拟"4 人到齐"自动开局的流程: 先发 WELCOME, 短延迟后进入骰子阶段
     setTimeout(() => {
@@ -130,13 +81,92 @@ class LocalEngine {
       this.emit({ type: MSG.ROOM_STATE, seats: this.roomSeatList() });
       // 4 人到齐 → 重置一局数据 + 进入骰子阶段 (与 server.ts joinNew 流程一致)
       setTimeout(() => {
-        this.resetRoundState();
-        this.startDicePhase();
+        this.core.resetRoundState();
+        this.core.startDicePhase();
       }, 400);
     }, 60);
   }
 
-  // ============ 工具方法 ============
+  // ============ GameHost: 把 GameCore 的 I/O 接成本地实现 ============
+
+  private makeHost(): GameHost {
+    const proto: GameProtocol = { PHASE, MSG, DICE_ORDER };
+    const timing: GameTiming = {
+      diceAnim: LOCAL_TIMING.diceAnim,
+      claimWindow: LOCAL_TIMING.claimWindow,
+      turnDelay: LOCAL_TIMING.turnDelay,
+      dealStep: LOCAL_TIMING.dealStep,
+      // 单机没有测试模式, 快慢两档同值
+      dealStepFast: LOCAL_TIMING.dealStep,
+    };
+
+    return {
+      proto,
+      timing,
+      testMode: false,
+
+      // --- 座位查询与计分 (单机 4 家恒满) ---
+      isOccupied: () => true,
+      seatName: (seat) => this.seatNames[seat],
+      getScore: (seat) => this.scores[seat],
+      addScore: (seat, delta) => {
+        this.scores[seat] += delta;
+      },
+      getDealerWins: (seat) => this.consecutiveDealerWins[seat],
+      addDealerWin: (seat) => {
+        this.consecutiveDealerWins[seat] += 1;
+      },
+      clearDealerWins: (seat) => {
+        this.consecutiveDealerWins[seat] = 0;
+      },
+
+      // --- 消息出口: 单机只有一个接收者 (人类座位) ---
+      broadcast: (msg) => this.emit(msg),
+      broadcastRoom: () => this.emit({ type: MSG.ROOM_STATE, seats: this.roomSeatList() }),
+      sendToSeat: (_seat, msg) => this.emit(msg),
+      // 发牌/摸牌的按接收者过滤: 单机只发给人类, isOwner 取决于是不是人类自己
+      sendTileToAll: (ownerSeat, build) => this.emit(build(ownerSeat === this.humanSeat)),
+      offerClaim: (seat, tile, fromSeat, options, deadline) => {
+        // 只邀请人类点按钮; AI 走内部决策
+        if (seat === this.humanSeat) {
+          this.emit({ type: MSG.CLAIM_OFFER, tile, fromSeat, options, deadline });
+        } else {
+          this.aiDecideClaim(seat, options, tile, fromSeat);
+        }
+      },
+      offerSelfOptions: (seat, opts) => {
+        if (seat === this.humanSeat) this.emit({ type: MSG.SELF_OPTIONS, ...opts });
+      },
+
+      // --- 定时器: 单机直接 setTimeout, 无自动代打 ---
+      schedule: (fn, ms) => setTimeout(fn, ms) as unknown as number,
+      cancel: (handle) => clearTimeout(handle as number),
+      clearAutoTimers: () => this.clearClaimTimer(),
+      scheduleActionTimer: () => {},
+      scheduleDiceTimer: () => {},
+      scheduleDealTimer: () => {},
+
+      // --- 日志: 单机静默常规流程, 只留 warn/error 便于排查 ---
+      log: (level, tag, msg, meta) => {
+        if (level === 'info' || level === 'debug') return;
+        console[level === 'error' ? 'error' : 'warn'](`[single-player] [${tag}] ${msg}`, meta ?? '');
+      },
+
+      // --- 生命周期钩子: 这些钩子就是"AI 驱动器" ---
+      onRoundReset: () => {
+        this.restartReady.clear();
+        this.lastWinBcSnapshot = null;
+      },
+      onDiceTurn: () => this.maybeAiRollDice(),
+      onDealReady: () => this.maybeAiStartDeal(),
+      onTurnReady: (seat) => {
+        if (seat !== this.humanSeat) this.maybeAiActAfterDraw();
+      },
+      onRoundEnd: () => this.maybeAiRestart(),
+    };
+  }
+
+  // ============ 本地消息派发 ============
 
   private roomSeatList() {
     return this.seatNames.map((name, i) => ({
@@ -146,10 +176,6 @@ class LocalEngine {
       disconnected: false,
       score: this.scores[i],
     }));
-  }
-
-  private wallRemaining(): number {
-    return Math.max(0, this.backCursor - this.dealCursor + 1);
   }
 
   private emit(msg: object) {
@@ -167,720 +193,42 @@ class LocalEngine {
     this.onMessage(msgWithSeq);
   }
 
-  private broadcast(msg: object) {
-    // 单机模式: 全部广播只发给人类座位
-    this.emit(msg);
-  }
-
-  private sendToSeat(_seat: number, msg: object) {
-    // 单机模式: 始终发给人类座位 (AI bot 内部处理)
-    this.emit(msg);
-  }
-
-  private playerOrderOf(dealerSeat: number): number[] {
-    const order: number[] = [];
-    for (let i = 0; i < 4; i++) order.push((dealerSeat + i) % 4);
-    return order;
-  }
-
-  private takeFromHand(seat: number, pred: (t: Tile) => boolean, n: number): Tile[] {
-    const out: Tile[] = [];
-    for (let i = this.hands[seat].length - 1; i >= 0 && out.length < n; i--) {
-      if (pred(this.hands[seat][i])) {
-        out.push(this.hands[seat].splice(i, 1)[0]);
-      }
-    }
-    this.handCounts[seat] = this.hands[seat].length;
-    return out;
-  }
-
-  private snapshotHandsOut() {
-    return this.hands.map((h) => h.map((t) => ({ id: t.id, type: t.type, value: t.value })));
-  }
-
-  private snapshotMeldsOut() {
-    return this.melds.map((ms) =>
-      ms.map((md) => ({
-        kind: md.kind,
-        tiles: md.tiles.map((t) => ({ id: t.id, type: t.type, value: t.value })),
-        fromSeat: md.fromSeat,
-        meldIdx: md.meldIdx,
-        upgrade: !!md.upgrade,
-      }))
-    );
-  }
-
-  private buildDeck(): Tile[] {
-    const d: Tile[] = [];
-    let id = 0;
-    const numericSuits = ['wan', 'tong', 'tiao'] as const;
-    for (const type of numericSuits) {
-      for (let v = 1; v <= 9; v++) {
-        for (let k = 0; k < 4; k++) d.push({ id: id++, type, value: v as Tile['value'] });
-      }
-    }
-    const fengValues: Tile['value'][] = ['東', '南', '西', '北', '中', '發', '白'];
-    for (const c of fengValues) {
-      for (let k = 0; k < 4; k++) d.push({ id: id++, type: 'feng', value: c });
-    }
-    // Fisher-Yates 洗牌
-    for (let i = d.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [d[i], d[j]] = [d[j], d[i]];
-    }
-    return d;
-  }
-
-  private resetRoundState() {
-    this.deck = this.buildDeck();
-    this.dealCursor = 0;
-    this.backCursor = this.deck.length - 1;
-    this.handCounts = [0, 0, 0, 0];
-    this.hands = [[], [], [], []];
-    this.melds = [[], [], [], []];
-    this.discards = [[], [], [], []];
-    this.claim = null;
-    this.mustDiscardOnly = false;
-    this.gameOver = false;
-    this.kongDrawSeat = -1;
-    this.pendingKong = null;
-    this.dealer = -1;
-    this.currentTurn = -1;
-    this.diceResults = {};
-    this.diceCursor = 0;
-    this.dealing = false;
-    this.restartReady.clear();
-    this.lastWinBcSnapshot = null;
-  }
-
-  // ============ 自摸选项计算 ============
-  // 复用 lib/self-options.ts 的纯函数, 与联机服务端严格同一实现。
-  // 原先这里是复制粘贴的分支, 把胡牌/听牌手牌长度硬编码成 14 / 13 —— 只在零副露
-  // 时成立。有 1 个副露时胡牌是 11 张、听牌是 10 张, 于是碰/杠之后永远判不出
-  // 自摸胡, 也永远拿不到听牌提示; AI 的 maybeAiActAfterDraw 同样因此永不自摸。
-  // 共用一份实现才能杜绝这类漂移。
-  private computeSelfOptions(seat: number): SelfOptions {
-    return computeSelfOptionsPure(this.hands[seat], this.melds[seat] as unknown as LibMeld[]);
-  }
-
-  private sendSelfOptions(seat: number) {
-    if (this.gameOver) return;
-    if (seat !== this.humanSeat) return; // 单机只给人类发
-    const opts = this.computeSelfOptions(seat);
-    if (opts.canWin || opts.ckong.length || opts.addKong.length || opts.tenpaiHints) {
-      this.sendToSeat(seat, { type: MSG.SELF_OPTIONS, ...opts });
+  private clearClaimTimer() {
+    const claim = this.core.claim;
+    if (claim && claim.timer) {
+      clearTimeout(claim.timer as number);
+      claim.timer = null;
     }
   }
 
-  // ============ 骰子阶段 ============
-
-  private startDicePhase() {
-    this.phase = PHASE.DICE;
-    this.diceResults = {};
-    this.diceCursor = 0;
-    this.broadcast({ type: MSG.PHASE, phase: PHASE.DICE });
-    const firstSeat = DICE_ORDER[0];
-    this.broadcast({ type: MSG.DICE_TURN, seat: firstSeat });
-    // 若第一家是 AI, 自动投骰
-    this.maybeAiRollDice();
-  }
-
-  private rollDiceFor(seat: number) {
-    const a = 1 + Math.floor(Math.random() * 6);
-    const b = 1 + Math.floor(Math.random() * 6);
-    this.diceResults[seat] = [a, b];
-    this.broadcast({ type: MSG.DICE_ROLL_START, seat });
-    this.broadcast({ type: MSG.DICE_RESULT, seat, values: [a, b], sum: a + b });
-    // 等骰子动画播完再进入下一位
-    setTimeout(() => this.nextDice(), LOCAL_TIMING.diceAnim + 500);
-  }
-
-  private nextDice() {
-    this.diceCursor++;
-    if (this.diceCursor >= DICE_ORDER.length) {
-      // 全部投完 -> 选庄 (点数最高者为庄, 同点按投掷顺序, 先投者胜)
-      let best = -1, bestSum = -1;
-      for (const seat of DICE_ORDER) {
-        const s = (this.diceResults[seat] || []).reduce((a, b) => a + b, 0);
-        if (s > bestSum) {
-          bestSum = s;
-          best = seat;
-        }
-      }
-      this.dealer = best;
-      this.phase = PHASE.DEAL;
-      const dealerDice = this.diceResults[this.dealer] || [1, 1];
-      const diceSum = dealerDice[0] + dealerDice[1];
-      const diceMin = Math.min(dealerDice[0], dealerDice[1]);
-      this.broadcast({ type: MSG.PHASE, phase: PHASE.DEAL, dealer: this.dealer, diceSum, diceMin });
-      // 若庄家是 AI, 自动发牌
-      this.maybeAiStartDeal();
-      return;
-    }
-    this.broadcast({ type: MSG.DICE_TURN, seat: DICE_ORDER[this.diceCursor] });
-    this.maybeAiRollDice();
-  }
+  // ============ AI: 骰子 / 发牌 ============
 
   private maybeAiRollDice() {
-    if (this.phase !== PHASE.DICE) return;
-    if (this.diceCursor >= DICE_ORDER.length) return;
-    const seat = DICE_ORDER[this.diceCursor];
+    if (this.core.phase !== PHASE.DICE) return;
+    if (this.core.diceCursor >= DICE_ORDER.length) return;
+    const seat = DICE_ORDER[this.core.diceCursor];
     if (seat === this.humanSeat) return; // 人类需手动投
     const delay = randInt(LOCAL_TIMING.aiThinkMin, LOCAL_TIMING.aiThinkMax);
     setTimeout(() => {
       // 二次校验: 防止期间状态已变 (理论上不会)
-      if (this.phase !== PHASE.DICE || this.diceCursor >= DICE_ORDER.length) return;
-      if (DICE_ORDER[this.diceCursor] !== seat) return;
-      this.rollDiceFor(seat);
+      if (this.core.phase !== PHASE.DICE || this.core.diceCursor >= DICE_ORDER.length) return;
+      if (DICE_ORDER[this.core.diceCursor] !== seat) return;
+      this.core.rollDiceFor(seat);
     }, delay);
   }
-
-  // ============ 发牌阶段 ============
 
   private maybeAiStartDeal() {
-    if (this.phase !== PHASE.DEAL) return;
-    if (this.dealing) return;
-    if (this.dealer === this.humanSeat) return; // 人类庄家需手动点发牌
+    if (this.core.phase !== PHASE.DEAL) return;
+    if (this.core.dealing) return;
+    if (this.core.dealer === this.humanSeat) return; // 人类庄家需手动点发牌
     const delay = randInt(LOCAL_TIMING.aiThinkMin, LOCAL_TIMING.aiThinkMax);
     setTimeout(() => {
-      if (this.phase !== PHASE.DEAL || this.dealing) return;
-      this.runDealSequence(this.dealer, false);
+      if (this.core.phase !== PHASE.DEAL || this.core.dealing) return;
+      this.core.runDealSequence(this.core.dealer, false);
     }, delay);
   }
 
-  private runDealSequence(dealerSeat: number, _test: boolean) {
-    if (this.dealing) return; // 幂等
-    this.dealing = true;
-    const order = this.playerOrderOf(dealerSeat);
-    const handIdx = [0, 0, 0, 0];
-
-    const sequence: { seat: number; jump: boolean }[] = [];
-    for (let r = 0; r < 3; r++) {
-      for (const p of order) {
-        for (let k = 0; k < 4; k++) sequence.push({ seat: p, jump: false });
-      }
-    }
-    sequence.push({ seat: order[0], jump: true });
-    sequence.push({ seat: order[0], jump: true });
-    for (let k = 1; k < 4; k++) sequence.push({ seat: order[k], jump: true });
-
-    const takeTile = (): Tile | null => this.deck[this.dealCursor++] ?? null;
-
-    let i = 0;
-    const dealNext = () => {
-      if (i >= sequence.length) return this.finishDeal(order);
-      const { seat, jump } = sequence[i];
-      const tile = takeTile();
-      if (!tile) return this.finishDeal(order);
-      this.hands[seat].push(tile);
-      this.handCounts[seat] = this.hands[seat].length;
-      const isOwner = seat === this.humanSeat;
-      this.sendToSeat(seat, {
-        type: MSG.DEAL,
-        tile: isOwner ? { id: tile.id, type: tile.type, value: tile.value } : { id: tile.id, isBack: true },
-        toSeat: seat,
-        handIdx: handIdx[seat],
-        faceUp: isOwner,
-        jump: !!jump,
-      });
-      handIdx[seat]++;
-      i++;
-      setTimeout(dealNext, LOCAL_TIMING.dealStep);
-    };
-    dealNext();
-  }
-
-  private finishDeal(order: number[]) {
-    this.dealing = false;
-    this.currentTurn = order[0]; // 庄家先出
-    this.phase = PHASE.PLAY;
-    this.broadcast({ type: MSG.DEAL_END });
-    this.broadcast({ type: MSG.PHASE, phase: PHASE.PLAY, turn: this.currentTurn, dealer: this.dealer });
-    this.broadcast({
-      type: MSG.TURN_CHANGE,
-      seat: this.currentTurn,
-      lastDiscardBy: -1,
-      draw: false,
-      wallRemaining: this.wallRemaining(),
-    });
-    // 庄家起手 14 张, 可能可自摸胡/暗杠/续杠
-    this.sendSelfOptions(this.currentTurn);
-    // 若庄家是 AI, AI 自动出牌 (因为庄家已经摸了 14 张, 不需要再摸)
-    if (this.currentTurn !== this.humanSeat) {
-      this.maybeAiActAfterDraw();
-    }
-  }
-
-  // ============ 摸牌 / 回合推进 ============
-
-  private drawForSeat(seat: number, fromBack: boolean): Tile | null {
-    if (this.dealCursor > this.backCursor) return null;
-    const tile = fromBack ? this.deck[this.backCursor--] : this.deck[this.dealCursor++];
-    if (!tile) return null;
-    this.hands[seat].push(tile);
-    this.handCounts[seat] = this.hands[seat].length;
-    const isOwner = seat === this.humanSeat;
-    this.sendToSeat(seat, {
-      type: MSG.DRAW_BC,
-      bySeat: seat,
-      handIdx: this.handCounts[seat] - 1,
-      tile: isOwner ? { id: tile.id, type: tile.type, value: tile.value } : { id: tile.id, isBack: true },
-      fromBack: !!fromBack,
-    });
-    return tile;
-  }
-
-  private advanceTurn(delay: number = LOCAL_TIMING.turnDelay) {
-    if (this.gameOver) return;
-    this.claim = null;
-    this.mustDiscardOnly = false;
-    this.kongDrawSeat = -1;
-    const next = (this.currentTurn + 1) % 4;
-    this.currentTurn = next;
-    setTimeout(() => {
-      if (this.gameOver || this.currentTurn !== next) return;
-      this.broadcast({
-        type: MSG.TURN_CHANGE,
-        seat: next,
-        lastDiscardBy: -1,
-        draw: true,
-        wallRemaining: this.wallRemaining(),
-      });
-      const drawn = this.drawForSeat(next, false);
-      if (!drawn) {
-        this.handleDraw();
-        return;
-      }
-      this.sendSelfOptions(next);
-      // 若是 AI, 自动出牌
-      if (next !== this.humanSeat) {
-        this.maybeAiActAfterDraw();
-      }
-    }, delay);
-  }
-
-  private handleDraw() {
-    this.clearClaimTimer();
-    this.gameOver = true;
-    this.phase = PHASE.WAITING;
-    // 流局听牌罚分 — 与 server.ts 一致
-    const tenpaiResults = [false, false, false, false];
-    for (let i = 0; i < 4; i++) {
-      if (i === this.humanSeat || this.isAiSeat(i)) {
-        try {
-          const hand = this.hands[i];
-          // 听牌长度随副露数变化: 零副露 13 张, 每多一个副露少 3 张。
-          // 硬编码 13 会让所有碰/杠过的家都被误判成"未听牌", 每次流局白扣 1 番。
-          const waitLen = (4 - this.melds[i].length) * 3 + 1;
-          if (hand.length === waitLen) {
-            const waits = tenpai(hand, this.melds[i].length);
-            tenpaiResults[i] = waits.length > 0;
-          }
-        } catch {
-          tenpaiResults[i] = false;
-        }
-      }
-    }
-    const listeners = tenpaiResults.filter(Boolean).length;
-    const nonListeners = 4 - listeners;
-    if (listeners > 0 && listeners < 4 && nonListeners > 0) {
-      const penalty = 1;
-      const reward = Math.floor((nonListeners * penalty) / listeners);
-      for (let i = 0; i < 4; i++) {
-        if (tenpaiResults[i]) this.scores[i] += reward;
-        else this.scores[i] -= penalty;
-      }
-    }
-    this.broadcast({
-      type: MSG.WIN_BC,
-      seat: -1,
-      tile: null,
-      fromSeat: -1,
-      selfDraw: false,
-      draw: true,
-      hands: this.snapshotHandsOut(),
-      melds: this.snapshotMeldsOut(),
-      newDealer: this.dealer,
-      isRepeatDealer: true,
-      score: null,
-      scores: [...this.scores],
-      tenpai: tenpaiResults,
-    });
-    this.broadcast({ type: MSG.ROOM_STATE, seats: this.roomSeatList() });
-    this.broadcast({ type: MSG.PHASE, phase: PHASE.WAITING });
-    // AI 自动准备再来一局
-    this.maybeAiRestart();
-  }
-
-  // ============ 弃牌 + 认领窗口 ============
-
-  private openClaimWindow(tile: Tile, bySeat: number, opts?: { robKong?: boolean }) {
-    const offers: Record<number, string[]> = {};
-    for (let s = 0; s < 4; s++) {
-      if (s === bySeat) continue;
-      const opts_ = calcClaimOptions(
-        this.hands[s] as unknown as SimpleTile[],
-        this.melds[s].length,
-        tile as unknown as SimpleTile,
-        claimCanWin,
-        claimTileKey
-      );
-      const filtered = opts?.robKong ? opts_.filter((o) => o === 'win') : opts_;
-      if (filtered.length) offers[s] = filtered;
-    }
-    if (Object.keys(offers).length === 0) {
-      this.advanceTurn();
-      return;
-    }
-    const deadline = Date.now() + LOCAL_TIMING.claimWindow;
-    this.claim = { tile, fromSeat: bySeat, offers, responses: {}, timer: null, deadline };
-    // 仅给人类座位发 CLAIM_OFFER; AI bot 内部决策
-    if (offers[this.humanSeat]) {
-      this.sendToSeat(this.humanSeat, {
-        type: MSG.CLAIM_OFFER,
-        tile,
-        fromSeat: bySeat,
-        options: offers[this.humanSeat],
-        deadline,
-      });
-    }
-    // AI 决策 (延迟, 模拟思考时间)
-    for (const sStr of Object.keys(offers)) {
-      const s = +sStr;
-      if (s === this.humanSeat) continue;
-      this.aiDecideClaim(s, offers[s], tile, bySeat);
-    }
-    // 认领窗口超时兜底 (人类未响应也强制结束)
-    this.claim.timer = setTimeout(() => this.resolveClaims(), LOCAL_TIMING.claimWindow) as unknown as number;
-  }
-
-  private clearClaimTimer() {
-    if (this.claim && this.claim.timer) {
-      clearTimeout(this.claim.timer);
-      this.claim.timer = null;
-    }
-  }
-
-  private resolveClaims() {
-    if (!this.claim) return;
-    const cur = this.claim;
-    this.claim = null;
-    this.clearClaimTimer();
-    const result = resolveClaim({
-      tile: cur.tile,
-      fromSeat: cur.fromSeat,
-      offers: cur.offers,
-      responses: cur.responses,
-    });
-    const winner = result.winner;
-    const winAction = result.winAction;
-    if (winner < 0) {
-      // 无人抢杠胡, 若有 pendingKong 则真正执行续杠
-      if (this.pendingKong && this.pendingKong.kind === 'addKong') {
-        const pk = this.pendingKong;
-        this.pendingKong = null;
-        const one = this.takeFromHand(
-          pk.seat,
-          (t) => t.type === pk.value.type && t.value === pk.value.value,
-          1
-        );
-        if (one.length === 1) {
-          pk.md.kind = 'kong';
-          pk.md.tiles.push(one[0]);
-          const mIdx = this.melds[pk.seat].indexOf(pk.md);
-          this.broadcast({
-            type: MSG.MELD_BC,
-            seat: pk.seat,
-            kind: 'kong',
-            tiles: pk.md.tiles,
-            fromSeat: pk.md.fromSeat,
-            meldIdx: mIdx,
-            upgrade: true,
-          });
-          this.broadcast({
-            type: MSG.TURN_CHANGE,
-            seat: pk.seat,
-            lastDiscardBy: -1,
-            draw: false,
-            wallRemaining: this.wallRemaining(),
-          });
-          this.kongDrawSeat = pk.seat;
-          // 牌墙已空时必须立刻流局: 丢弃 drawForSeat 的返回值会让该家少一张牌,
-          // 之后 canWin 再也匹配不上, 整局都带着损坏的手牌数继续打下去。
-          if (!this.drawForSeat(pk.seat, true)) {
-            this.handleDraw();
-            return;
-          }
-          this.sendSelfOptions(pk.seat);
-          if (pk.seat !== this.humanSeat) this.maybeAiActAfterDraw();
-          return;
-        }
-        // takeFromHand 失败: 推进回合避免死局
-        this.advanceTurn();
-        return;
-      }
-      this.advanceTurn();
-      return;
-    }
-    const tile = cur.tile;
-    const fromSeat = cur.fromSeat;
-    if (winAction === 'win') {
-      this.doWin(winner, tile, fromSeat, false, {
-        isRobKong: !!(this.pendingKong && this.pendingKong.kind === 'addKong'),
-      });
-      return;
-    }
-    if (winAction === 'kong') {
-      const taken = this.takeFromHand(winner, (t) => tileKey(t) === tileKey(tile), 3);
-      const tiles = taken.concat([tile]);
-      this.melds[winner].push({ kind: 'kong', tiles, fromSeat });
-      this.broadcast({
-        type: MSG.MELD_BC,
-        seat: winner,
-        kind: 'kong',
-        tiles,
-        fromSeat,
-        meldIdx: this.melds[winner].length - 1,
-      });
-      this.currentTurn = winner;
-      this.broadcast({
-        type: MSG.TURN_CHANGE,
-        seat: winner,
-        lastDiscardBy: fromSeat,
-        draw: false,
-        wallRemaining: this.wallRemaining(),
-      });
-      this.kongDrawSeat = winner;
-      // 同上: 牌墙已空时立刻流局, 不能让该家带着少一张牌的手继续打
-      if (!this.drawForSeat(winner, true)) {
-        this.handleDraw();
-        return;
-      }
-      this.sendSelfOptions(winner);
-      if (winner !== this.humanSeat) this.maybeAiActAfterDraw();
-      return;
-    }
-    if (winAction === 'pong') {
-      const taken = this.takeFromHand(winner, (t) => tileKey(t) === tileKey(tile), 2);
-      const tiles = taken.concat([tile]);
-      this.melds[winner].push({ kind: 'pong', tiles, fromSeat });
-      this.broadcast({
-        type: MSG.MELD_BC,
-        seat: winner,
-        kind: 'pong',
-        tiles,
-        fromSeat,
-        meldIdx: this.melds[winner].length - 1,
-      });
-      this.currentTurn = winner;
-      this.mustDiscardOnly = true;
-      this.broadcast({
-        type: MSG.TURN_CHANGE,
-        seat: winner,
-        lastDiscardBy: fromSeat,
-        draw: false,
-        mustDiscardOnly: true,
-        wallRemaining: this.wallRemaining(),
-      });
-      if (winner !== this.humanSeat) this.maybeAiActAfterDraw();
-      return;
-    }
-  }
-
-  private performDiscard(seat: number, tile: Tile, auto: boolean) {
-    this.handCounts[seat] = this.hands[seat].length;
-    this.kongDrawSeat = -1;
-    this.discards[seat].push({ id: tile.id, type: tile.type, value: tile.value });
-    const idx = this.discards[seat].length - 1;
-    this.broadcast({
-      type: MSG.DISCARD_BC,
-      tileId: tile.id,
-      bySeat: seat,
-      idx,
-      faceUp: true,
-      auto,
-      tile: { id: tile.id, type: tile.type, value: tile.value },
-    });
-    this.openClaimWindow(tile, seat);
-  }
-
-  // ============ 胡牌结算 ============
-
-  private doWin(
-    seat: number,
-    tile: Tile | null,
-    fromSeat: number,
-    selfDraw: boolean,
-    winCtx: { isAfterKong?: boolean; isLastTile?: boolean; isRobKong?: boolean } = {}
-  ) {
-    this.clearClaimTimer();
-    this.gameOver = true;
-    this.phase = PHASE.WAITING;
-    this.claim = null;
-    this.pendingKong = null;
-    const isDealerWin = seat === this.dealer;
-    let score: { fan: number; breakdown: Array<{ name: string; fan: number; reason: string }> } | null = null;
-    let bonusFan = 0;
-    let scoreError = false;
-    try {
-      if (isDealerWin && this.consecutiveDealerWins[seat] > 0) {
-        bonusFan = this.consecutiveDealerWins[seat];
-      }
-      score = calcScore({
-        concealed: this.hands[seat],
-        melds: this.melds[seat] as unknown as LibMeld[],
-        winTile: tile ?? undefined,
-        selfDraw,
-        isDealer: isDealerWin,
-        lacksOneSuitBonus: true,
-        isAfterKong: !!winCtx.isAfterKong,
-        isLastTile: !!winCtx.isLastTile,
-        isRobKong: !!winCtx.isRobKong,
-      });
-      if (score) {
-        const totalFan = score.fan + bonusFan;
-        this.scores[seat] += totalFan;
-        if (bonusFan > 0) {
-          score.breakdown.push({
-            name: '连庄加成',
-            fan: bonusFan,
-            reason: `连续 ${this.consecutiveDealerWins[seat]} 次庄家胡牌`,
-          });
-          score.fan = totalFan;
-        }
-        if (!selfDraw && fromSeat >= 0) {
-          this.scores[fromSeat] -= totalFan;
-        } else if (selfDraw) {
-          for (let s = 0; s < 4; s++) {
-            if (s !== seat) this.scores[s] -= totalFan;
-          }
-        }
-      }
-    } catch (e: unknown) {
-      console.error('[single-player] 算番失败, 按基准 1 番结算', e);
-      score = { fan: 1, breakdown: [{ name: '结算异常', fan: 1, reason: '算番失败, 按基准 1 番计' }] };
-      scoreError = true;
-    }
-    // 连庄计数
-    if (isDealerWin) {
-      this.consecutiveDealerWins[seat] += 1;
-    } else if (this.consecutiveDealerWins[this.dealer] > 0) {
-      this.consecutiveDealerWins[this.dealer] = 0;
-    }
-    const prevDealer = this.dealer;
-    this.dealer = calcNextDealer({
-      winner: seat,
-      isDraw: false,
-      currentDealer: prevDealer,
-    });
-    this.broadcast({
-      type: MSG.WIN_BC,
-      seat,
-      tile,
-      fromSeat,
-      selfDraw,
-      hands: this.snapshotHandsOut(),
-      melds: this.snapshotMeldsOut(),
-      score,
-      scoreError,
-      newDealer: this.dealer,
-      isRepeatDealer: this.dealer === prevDealer,
-      scores: [...this.scores],
-    });
-    this.broadcast({ type: MSG.ROOM_STATE, seats: this.roomSeatList() });
-    // AI 自动准备再来一局
-    this.maybeAiRestart();
-  }
-
-  // ============ 暗杠 / 续杠 ============
-
-  private doKong(seat: number, kind: string, value: Tile): boolean {
-    if (kind === 'ckong') {
-      const taken = this.takeFromHand(seat, (t) => t.type === value.type && t.value === value.value, 4);
-      if (taken.length !== 4) return false;
-      this.melds[seat].push({ kind: 'ckong', tiles: taken, fromSeat: seat });
-      const mIdx = this.melds[seat].length - 1;
-      this.broadcast({
-        type: MSG.MELD_BC,
-        seat,
-        kind: 'ckong',
-        tiles: taken,
-        fromSeat: seat,
-        meldIdx: mIdx,
-      });
-      this.broadcast({
-        type: MSG.TURN_CHANGE,
-        seat,
-        lastDiscardBy: -1,
-        draw: false,
-        wallRemaining: this.wallRemaining(),
-      });
-      this.kongDrawSeat = seat;
-      // 同上: 牌墙已空时立刻流局, 不能带着少一张牌的手继续打
-      if (!this.drawForSeat(seat, true)) {
-        this.handleDraw();
-        return true;
-      }
-      this.sendSelfOptions(seat);
-      if (seat !== this.humanSeat) this.maybeAiActAfterDraw();
-      return true;
-    }
-    if (kind === 'addKong') {
-      const md = this.melds[seat].find(
-        (x) => x.kind === 'pong' && x.tiles[0].type === value.type && x.tiles[0].value === value.value
-      );
-      const one = this.takeFromHand(seat, (t) => t.type === value.type && t.value === value.value, 1);
-      if (!md || one.length !== 1) return false;
-      // 抢杠胡检查
-      const tileForClaim: Tile = { id: -1, type: value.type, value: value.value };
-      let canRobKong = false;
-      for (let s = 0; s < 4; s++) {
-        if (s === seat) continue;
-        if (canWin(this.hands[s].concat([tileForClaim]), this.melds[s].length)) {
-          canRobKong = true;
-          break;
-        }
-      }
-      if (canRobKong) {
-        this.hands[seat].push(one[0]);
-        this.handCounts[seat] = this.hands[seat].length;
-        this.pendingKong = { seat, kind: 'addKong', value, md };
-        this.openClaimWindow(tileForClaim, seat, { robKong: true });
-        return true;
-      }
-      md.kind = 'kong';
-      md.tiles.push(one[0]);
-      const mIdx = this.melds[seat].indexOf(md);
-      this.broadcast({
-        type: MSG.MELD_BC,
-        seat,
-        kind: 'kong',
-        tiles: md.tiles,
-        fromSeat: md.fromSeat,
-        meldIdx: mIdx,
-        upgrade: true,
-      });
-      this.broadcast({
-        type: MSG.TURN_CHANGE,
-        seat,
-        lastDiscardBy: -1,
-        draw: false,
-        wallRemaining: this.wallRemaining(),
-      });
-      this.kongDrawSeat = seat;
-      // 同上: 牌墙已空时立刻流局, 不能带着少一张牌的手继续打
-      if (!this.drawForSeat(seat, true)) {
-        this.handleDraw();
-        return true;
-      }
-      this.sendSelfOptions(seat);
-      if (seat !== this.humanSeat) this.maybeAiActAfterDraw();
-      return true;
-    }
-    return false;
-  }
-
-  // ============ AI 决策 ============
+  // ============ AI: 摸牌后行动 ============
 
   private isAiSeat(seat: number): boolean {
     return seat !== this.humanSeat;
@@ -888,13 +236,13 @@ class LocalEngine {
 
   // AI 在轮到自己出牌后, 选择: 自摸胡 / 暗杠 / 续杠 / 出牌
   private maybeAiActAfterDraw() {
-    if (this.gameOver || this.phase !== PHASE.PLAY) return;
-    const seat = this.currentTurn;
+    if (this.core.gameOver || this.core.phase !== PHASE.PLAY) return;
+    const seat = this.core.currentTurn;
     if (seat === this.humanSeat) return;
     const delay = randInt(LOCAL_TIMING.aiThinkMin, LOCAL_TIMING.aiThinkMax);
     setTimeout(() => {
-      if (this.gameOver || this.phase !== PHASE.PLAY || this.currentTurn !== seat) return;
-      const opts = this.computeSelfOptions(seat);
+      if (this.core.gameOver || this.core.phase !== PHASE.PLAY || this.core.currentTurn !== seat) return;
+      const opts = this.core.computeSelfOptions(seat);
       // 1) 自摸胡优先
       if (opts.canWin) {
         this.aiSelfWin(seat);
@@ -903,13 +251,13 @@ class LocalEngine {
       // 2) 暗杠 (概率 60%)
       if (opts.ckong.length > 0 && Math.random() < 0.6) {
         const v = opts.ckong[Math.floor(Math.random() * opts.ckong.length)];
-        this.doKong(seat, 'ckong', { id: -1, type: v.type as any, value: v.value as any });
+        this.core.doKong(seat, 'ckong', { id: -1, type: v.type as any, value: v.value as any });
         return;
       }
       // 3) 续杠 (概率 50%)
       if (opts.addKong.length > 0 && Math.random() < 0.5) {
         const v = opts.addKong[Math.floor(Math.random() * opts.addKong.length)];
-        this.doKong(seat, 'addKong', { id: -1, type: v.type as any, value: v.value as any });
+        this.core.doKong(seat, 'addKong', { id: -1, type: v.type as any, value: v.value as any });
         return;
       }
       // 4) 出牌
@@ -918,31 +266,32 @@ class LocalEngine {
   }
 
   private aiSelfWin(seat: number) {
-    if (this.gameOver) return;
-    this.doWin(seat, null, -1, true, {
-      isAfterKong: seat === this.kongDrawSeat,
-      isLastTile: this.dealCursor > this.backCursor,
+    if (this.core.gameOver) return;
+    this.core.doWin(seat, null, -1, true, {
+      isAfterKong: seat === this.core.kongDrawSeat,
+      isLastTile: this.core.isLastTileDrawn(),
     });
   }
 
   private aiDiscard(seat: number) {
-    const hand = this.hands[seat];
+    const hand = this.core.hands[seat];
     if (!hand.length) return;
     // 选择要打出的牌 (AI 策略: 见 aiPickDiscard)
-    const tile = aiPickDiscard(hand, this.melds[seat]);
+    const tile = aiPickDiscard(hand, this.core.melds[seat]);
     // 从手牌移除并执行
-    const idx = this.hands[seat].findIndex((t) => t.id === tile.id);
+    const idx = this.core.hands[seat].findIndex((t) => t.id === tile.id);
     if (idx < 0) return;
-    const removed = this.hands[seat].splice(idx, 1)[0];
-    this.performDiscard(seat, removed, true);
+    const removed = this.core.hands[seat].splice(idx, 1)[0];
+    this.core.performDiscard(seat, removed, true);
   }
 
   // AI 决策认领 (碰/杠/胡/pass)
   private aiDecideClaim(seat: number, options: string[], tile: Tile, fromSeat: number) {
     const delay = randInt(LOCAL_TIMING.aiThinkMin, LOCAL_TIMING.aiClaimDelay);
     setTimeout(() => {
-      if (!this.claim || this.claim.fromSeat !== fromSeat) return; // 窗口已关闭
-      if (!this.claim.offers[seat]) return; // 不再可认领
+      const claim = this.core.claim;
+      if (!claim || claim.fromSeat !== fromSeat) return; // 窗口已关闭
+      if (!claim.offers[seat]) return; // 不再可认领
       let action: 'win' | 'kong' | 'pong' | 'pass' = 'pass';
       if (options.includes('win')) {
         action = 'win'; // 能胡必胡
@@ -951,19 +300,19 @@ class LocalEngine {
       } else if (options.includes('pong')) {
         action = Math.random() < 0.45 ? 'pong' : 'pass';
       }
-      this.claim.responses[seat] = { action, value: undefined };
+      claim.responses[seat] = { action, value: undefined };
       // 所有可认领者都已响应 → 立即裁决
-      const allAnswered = Object.keys(this.claim.offers).every((s) => this.claim!.responses[+s]);
-      if (allAnswered) this.resolveClaims();
+      const allAnswered = Object.keys(claim.offers).every((s) => claim.responses[+s]);
+      if (allAnswered) this.core.resolveClaims();
     }, delay);
   }
 
   // AI 自动准备再来一局
   private maybeAiRestart() {
-    if (!this.gameOver) return;
+    if (!this.core.gameOver) return;
     const delay = LOCAL_TIMING.aiRestartDelay + Math.random() * 600;
     setTimeout(() => {
-      if (!this.gameOver) return;
+      if (!this.core.gameOver) return;
       // 给所有 AI 座位打上准备标记
       for (let s = 0; s < 4; s++) {
         if (s === this.humanSeat) continue;
@@ -971,7 +320,7 @@ class LocalEngine {
           this.restartReady.add(s);
         }
       }
-      this.broadcast({
+      this.emit({
         type: MSG.RESTART_PROGRESS,
         ready: [...this.restartReady],
         total: 4,
@@ -984,8 +333,8 @@ class LocalEngine {
   }
 
   private startNewRound() {
-    this.resetRoundState();
-    setTimeout(() => this.startDicePhase(), 300);
+    this.core.resetRoundState();
+    setTimeout(() => this.core.startDicePhase(), 300);
   }
 
   // ============ C→S 消息入口 (network.ts 调用) ============
@@ -1005,10 +354,10 @@ class LocalEngine {
         // 单机模式: JOIN 已在构造函数中处理, 忽略
         return;
       case MSG.ROLL_DICE:
-        this.handleRollDice(m);
+        this.handleRollDice();
         return;
       case MSG.START_DEAL:
-        this.handleStartDeal(m);
+        this.handleStartDeal();
         return;
       case MSG.DISCARD:
         this.handleDiscard(m);
@@ -1017,7 +366,7 @@ class LocalEngine {
         this.handleClaim(m);
         return;
       case MSG.RESTART:
-        this.handleRestart(m);
+        this.handleRestart();
         return;
       default:
         // 未知消息类型: 静默忽略 (TEST_DEAL 单机不支持)
@@ -1025,82 +374,81 @@ class LocalEngine {
     }
   }
 
-  private handleRollDice(_m: Record<string, unknown>) {
-    if (this.phase !== PHASE.DICE) return;
-    const curSeat = DICE_ORDER[this.diceCursor];
+  private handleRollDice() {
+    if (this.core.phase !== PHASE.DICE) return;
+    const curSeat = DICE_ORDER[this.core.diceCursor];
     if (curSeat === this.humanSeat) {
-      this.rollDiceFor(curSeat);
+      this.core.rollDiceFor(curSeat);
     }
   }
 
-  private handleStartDeal(_m: Record<string, unknown>) {
-    if (this.phase !== PHASE.DEAL || this.dealing) return;
-    if (this.dealer !== this.humanSeat) return;
-    this.runDealSequence(this.dealer, false);
+  private handleStartDeal() {
+    if (this.core.phase !== PHASE.DEAL || this.core.dealing) return;
+    if (this.core.dealer !== this.humanSeat) return;
+    this.core.runDealSequence(this.core.dealer, false);
   }
 
   private handleDiscard(m: Record<string, unknown>) {
-    if (this.phase !== PHASE.PLAY || this.gameOver) return;
+    if (this.core.phase !== PHASE.PLAY || this.core.gameOver) return;
     const bySeat = this.humanSeat; // 单机: 只有人类发送 DISCARD
     const tileId = m.tileId as number;
     const validation = validateDiscard(
-      this.hands[bySeat] as unknown as SimpleTile[],
+      this.core.hands[bySeat],
       tileId,
-      this.currentTurn,
+      this.core.currentTurn,
       bySeat,
-      !!this.claim
+      !!this.core.claim
     );
     if (!validation.ok) {
       this.emit({ type: MSG.ERROR, msg: validation.reason! });
       return;
     }
-    const idx = this.hands[bySeat].findIndex((t) => t.id === tileId);
+    const idx = this.core.hands[bySeat].findIndex((t) => t.id === tileId);
     if (idx < 0) {
       this.emit({ type: MSG.ERROR, msg: '你没有这张牌' });
       return;
     }
-    const tile = this.hands[bySeat].splice(idx, 1)[0];
-    this.performDiscard(bySeat, tile, false);
+    const tile = this.core.hands[bySeat].splice(idx, 1)[0];
+    this.core.performDiscard(bySeat, tile, false);
   }
 
   private handleClaim(m: Record<string, unknown>) {
-    if (this.phase !== PHASE.PLAY || this.gameOver) return;
+    if (this.core.phase !== PHASE.PLAY || this.core.gameOver) return;
     const seat = this.humanSeat;
     const action = m.action as 'win' | 'kong' | 'pong' | 'ckong' | 'addKong' | 'pass';
     // A) 弃牌认领窗口
-    if (this.claim && this.claim.offers[seat]) {
-      if (action === 'pass' || this.claim.offers[seat].includes(action)) {
+    if (this.core.claim && this.core.claim.offers[seat]) {
+      if (action === 'pass' || this.core.claim.offers[seat].includes(action)) {
         const claimAction: 'win' | 'kong' | 'pong' | 'pass' =
           action === 'win' || action === 'kong' || action === 'pong' || action === 'pass' ? action : 'pass';
-        this.claim.responses[seat] = { action: claimAction, value: undefined };
-        const allAnswered = Object.keys(this.claim.offers).every((s) => this.claim!.responses[+s]);
-        if (allAnswered) this.resolveClaims();
+        this.core.claim.responses[seat] = { action: claimAction, value: undefined } as ClaimResponse;
+        const allAnswered = Object.keys(this.core.claim.offers).every((s) => this.core.claim!.responses[+s]);
+        if (allAnswered) this.core.resolveClaims();
       }
       return;
     }
     // B) 自己回合的自摸操作 (自摸胡 / 暗杠 / 续杠)
-    if (seat === this.currentTurn && !this.claim && !this.mustDiscardOnly) {
+    if (seat === this.core.currentTurn && !this.core.claim && !this.core.mustDiscardOnly) {
       if (action === 'win') {
-        if (canWin(this.hands[seat], this.melds[seat].length)) {
-          this.doWin(seat, null, -1, true, {
-            isAfterKong: seat === this.kongDrawSeat,
-            isLastTile: this.dealCursor > this.backCursor,
+        if (canWin(this.core.hands[seat], this.core.melds[seat].length)) {
+          this.core.doWin(seat, null, -1, true, {
+            isAfterKong: seat === this.core.kongDrawSeat,
+            isLastTile: this.core.isLastTileDrawn(),
           });
         }
         return;
       }
       if (action === 'ckong' || action === 'addKong') {
-        const value = m.value as Tile;
-        this.doKong(seat, action, value);
+        this.core.doKong(seat, action, m.value as Tile);
         return;
       }
     }
   }
 
-  private handleRestart(_m: Record<string, unknown>) {
-    if (!this.gameOver && this.phase !== PHASE.WAITING) return;
+  private handleRestart() {
+    if (!this.core.gameOver && this.core.phase !== PHASE.WAITING) return;
     this.restartReady.add(this.humanSeat);
-    this.broadcast({
+    this.emit({
       type: MSG.RESTART_PROGRESS,
       ready: [...this.restartReady],
       total: 4,
@@ -1150,7 +498,10 @@ function aiPickDiscard(hand: Tile[], melds: Meld[]): Tile {
   if (isolatedFeng) return isolatedFeng;
   // (3) 孤立端牌 (1/9 数子)
   const isolatedTerminal = hand.find(
-    (t) => (t.type === 'wan' || t.type === 'tong' || t.type === 'tiao') && (t.value === 1 || t.value === 9) && keyCounts[tileKey(t)] === 1
+    (t) =>
+      (t.type === 'wan' || t.type === 'tong' || t.type === 'tiao') &&
+      (t.value === 1 || t.value === 9) &&
+      keyCounts[tileKey(t)] === 1
   );
   if (isolatedTerminal) return isolatedTerminal;
   // (4) 排序后打右端 (最高数值)

@@ -29,6 +29,7 @@
     "test:e2e:fast": "NODE_ENV=test node scripts/e2e-accelerated.ts",
     "test:e2e:fast:server": "NODE_ENV=test PORT=18080 node server.ts",
     "test:multi-round": "node scripts/test-multi-round.ts",
+    "test:engine-smoke": "node --import ./scripts/_lib-resolver.mjs scripts/engine-smoke.ts",
     "test:anomaly": "node scripts/_anomaly_tests.ts",
     "test:perf": "NODE_ENV=test node scripts/perf-bench.ts",
     "test:visual": "NODE_ENV=test node scripts/visual-regression.ts",

@@ -133,6 +133,7 @@ export default defineConfig({
         '/lib/mahjong.ts',
         '/lib/game-flow.ts',
         '/lib/self-options.ts', // 服务端与单机引擎共用 (computeSelfOptionsPure)
+        '/lib/game-core.ts', // 服务端与单机引擎共用 (一局流程内核 GameCore)
         '/proto/protocol.mjs',
       ],
       output: {
