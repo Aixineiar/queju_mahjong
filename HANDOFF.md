@@ -208,16 +208,16 @@ HTTP 接口（`/health` `/metrics` `/api/rooms`，90–167 行）、
 
 已完成拆分。`server.ts` 只做装配 + 进程生命周期 + re-export（1170 → 289 行）：
 
-| 模块 | 职责 |
-| --- | --- |
-| `server/room.ts` | 座位表(唯一权威) / broadcast·send(连接级 seq) / 占座三分支 / 重连状态包 |
-| `server/protocol.ts` | C→S 协议分发 (JOIN/ROLL_DICE/START_DEAL/TEST_DEAL/RESTART/DISCARD/CLAIM) |
-| `server/connections.ts` | WebSocketServer / 心跳 / 准入(上限·per-IP·Origin) / 断线清座与兜底 |
-| `server/timers.ts` | 防挂机自动代打 (getCore 晚绑定工厂) |
-| `server/http-api.ts` | /health /metrics /api/rooms |
-| `server/seat-auth.ts` | seatToken 校验 (3s 宽限) |
-| `server/ws-ext.d.ts` | ws 模块业务字段扩展 (原在 server.ts 内) |
-| 既有 | scheduler / security / static / stats / logger / test-deck / types |
+| 模块                    | 职责                                                                     |
+| ----------------------- | ------------------------------------------------------------------------ |
+| `server/room.ts`        | 座位表(唯一权威) / broadcast·send(连接级 seq) / 占座三分支 / 重连状态包  |
+| `server/protocol.ts`    | C→S 协议分发 (JOIN/ROLL_DICE/START_DEAL/TEST_DEAL/RESTART/DISCARD/CLAIM) |
+| `server/connections.ts` | WebSocketServer / 心跳 / 准入(上限·per-IP·Origin) / 断线清座与兜底       |
+| `server/timers.ts`      | 防挂机自动代打 (getCore 晚绑定工厂)                                      |
+| `server/http-api.ts`    | /health /metrics /api/rooms                                              |
+| `server/seat-auth.ts`   | seatToken 校验 (3s 宽限)                                                 |
+| `server/ws-ext.d.ts`    | ws 模块业务字段扩展 (原在 server.ts 内)                                  |
+| 既有                    | scheduler / security / static / stats / logger / test-deck / types       |
 
 装配顺序见 `server.ts`：`createRoom()` → `createAutoTimers(() => core)` →
 `serverHost` → `new GameCore(host)` → `room.core` 晚绑定 →
