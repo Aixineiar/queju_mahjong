@@ -1,12 +1,13 @@
 // ============================================================
 // lobby.ts — 房间预览页面 (选座 / 单人对战入口)
 // ============================================================
-import { ZH, applyI18n } from './i18n/zh.ts';
+import { ZH, applyI18n, fmtFill } from './i18n/zh.ts';
 
 // i18n: 应用 index.html 中 [data-i18n] 文案
 applyI18n();
 
-const EL_SEAT_NAME = ['南', '西', '北', '东'];
+// 座位方位名 (lobby 布局顺序, 与 game 页 DIR_NAME 索引一致)
+const EL_SEAT_NAME = [ZH.windSouth, ZH.windWest, ZH.windNorth, ZH.windEast];
 let mySeat = -1;
 interface SeatInfo {
   name?: string | null;
@@ -16,6 +17,18 @@ let roomSeats: (SeatInfo | null)[] = [null, null, null, null];
 // 单人模式不需要 WebSocket 服务端, 直接进入 game.html?mode=single
 const urlParams = new URLSearchParams(location.search);
 const isSingleLobby = urlParams.get('mode') === 'single';
+
+// ============ UI 元素引用 (一次性收集) ============
+// 此前各回调里散落 11 处 getElementById, 每次事件都重新查询;
+// 统一在模块加载时收集一次 (lobby 与 game 是不同页面, 不共用 networkRefs)。
+const ui = {
+  seats: document.getElementById('seats') as HTMLElement,
+  name: document.getElementById('name') as HTMLInputElement,
+  go: document.getElementById('go') as HTMLButtonElement,
+  goAi: document.getElementById('goAi') as HTMLButtonElement,
+  tip: document.getElementById('tip') as HTMLElement,
+  ipnote: document.getElementById('ipnote') as HTMLElement,
+};
 
 // 只读预览连接: 订阅房间状态 (不占座)
 // 单人模式跳过 WebSocket 连接, 不依赖服务端
@@ -33,7 +46,7 @@ const ws = isSingleLobby ? null : new WebSocket(`${proto}://${wsHost}`);
 // renderSeats 会整体重建 DOM, 不还原焦点的话键盘用户点一次选座后焦点就丢了
 // (回到 body), 得重新 Tab 一遍才能继续操作。
 function renderSeats(focusSeat?: number): void {
-  const box = document.getElementById('seats') as HTMLElement;
+  const box = ui.seats;
   box.innerHTML = '';
   for (let i = 0; i < 4; i++) {
     const s = roomSeats[i];
@@ -45,7 +58,10 @@ function renderSeats(focusSeat?: number): void {
     el.className = 'seat' + (taken ? ' taken' : '') + (i === mySeat ? ' me' : '');
     el.disabled = taken;
     el.setAttribute('aria-pressed', String(i === mySeat));
-    el.setAttribute('aria-label', `${EL_SEAT_NAME[i]}位: ${taken ? s!.name! : ZH.emptySeat}`);
+    el.setAttribute(
+      'aria-label',
+      fmtFill(ZH.seatAriaFmt, { dir: EL_SEAT_NAME[i], name: taken ? s!.name! : ZH.emptySeat })
+    );
     // 安全: 用 DOM API 而非 innerHTML 拼接, 避免玩家名包含 HTML 注入
     const dirDiv = document.createElement('div');
     dirDiv.className = 'dir';
@@ -72,18 +88,18 @@ function renderSeats(focusSeat?: number): void {
 }
 
 function updateGo(): void {
-  const name = (document.getElementById('name') as HTMLInputElement).value.trim();
+  const name = ui.name.value.trim();
   const okMulti = !!name && mySeat >= 0 && !roomSeats[mySeat]?.name;
   const okSingle = !!name;
-  (document.getElementById('go') as HTMLButtonElement).disabled = !okMulti;
-  (document.getElementById('goAi') as HTMLButtonElement).disabled = !okSingle;
-  const tipEl = document.getElementById('tip') as HTMLElement;
+  ui.go.disabled = !okMulti;
+  ui.goAi.disabled = !okSingle;
+  const tipEl = ui.tip;
   if (!name) {
     tipEl.textContent = ZH.lobbyTip;
   } else if (mySeat >= 0 && !roomSeats[mySeat]?.name) {
-    tipEl.textContent = `联机: 将以「${name}」坐在${EL_SEAT_NAME[mySeat]}位`;
+    tipEl.textContent = fmtFill(ZH.lobbyTipMultiFmt, { name, dir: EL_SEAT_NAME[mySeat] });
   } else {
-    tipEl.textContent = `可点击「单人对战」, 与 3 个 AI 在座位 0(${EL_SEAT_NAME[0]})对局`;
+    tipEl.textContent = fmtFill(ZH.lobbyTipSingleFmt, { dir: EL_SEAT_NAME[0] });
   }
 }
 
@@ -106,21 +122,20 @@ if (ws) {
   renderSeats();
 }
 
-(document.getElementById('name') as HTMLInputElement).addEventListener('input', updateGo);
+ui.name.addEventListener('input', updateGo);
 
-(document.getElementById('go') as HTMLButtonElement).addEventListener('click', () => {
-  const name = (document.getElementById('name') as HTMLInputElement).value.trim() || '玩家';
+ui.go.addEventListener('click', () => {
+  const name = ui.name.value.trim() || ZH.defaultPlayerName;
   if (mySeat < 0) return;
   // 不在此连接占座 —— 直接跳转到游戏页, 真正占座在 game.html 完成
   location.href = `game.html?seat=${mySeat}&name=${encodeURIComponent(name)}`;
 });
 
-(document.getElementById('goAi') as HTMLButtonElement).addEventListener('click', () => {
-  const name = (document.getElementById('name') as HTMLInputElement).value.trim() || '玩家';
+ui.goAi.addEventListener('click', () => {
+  const name = ui.name.value.trim() || ZH.defaultPlayerName;
   // 单人模式: 玩家固定 seat=0 (南, 默认视角), 三个 AI 占 1/2/3 (西/北/东)
   location.href = `game.html?mode=single&seat=0&name=${encodeURIComponent(name)}`;
 });
 
-(document.getElementById('ipnote') as HTMLElement).textContent =
-  isSingleLobby ? '单机模式 (无服务端)' : `服务器: ${location.host}`;
+ui.ipnote.textContent = isSingleLobby ? ZH.singleModeNote : ZH.serverNoteFmt.replace('{host}', location.host);
 renderSeats();

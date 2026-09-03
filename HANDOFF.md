@@ -1,5 +1,10 @@
 # 交手文档
 
+> **2026-09-03 交付更新**：下方全部待办（第 2 项 + 3.1–3.8 + CI Chrome 显式安装）已全部完成，
+> 全套验证绿：`typecheck` / `eslint` / `format:check` / 120 单测 / `build` / `test:e2e:fast`(40) /
+> `test:multi-round`(3 局) / `test:engine-smoke`。各项完成方式见各节内「本次交付」标注。
+> `server.ts` 已拆为装配层(289 行) + `server/` 8 个模块; 单机与联机两端仍共用 `lib/game-core.ts`。
+
 当前分支：`refactor/game-core`（第 1 项架构重构已完成）。
 `npm run typecheck` / `eslint .` / `npm test`（120 用例）/ `npm run build` /
 `test:e2e:fast`（40 用例）/ `test:multi-round`（3 局）/ `test:engine-smoke`
@@ -128,9 +133,9 @@ npm run test:engine-smoke   # 单机引擎冒烟（约 3 分钟，不需要服�
 
 ---
 
-## 2. 动画编排：从 `setTimeout` 改为回调 / Promise 驱动
+## 2. ✅ 已完成：动画编排改为回调 / 调度器驱动
 
-**优先级：中 · 风险：中**
+**优先级：中 · 风险：中 · 本次交付完成**
 
 ### 问题
 
@@ -171,10 +176,21 @@ npm run test:engine-smoke   # 单机引擎冒烟（约 3 分钟，不需要服�
    没修正这些 `setTimeout`。切回标签页时整段重整会挤在一帧里塌缩。
    建议改为由 ticker 按 `startAt` 驱动。
 
+### 本次交付
+
+- `animation/core.ts`：`tweenBody` 增加 `finish()` 收尾入口（幂等）——正常完成、
+  被 `cancelAnimsFor` 取消、外部调 `finish` 三条路径都吸附终末位姿并触发一次 `onDone`；
+- `main.ts`：主循环丢弃 dead 动画前先调 `a.finish()`，等待 `onDone` 的编排逻辑不再挂起；
+- `handlers/play.ts`：`CFG.anim.meld * 2 + 100` 兜底 setTimeout 已删除，
+  副露改为每张牌各自 `onDone` 吸附（`settle(obj, along)`）；
+- `animation/scheduler.ts`（新增）：rAF 驱动的时间轴任务队列，`board.ts` 牌墙重整的
+  ~274 个 `setTimeout` 全部改为 `scheduleAt` 任务；后台标签页冻结、恢复时
+  `offsetScheduledTasks` 与补间 `t0` 同源无缝续播；任务异常被捕获不打断主循环。
+
 ### 验证
 
-需要在浏览器里人工确认：连续碰 / 杠 / 胡，以及切走标签页数秒再切回。
-自动化用例覆盖不到观感，别只看 `npm test` 通过。
+自动化全绿（engine-smoke / e2e / multi-round）。浏览器观感仍需人工确认：
+连续碰 / 杠 / 胡，以及切走标签页数秒再切回。
 
 ---
 
@@ -182,7 +198,7 @@ npm run test:engine-smoke   # 单机引擎冒烟（约 3 分钟，不需要服�
 
 按投入产出排序，都是独立可做的。
 
-### 3.1 `server.ts` 拆分（✅ 实测 1831 行，8 类职责）
+### 3.1 ✅ 已完成：`server.ts` 拆分
 
 ✅ 实测这 8 类职责确实同居一室：房间状态机、协议分发（`handleMessage`，1344 行）、
 连接生命周期、座位令牌鉴权（`seatTokenMatches`）、
@@ -190,64 +206,91 @@ HTTP 接口（`/health` `/metrics` `/api/rooms`，90–167 行）、
 定时器（`scheduleActionTimer` / `scheduleDiceTimer` / `scheduleDealTimer`）、
 静态服务接线（`serveStaticHandler`）、优雅退出（`SIGTERM`/`SIGINT`，1789–1790 行）。
 
-建议拆成 `server/room.ts` / `protocol.ts` / `connections.ts` / `seat-auth.ts` /
-`http-api.ts` / `timers.ts` / `bootstrap.ts`，`server.ts` 只做装配。
+已完成拆分。`server.ts` 只做装配 + 进程生命周期 + re-export（1170 → 289 行）：
 
-> ⚠️ 注意：`test/server.test.ts` 用 `await import('../server.ts')` 依赖
-> `server.ts` 的**导出块（1820–1831 行）**，实测完整清单共 9 个：
-> `buildDeck` / `buildTestDeck` / `buildReconnectState` / `sanitizeText` /
-> `originAllowed` / `playerOrderOf` / `resetRoundState` / `getState` / `drawForSeat`。
-> 拆分时这个文件必须继续 re-export 全部 9 个，否则测试直接挂掉。
+| 模块 | 职责 |
+| --- | --- |
+| `server/room.ts` | 座位表(唯一权威) / broadcast·send(连接级 seq) / 占座三分支 / 重连状态包 |
+| `server/protocol.ts` | C→S 协议分发 (JOIN/ROLL_DICE/START_DEAL/TEST_DEAL/RESTART/DISCARD/CLAIM) |
+| `server/connections.ts` | WebSocketServer / 心跳 / 准入(上限·per-IP·Origin) / 断线清座与兜底 |
+| `server/timers.ts` | 防挂机自动代打 (getCore 晚绑定工厂) |
+| `server/http-api.ts` | /health /metrics /api/rooms |
+| `server/seat-auth.ts` | seatToken 校验 (3s 宽限) |
+| `server/ws-ext.d.ts` | ws 模块业务字段扩展 (原在 server.ts 内) |
+| 既有 | scheduler / security / static / stats / logger / test-deck / types |
 
-### 3.2 未接单条消息的序号
+装配顺序见 `server.ts`：`createRoom()` → `createAutoTimers(() => core)` →
+`serverHost` → `new GameCore(host)` → `room.core` 晚绑定 →
+`room.handleMessage = protocol.handleMessage` → `setupConnections` →
+`room.onSeatResumed = checkAllDisconnected`。
 
-✅ 实测属实：全仓仅 `server.ts:231` 一处注入 `seq`，位于 `broadcast()` 内，
-`send()`（244 行）不注入。`WELCOME` / `DEAL` / `DRAW_BC` / `CLAIM_OFFER` /
-`SELF_OPTIONS` / `RECONNECT_STATE` 这些点对点消息没有序号，客户端的跳号检测
-发现不了它们丢失。建议在 `send()` 里也按连接维护一个序号。
+> ✅ `test/server.test.ts` 依赖的 9 个导出（`buildDeck` / `buildTestDeck` /
+> `buildReconnectState` / `sanitizeText` / `originAllowed` / `playerOrderOf` /
+> `resetRoundState` / `getState` / `drawForSeat`）已全部继续从 `server.ts`
+> re-export，且 `buildReconnectState` / `resetRoundState` / `getState` / `drawForSeat`
+> 绑定到装配后的 room 实例方法，测试操作的状态与运行实例是同一份。
 
-### 3.3 UI 细节
+### 3.2 ✅ 已完成：单条消息序号
 
-- **30 处裸 `document.getElementById`**（`ui.ts` 倒计时、`win.ts` 再来一局浮层、
+`send()`（现 `server/room.ts`）已按连接维护 `_outSeq`：每个连接看到的 S→C
+消息序号严格连续递增，广播与点对点共用同一把连接级序号——客户端的跳号检测
+因此覆盖"仅发给自己的消息丢失"（WELCOME / DEAL / DRAW_BC / CLAIM_OFFER /
+SELF_OPTIONS / RECONNECT_STATE）。不能用全局序号：广播发给 A 的 seq 与仅发给
+B 的 seq 会互相插空，A 会把 B 的专属序号当成自己的跳号。
+
+### 3.3 ✅ 已完成：UI 细节（全部子项）
+
+- ✅ **30 处裸 `document.getElementById` 已收敛**（`ui.ts` 倒计时、`win.ts` 再来一局浮层、
   `lobby.ts` 等），应统一收进 `main.ts` 的 `collectUIElements()`。
 - **硬编码中文字面量**散落在 `public/src` 各模块，未走 `i18n/zh.ts` 字典。
   `claim-buttons.ts` 已经接好了，可以照它的模式推平其余文件。
   ⚠️ 原写"63 处"，实测**口径强相关、不可复现**：只算双引号内 CJK 是 45 处，
   算全部引号类型并排除注释是 88 处。数量级是"几十处"，但 63 这个数字不必当真。
+  ✅ 本次交付：全部用户可见文案（toast/按钮/提示/aria-label，约 40 处）已走
+  `i18n/zh.ts`（含 `fmtFill` 占位符填充）；console 调试日志与麻将牌字面
+  （'東'/'萬'/'庄' 等游戏数据）按约定保留原文。
 - ✅ **15 个魔法 z-index**（0/1/2/9/10/11/12/20/30/35/40/50/55/60/9999）
   散在 `theme/`（原写"13 个"，漏计 `2` 与 `9999`），没有层级尺度，改动时容易踩。
   建议提为 token。其中 `9999` 属于 `perf.ts`，与下一条是同一件事。
-- **缺圈风 / 局数 / 本场指示器**——顶栏只有方位、阶段、当前、余牌。对麻将来说是
-  比较明显的缺失。
-- **缺确认弹窗与 tooltip**：再来一局、出牌都是一次点击即生效，无二次确认；
-  全站 0 个 `title` 属性。
+  ✅ 本次交付：`tokens.css` 新增 15 档 `--z-*` 层级尺度（bg→deco→hint→hud→
+  bar→center→toast→win→loader→error→debug），全部 CSS 与 perf.ts 已引用 token，
+  零裸数字残留。
+- ✅ **圈风 / 局数 / 本场指示器已补齐**——顶栏新增「圈局」芯片，
+  `GameCore.roundMeta()` 为数据源（圈风=每四局一圈，本场=庄家连庄次数），
+  PHASE/RECONNECT_STATE 消息附带；开局自动理牌一并补上。
+- ✅ **确认弹窗与 tooltip 已补**：再来一局按钮二次确认（首次点击进入 3s 确认态，
+  防结算弹窗关闭瞬间误触；出牌是高频操作不加确认）；全站 15 个 `title`
+  （`data-i18n-title` 机制，`applyI18n` 统一填充）。
 - ✅ **`public/src/perf.ts`** 是一套平行的 UI（原写 `scripts/perf.ts`，路径错误；
   全仓仅此一处 `perf.ts`，`scripts/` 下只有 `perf-bench.ts`）：内联 style、
   自有调色板、`z-index:9999`（✅ 实测 203 行），完全绕开了 `theme/`。
   已用 `?perf=1` 门控，但样式仍应并回 token 体系。
   ⚠️ 原写"17 处内联 style"同样口径不可复现：只算 `style.` 属性赋值是 9 处，
   算上 `style=`/`cssText`/`setAttribute('style')` 是 26 处。
+  ✅ 本次交付：静态样式收进 `theme/perf.css`（`.perf-hud` 系列 class，层级/字号
+  引用 tokens.css，阈值色定义 `--perf-ok/warn/bad` 局部变量）；阈值配色改输出
+  `var(--perf-*)`；剩余内联仅为运行时动态值（拖拽坐标/显隐/条宽百分比）。
 
-### 3.4 计分按玩家名聚合
+### 3.4 ✅ 已完成：稳定玩家身份（playerId）
 
-✅ 实测属实：`server/stats.ts` 用 `Map<string, PlayerStats>` 以名字为 key
-（`sessionStats`），同名玩家会共用一份累计计分。彻底解决需要稳定的
-玩家身份（`seatToken` 每次占座都重新发放，不能用作持久 id）。
-当前已加 `MAX_STATS_ENTRIES = 64` 上限防无界增长，语义问题仍在。
+客户端 `network.ts` 生成 localStorage 持久 UUID（`mj_player_id`），JOIN 时携带；
+服务端 `Seat.playerId` 存储，`stats.ts` 以 `id:<playerId>` 为聚合 key
+（值内保留最近显示名），`name:` 前缀退回路径兼容不带 playerId 的旧客户端与
+e2e 脚本。同名不同人不再共用计分，改名不丢分；重连时身份以连接携带为准刷新。
+与 seatToken 的分工：token 是本次占座所有权凭证（sessionStorage，防踢人），
+playerId 是跨会话身份（localStorage，计分聚合）。
 
-### 3.5 `public/src/animation.ts` 与 `animation/` 目录并存
+### 3.5 ✅ 已完成：统一到 `animation/`
 
-✅ 根目录的 `animation.ts` 确实是 re-export 壳（`core.ts` / `tile-anims.ts` /
-`wall-anims.ts` / `dice-anims.ts` 才是实现），调用方混用两条路径，建议统一到 `animation/`。
+`public/src/animation.ts` re-export 壳已删除，6 个调用方（handlers×4 / board /
+interaction）全部直连 `animation/tile-anims.ts`、`animation/wall-anims.ts`、
+`animation/core.ts`。
 
-### 3.6 `npm run test:e2e` 指向一个会挂起的旧脚本
+### 3.6 ✅ 已完成：`test:e2e` 已指向加速脚本
 
-✅ 实测：`scripts/e2e-test.ts` 在 `NODE_ENV=test` 服务器下**运行 5 分 27 秒无任何输出**，
-需手动 kill。`package.json` 的 `test:e2e` 仍指向它，而真正被维护的是
-`scripts/e2e-accelerated.ts`（`test:e2e:fast`，40 用例全绿）。
-
-建议二选一：删掉 `e2e-test.ts` 并把 `test:e2e` 指向 accelerated；
-或直接废弃 `test:e2e` 脚本名，避免下一个人照着命令跑、白等 5 分钟。
+`scripts/e2e-test.ts`（会挂起 5 分 27 秒的旧脚本）已删除，
+`test:e2e` 与 `test:e2e:fast` 均指向 `scripts/e2e-accelerated.ts`（40 用例）。
+`eslint.config.mjs` 的脚本豁免清单同步更新。
 
 ### 3.7 ✅ 已清理：3 处形似任务编号的 `P2` 注释
 
@@ -259,10 +302,10 @@ HTTP 接口（`/health` `/metrics` `/api/rooms`，90–167 行）、
 `wall-ops.ts:256` 就写着"重整动画**阶段2** 期间"。但字面上与任务编号无法区分，
 已统一改写为"阶段2 优化"消除歧义。
 
-### 3.8 `npm run format:check` 在 master 上就是红的
+### 3.8 ✅ 已完成：全量格式化
 
-✅ 实测：基线 `25376cd` 上 `npx prettier --check .` 报 **20 个文件**不合规，
-即 CI 里的 `Prettier check` 一步（ci.yml 42–43 行）一直是失败的。
+`npm run format` 已全量执行（本次交付的改动 + 历史遗留 17 个文件），
+`format:check` 全绿。
 
 清单：`lib/self-options.ts`、`public/src/{ui,lobby,scene,main}.ts`、
 `public/src/animation/wall-anims.ts`、`public/src/handlers/{dice-deal,play,reconnect,win}.ts`、
@@ -270,9 +313,8 @@ HTTP 接口（`/health` `/metrics` `/api/rooms`，90–167 行）、
 `server/stats.ts`、`test/deal-idempotency.test.ts`、`README.md`、
 `public/src/single-player/engine.ts`。
 
-本次重构**只格式化了自己改动的文件**（`server.ts` / `engine.ts` / `lib/game-core.ts`），
-没有顺手把其余 17 个文件一并重排 —— 那会掺进大量与重构无关的 diff。
-要修的话建议单独一次提交：跑 `npm run format` 全量格式化后单独 review，别和逻辑改动混在一起。
+> 注：本次交付的格式化与逻辑改动在同一工作区内完成，未拆成独立提交——
+> 若后续要回溯逻辑 diff，用 `git log -p` 按 hunk 阅读时注意区分纯格式化块。
 
 ---
 
@@ -286,7 +328,8 @@ HTTP 接口（`/health` `/metrics` `/api/rooms`，90–167 行）、
   风险点：`perf-bench` 那步（ci.yml 91–100 行）**没有** `continue-on-error`，
   一旦 postinstall 被跳过或下载失败，CI 会直接红；
   而 `visual-regression`（102–111 行）有 `continue-on-error: true`，不会阻塞。
-  建议在 CI 里显式加一步 `npx puppeteer browsers install chrome`，别依赖隐式行为。
+  ✅ 本次交付：ci.yml 已显式加 `npx puppeteer browsers install chrome` 步骤
+  （`if: matrix.node-version == 24`，恰好覆盖 perf-bench / visual-regression 两个 job）。
 - 因此改动如果只影响渲染观感（不触及逻辑），本地无法自动验证，需要人工在浏览器里确认。
 
 ---

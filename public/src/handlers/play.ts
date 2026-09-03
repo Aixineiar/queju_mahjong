@@ -9,7 +9,7 @@ import type { ServerMsg } from './index.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { interactionState } from '../state/interaction-state.ts';
 import { MY_SEAT, DIR_NAME, STAND_TILE_Y, CFG, EMISSIVE, handTrack, discardCell, tileSortKey } from '../constants.ts';
-import { ZH } from '../i18n/zh.ts';
+import { ZH, fmtFill } from '../i18n/zh.ts';
 import {
   createStandTile,
   createStandTileBack,
@@ -19,7 +19,7 @@ import {
   obtainTileObj,
 } from '../board.ts';
 import { toast, updateDiscardBtn, hideClaimBar, showClaimBar, CLAIM_LABEL, autoSortEnabled } from '../ui.ts';
-import { flyTileTo, flyToFlat, layFlatTile, meldAlong, tossDiscard } from '../animation.ts';
+import { flyTileTo, flyToFlat, layFlatTile, meldAlong, tossDiscard } from '../animation/tile-anims.ts';
 import { popWallTile, popWallTileBack } from '../scene.ts';
 import { world } from '../physics.ts';
 import * as interaction from '../interaction.ts';
@@ -51,7 +51,7 @@ function onDiscardBc(m: ServerMsg) {
       if (o.body) world.removeBody(o.body);
       if (interactionState.selected === o) interaction.clearSelect();
       emit(EV.HAND_CHANGED);
-      toast('出牌超时, 已自动代打', 2200);
+      toast(ZH.toastAutoDiscard, 2200);
     }
   } else if (handState.oppHands[m.bySeat] && handState.oppHands[m.bySeat].length) {
     const back = handState.oppHands[m.bySeat].pop();
@@ -64,7 +64,8 @@ function onDiscardBc(m: ServerMsg) {
   }
   // 弃牌落点改由客户端按服务端下发的 idx 计算 (单一布局源 discardCell),
   // 兼容旧版本无 idx 字段时按当前弃牌数兜底
-  const idx = typeof m.idx === 'number' ? m.idx : handState.discardTiles.filter((d: any) => d.bySeat === m.bySeat).length;
+  const idx =
+    typeof m.idx === 'number' ? m.idx : handState.discardTiles.filter((d: any) => d.bySeat === m.bySeat).length;
   const placed = discardCell(m.bySeat, idx);
   const tr = handTrack(m.bySeat);
   const rotY = tr.rotY;
@@ -152,7 +153,7 @@ function onSelfOptions(m: ServerMsg) {
     return;
   }
   // deadline=0: 自摸选项无服务器超时, 不显示倒计时也不自动隐藏
-  showClaimBar(btns, hints ? hints + ' · 可操作' : '可操作', 0);
+  showClaimBar(btns, hints ? hints + ZH.claimActionableSuffix : ZH.claimActionableOnly, 0);
 }
 
 function onMeldBc(m: ServerMsg) {
@@ -183,7 +184,7 @@ function onMeldBc(m: ServerMsg) {
       }
     });
     if (g) g.objs.push(obj);
-    toast(`${DIR_NAME[seat]} 续杠`, 1400);
+    toast(fmtFill(ZH.toastAddKongFmt, { dir: DIR_NAME[seat] }), 1400);
     return;
   }
   let claimedObj = null;
@@ -205,16 +206,23 @@ function onMeldBc(m: ServerMsg) {
   const objs: any[] = [];
   // 碰: 3 张 (2 手牌 + 1 弃牌); 明杠: 4 张 (3 手牌 + 1 弃牌); 暗杠: 4 张全手牌
   const handTiles = kind === 'ckong' ? tiles.slice() : tiles.slice(0, tiles.length - 1);
-  // 收集每张牌的目标 along, 动画完成后强制吸附
-  const targets: any[] = [];
+  // 每张牌动画完成时各自吸附到精确位置, 帧率波动也不影响;
+  // 取消路径同样有保证: animation/core.ts 的 finish 机制让被取消的动画
+  // 吸附到终点并触发 onDone, 不再需要 setTimeout 时长兜底
+  const settle = (obj: any, targetAlong: number) => () => {
+    try {
+      layFlatTile(obj, seat, targetAlong);
+    } catch {
+      /* 牌已被清理 */
+    }
+  };
   let col = 0;
   handTiles.forEach((tv: any) => {
     const isBack = kind === 'ckong' && (col === 0 || col === 3);
     const obj = obtainTileObj(seat, tv, isBack);
     setEmissive(obj.mesh, EMISSIVE.OFF);
     const targetAlong = meldAlong(seat, slot, col, prevKinds);
-    targets.push({ obj, targetAlong });
-    flyToFlat(obj as any, seat, targetAlong);
+    flyToFlat(obj as any, seat, targetAlong, settle(obj, targetAlong));
     objs.push(obj);
     col++;
   });
@@ -224,22 +232,9 @@ function onMeldBc(m: ServerMsg) {
   } else relayoutOpp(seat);
   if (claimedObj) {
     const targetAlong = meldAlong(seat, slot, col, prevKinds);
-    targets.push({ obj: claimedObj, targetAlong });
-    flyToFlat(claimedObj as any, seat, targetAlong);
+    flyToFlat(claimedObj as any, seat, targetAlong, settle(claimedObj, targetAlong));
     objs.push(claimedObj as any);
   }
-  // 每张牌动画完成时各自吸附到精确位置, 帧率波动也不影响;
-  // 同时保留兜底 setTimeout (理论时长 2 倍 + 100ms), 防 onDone 因动画被取消而丢失
-  const settleAll = () => {
-    for (const t of targets) {
-      try {
-        layFlatTile(t.obj as any, seat, t.targetAlong);
-      } catch {
-        /* 牌已被清理 */
-      }
-    }
-  };
-  setTimeout(settleAll, CFG.anim.meld * 2 + 100);
   handState.meldGroups[seat].push({ meldIdx: m.meldIdx, slot, objs, kind });
   toast(`${DIR_NAME[seat]} ${(CLAIM_LABEL as any)[kind] || ''}`, 1400);
 }

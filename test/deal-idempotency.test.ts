@@ -27,7 +27,9 @@ async function startServer() {
 
 async function stopServer() {
   if (serverProc) {
-    try { serverProc.kill('SIGTERM'); } catch {}
+    try {
+      serverProc.kill('SIGTERM');
+    } catch {}
     serverProc = null;
   }
   await new Promise((r) => setTimeout(r, 200));
@@ -45,14 +47,23 @@ function makeClient(seat: number, name: string, token: string | null): Promise<a
     });
     ws.on('message', (raw) => {
       const m = JSON.parse(raw.toString());
-      if (m.type === 'welcome') { c.token = m.seatToken; }
+      if (m.type === 'welcome') {
+        c.token = m.seatToken;
+      }
       if (m.type === 'phase' && m.phase === 'deal') c.dealer = m.dealer;
-      if (m.type === 'deal') { c.dealCount++; if (m.toSeat === seat && m.tile && !m.tile.isBack) c.hand.push(m.tile); }
+      if (m.type === 'deal') {
+        c.dealCount++;
+        if (m.toSeat === seat && m.tile && !m.tile.isBack) c.hand.push(m.tile);
+      }
       if (m.type === 'diceTurn' && m.seat === seat) ws.send(JSON.stringify({ type: 'rollDice' }));
       if (m.type === 'drawBc' && m.bySeat === seat && m.tile && !m.tile.isBack) {
         c.hand.push(m.tile);
         const t = c.hand.shift();
-        setTimeout(() => { try { ws.send(JSON.stringify({ type: 'discard', tileId: t.id })); } catch {} }, 30);
+        setTimeout(() => {
+          try {
+            ws.send(JSON.stringify({ type: 'discard', tileId: t.id }));
+          } catch {}
+        }, 30);
       }
       if (m.type === 'claimOffer') ws.send(JSON.stringify({ type: 'claim', action: 'pass' }));
     });
@@ -69,7 +80,7 @@ test('P0-1: 连发两次 START_DEAL 不再双倍发牌 (handCounts 保持庄14�
     // 等到 deal 阶段拿到 dealer
     let dealer = -1;
     for (let i = 0; i < 60; i++) {
-      dealer = clients.find(c => c.dealer !== undefined)?.dealer ?? -1;
+      dealer = clients.find((c) => c.dealer !== undefined)?.dealer ?? -1;
       if (dealer >= 0) break;
       await new Promise((r) => setTimeout(r, 100));
     }
@@ -82,7 +93,9 @@ test('P0-1: 连发两次 START_DEAL 不再双倍发牌 (handCounts 保持庄14�
     await new Promise((r) => setTimeout(r, 8000));
     // 重连 seat1 取权威 handCounts
     const c1 = clients[1];
-    try { c1.ws.close(); } catch {}
+    try {
+      c1.ws.close();
+    } catch {}
     await new Promise((r) => setTimeout(r, 200));
     const handCounts = await new Promise((resolve) => {
       const ws = new WebSocket(URL);
@@ -90,12 +103,25 @@ test('P0-1: 连发两次 START_DEAL 不再双倍发牌 (handCounts 保持庄14�
       ws.on('open', () => ws.send(JSON.stringify({ type: 'join', seat: 1, name: 'T1', seatToken: c1.token })));
       ws.on('message', (raw) => {
         const m = JSON.parse(raw.toString());
-        if (m.type === 'reconnectState') { resolve(m.handCounts); try { ws.close(); } catch {} }
+        if (m.type === 'reconnectState') {
+          resolve(m.handCounts);
+          try {
+            ws.close();
+          } catch {}
+        }
       });
-      setTimeout(() => { try { ws.close(); } catch {}; resolve(null); }, 3000);
+      setTimeout(() => {
+        try {
+          ws.close();
+        } catch {}
+        resolve(null);
+      }, 3000);
     });
     // 关闭所有客户端
-    for (const c of clients) try { c.ws.close(); } catch {}
+    for (const c of clients)
+      try {
+        c.ws.close();
+      } catch {}
     assert.ok(handCounts, 'should receive reconnectState');
     const expected = [0, 0, 0, 0].map((_, i) => (i === dealer ? 14 : 13));
     assert.deepEqual(handCounts, expected, `handCounts should be ${expected}, got ${JSON.stringify(handCounts)}`);
@@ -111,7 +137,10 @@ test('computeSelfOptionsPure: 纯函数可独立调用 (分步验证)', async ()
   const { computeSelfOptionsPure } = await import('../lib/self-options.ts');
   // 14 张七对手牌 (7 对) → canWin 应为 true
   const hand: any[] = [];
-  for (let i = 1; i <= 7; i++) { hand.push({ type: 'wan', value: i }); hand.push({ type: 'wan', value: i }); }
+  for (let i = 1; i <= 7; i++) {
+    hand.push({ type: 'wan', value: i });
+    hand.push({ type: 'wan', value: i });
+  }
   const r = computeSelfOptionsPure(hand, []);
   assert.equal(r.canWin, true, '七对应可胡');
   assert.equal(r.ckong.length, 0, '无暗杠');

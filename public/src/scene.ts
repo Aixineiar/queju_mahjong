@@ -1,6 +1,7 @@
 // ============================================================
 // scene.ts — 桌子 / 牌墙 / 骰子 / 灯光 / 环境场景
 // ============================================================
+import { networkRefs } from './state/network-refs.ts';
 import * as THREE from 'three';
 import * as CANNON from './physics.ts';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -367,10 +368,7 @@ function buildWalls() {
 
 // popWallTile: 取牌墙下一张 (正常发牌/摸牌用)
 function popWallTile() {
-  while (
-    sceneRefs.wallCursor < sceneRefs.wallRecords.length &&
-    sceneRefs.wallRecords[sceneRefs.wallCursor]?.taken
-  )
+  while (sceneRefs.wallCursor < sceneRefs.wallRecords.length && sceneRefs.wallRecords[sceneRefs.wallCursor]?.taken)
     sceneRefs.wallCursor++;
   const rec = sceneRefs.wallRecords[sceneRefs.wallCursor++];
   if (!rec || rec.taken) return { x: 0, y: LAYER_Y[0] + 1, z: 0 };
@@ -583,7 +581,7 @@ function buildEnvironment() {
 // 初始化整个 Three.js 场景
 function initScene() {
   const t0 = performance.now();
-  const app = document.getElementById('app') as any;
+  const app = networkRefs.ui.app as any;
   sceneRefs.scene = new THREE.Scene();
   // 背景与环境场景在 buildEnvironment() 中设置 (暖色天幕 + 房间, 不再是纯黑 + 浓雾)
   sceneRefs.camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 200);
@@ -605,9 +603,7 @@ function initScene() {
   sceneRefs.renderer!.toneMapping = THREE.ACESFilmicToneMapping;
   sceneRefs.renderer!.toneMappingExposure = 0.98;
   app.appendChild(sceneRefs.renderer!.domElement);
-  dlog(
-    `[perf] WebGLRenderer init: ${(performance.now() - tRenderer).toFixed(1)}ms${isMobile ? ' (移动端降级)' : ''}`
-  );
+  dlog(`[perf] WebGLRenderer init: ${(performance.now() - tRenderer).toFixed(1)}ms${isMobile ? ' (移动端降级)' : ''}`);
 
   const controls = new OrbitControls(sceneRefs.camera, sceneRefs.renderer!.domElement);
   sceneRefs.controls = controls;

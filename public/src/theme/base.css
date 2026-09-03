@@ -34,7 +34,7 @@ button {
   height: 72px;
   border: 1px solid var(--border-strong);
   pointer-events: none;
-  z-index: 2;
+  z-index: var(--z-corner);
 }
 .corner.tl {
   top: var(--sp-3);

@@ -185,9 +185,10 @@ export default [
     files: [
       'scripts/_anomaly_tests.ts',
       'scripts/e2e-accelerated.ts',
-      'scripts/e2e-test.ts',
+      'scripts/engine-smoke.ts',
       'scripts/perf-bench.ts',
       'scripts/test-multi-round.ts',
+      'scripts/visual-regression.ts',
       'test/*.test.ts',
     ],
     rules: {

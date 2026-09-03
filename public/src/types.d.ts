@@ -40,12 +40,15 @@ export interface DiscardTile {
 // === 动画项 ===
 // 当前动画系统使用 update 回调驱动, body 用于 cancelAnimsFor 匹配, t0 用于暂停恢复.
 // mesh 由部分动画 (dice-anims) 使用; dead 由 cancelAnimsFor 标记, 主循环统一清理.
+// finish 由 tweenBody 系动画提供: 主循环丢弃 dead 动画前调用,
+// 吸附到终点并触发 onDone, 保证取消路径的编排逻辑也能继续 (不依赖 setTimeout 兜底).
 export interface Animation {
   body: CANNON.Body;
   mesh?: THREE.Mesh;
   t0?: number; // 启动时间戳, 用于 visibilitychange 暂停恢复
   update?: () => boolean; // 自定义逐帧更新回调 (返回 false 表示动画完成)
   dead?: boolean; // 标记取消 (主循环统一清理)
+  finish?: () => void; // 取消路径收尾 (吸附终点 + 触发 onDone, 幂等)
 }
 
 // === 玩家信息 ===
@@ -61,6 +64,8 @@ export interface PlayerInfo {
 // === UI 元素引用 ===
 export interface UIRefs {
   seatText?: HTMLElement;
+  /** 圈风/局数/本场 指示器 (PHASE / RECONNECT_STATE 消息驱动) */
+  roundText?: HTMLElement;
   playersBox?: HTMLElement;
   playersEl?: HTMLElement;
   statusText?: HTMLElement;
@@ -82,6 +87,23 @@ export interface UIRefs {
   autoSortBtn?: HTMLButtonElement;
   speedBtn?: HTMLButtonElement;
   wallCount?: HTMLElement;
+  // 3D 画布挂载点 (initScene)
+  app?: HTMLElement;
+  // 再来一局浮层 (win.ts)
+  restartFloat?: HTMLElement;
+  restartFloatBtn?: HTMLButtonElement;
+  restartFloatInfo?: HTMLElement;
+  // 出牌倒计时 (ui.ts)
+  countdownWrap?: HTMLElement;
+  countdownText?: HTMLElement;
+  countdownBar?: HTMLElement;
+  // 调试面板 (main.ts, DBG 门控)
+  testDealGroup?: HTMLElement;
+  testDealBtn?: HTMLButtonElement;
+  testScenarioSelect?: HTMLSelectElement;
+  // 设置抽屉 (main.ts)
+  settingsDrawer?: HTMLElement;
+  settingsToggleBtn?: HTMLButtonElement;
   // 弹窗是原生 <dialog>, 需要 showModal()/close()
   winOverlay?: HTMLDialogElement;
   winTitle?: HTMLElement;

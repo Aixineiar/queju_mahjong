@@ -249,6 +249,18 @@ export class GameCore {
   pendingKong: PendingKong | null = null;
   /** 最近一次杠后摸牌的座位 (杠上开花番判定; 出牌/回合推进后失效) */
   kongDrawSeat = -1;
+  /**
+   * 局数: 本次会话已开始的第几局 (startDicePhase 递增, 每洗一次牌算一局,
+   * 连庄也算新一局)。newSession=true 的 resetRoundState 才会归零。
+   * 圈风由此推导: 每四局一圈 (东/南/西/北)。
+   */
+  handNumber = 0;
+  /**
+   * 本场: 当前庄家连续坐庄的次数 (庄家胡牌或流局 +1, 闲家胡牌归零)。
+   * 与 host 的 consecutiveDealerWins 是两回事 — 后者参与计分
+   * (庄家连胡加番, 只统计胡牌), 本字段纯展示, 流局也累计。
+   */
+  honba = 0;
 
   constructor(host: GameHost) {
     this.host = host;
@@ -282,6 +294,16 @@ export class GameCore {
     return this.dealCursor > this.backCursor;
   }
 
+  /**
+   * 圈/局/本场快照 (顶栏指示器数据源)。
+   * 圈风: 每四局一圈, 东→南→西→北, 超过四圈循环 (休闲局不设终局)。
+   */
+  roundMeta(): { roundWind: string; handNumber: number; honba: number } {
+    const WINDS = ['东', '南', '西', '北'];
+    const idx = Math.floor((Math.max(1, this.handNumber) - 1) / 4) % 4;
+    return { roundWind: WINDS[idx], handNumber: Math.max(1, this.handNumber), honba: this.honba };
+  }
+
   // ============ 一局生命周期 ============
 
   /**
@@ -289,9 +311,11 @@ export class GameCore {
    * 阶段一并回到 WAITING: 调用方曾各自补一句 phase = WAITING, 漏掉就会让
    * 服务器卡在非 WAITING 阶段、新玩家入座后不再自动开局。收敛到这里更稳。
    */
-  resetRoundState(): void {
+  resetRoundState(newSession = false): void {
     this.host.clearAutoTimers();
     this.phase = this.PHASE.WAITING;
+    this.honba = 0; // 换庄重来; 连庄的展示计数不跨 reset 保留 (庄会重新掷骰决定)
+    if (newSession) this.handNumber = 0; // 新会话 (4 人到齐/全员断线重置) 才清局数
     this.dealing = false; // 重开新局时复位发牌锁
     this.deck = buildDeck();
     this.dealCursor = 0;
@@ -318,9 +342,10 @@ export class GameCore {
 
   startDicePhase(): void {
     this.phase = this.PHASE.DICE;
+    this.handNumber += 1; // 每洗一次牌算一局 (连庄也是新一局)
     this.diceResults = {};
     this.diceCursor = 0;
-    this.broadcast({ type: this.MSG.PHASE, phase: this.PHASE.DICE });
+    this.broadcast({ type: this.MSG.PHASE, phase: this.PHASE.DICE, ...this.roundMeta() });
     // 第一个投骰子的: DICE_ORDER[0] = 东(3)
     const firstSeat = this.DICE_ORDER[0];
     this.broadcast({ type: this.MSG.DICE_TURN, seat: firstSeat });
@@ -358,7 +383,14 @@ export class GameCore {
       const dealerDice = this.diceResults[this.dealer] || [1, 1];
       const diceSum = dealerDice[0] + dealerDice[1];
       const diceMin = Math.min(dealerDice[0], dealerDice[1]);
-      this.broadcast({ type: this.MSG.PHASE, phase: this.PHASE.DEAL, dealer: this.dealer, diceSum, diceMin });
+      this.broadcast({
+        type: this.MSG.PHASE,
+        phase: this.PHASE.DEAL,
+        dealer: this.dealer,
+        diceSum,
+        diceMin,
+        ...this.roundMeta(),
+      });
       this.host.scheduleDealTimer();
       this.host.onDealReady?.(this.dealer);
       return;
@@ -450,7 +482,13 @@ export class GameCore {
     this.currentTurn = order[0]; // 庄家先出
     this.phase = this.PHASE.PLAY;
     this.broadcast({ type: this.MSG.DEAL_END });
-    this.broadcast({ type: this.MSG.PHASE, phase: this.PHASE.PLAY, turn: this.currentTurn, dealer: this.dealer });
+    this.broadcast({
+      type: this.MSG.PHASE,
+      phase: this.PHASE.PLAY,
+      turn: this.currentTurn,
+      dealer: this.dealer,
+      ...this.roundMeta(),
+    });
     this.broadcast({
       type: this.MSG.TURN_CHANGE,
       seat: this.currentTurn,
@@ -577,8 +615,9 @@ export class GameCore {
       }
       this.host.log('info', 'game', '流局听牌罚分', { listeners, nonListeners, penalty, reward });
     }
-    // 规则: 流局连庄 (dealer 不变)
-    this.host.log('info', 'game', '连庄', { dealer: this.dealer, reason: '流局' });
+    // 规则: 流局连庄 (dealer 不变), 本场 +1
+    this.honba += 1;
+    this.host.log('info', 'game', '连庄', { dealer: this.dealer, reason: '流局', honba: this.honba });
     this.broadcast({
       type: this.MSG.WIN_BC,
       seat: -1,
@@ -875,10 +914,16 @@ export class GameCore {
       scoreError = true;
     }
     // 更新连庄计数: 庄家胡牌则 +1, 否则清零
+    // (consecutiveDealerWins 参与计分 —— 庄家连胡加番, 只统计胡牌;
+    //  展示用的 honba 在此一并维护: 庄家胡牌连庄 +1, 闲家胡牌归零)
     if (isDealerWin && this.host.isOccupied(seat)) {
       this.host.addDealerWin(seat);
-    } else if (this.host.isOccupied(this.dealer) && this.host.getDealerWins(this.dealer) > 0) {
-      this.host.clearDealerWins(this.dealer);
+      this.honba += 1;
+    } else {
+      if (this.host.isOccupied(this.dealer) && this.host.getDealerWins(this.dealer) > 0) {
+        this.host.clearDealerWins(this.dealer);
+      }
+      this.honba = 0;
     }
     const prevDealer = this.dealer;
     this.dealer = calcNextDealer({ winner: seat, isDraw: false, currentDealer: prevDealer });

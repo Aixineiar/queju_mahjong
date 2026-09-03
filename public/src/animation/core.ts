@@ -77,7 +77,11 @@ export interface TweenBodyOpts {
 //   dur: 时长 ms; peak: 抛物线峰值 (null=线性, 数字=抛物线)
 //   easeFn: 自定义水平缓动 (默认 cubic-out); verticalFn: 自定义垂直插值
 //   rotScale: 旋转时间缩放 (默认 1, 即旋转与位置同步完成; 1.3 = 前 77% 完成旋转)
-//   onDone: 完成回调
+//   onDone: 完成回调 — 正常完成与被取消 (finish) 两条路径都保证触发且仅触发一次
+//
+// 取消路径的收尾: cancelAnimsFor 标记 dead 后, 主循环丢弃该动画前会调用其
+// finish(): 吸附到终末位姿并触发 onDone。此前 dead 动画直接被丢弃, onDone
+// 永远不触发, 调用方只能退回 setTimeout 猜时长兜底 (见 handlers/play.ts 注释)。
 export function tweenBody(opts: TweenBodyOpts): void {
   const {
     body,
@@ -111,6 +115,27 @@ export function tweenBody(opts: TweenBodyOpts): void {
         : new THREE.Quaternion();
   // t0 挂到 anim 对象上, 让 main.ts visibilitychange 的暂停恢复逻辑生效 (偏移 t0 而非跳到终点)
   const t0 = performance.now();
+  // 吸附终末位姿 (正常完成与 finish 收尾共用)
+  const applyEnd = () => {
+    if (hasBody && body) {
+      body.position.set(eP.x, eP.y, eP.z);
+      (body.quaternion as unknown as THREE.Quaternion).copy(eQ);
+      restBody(body);
+      markDirty(body);
+    }
+    if (mesh) {
+      mesh.position.set(eP.x, eP.y, eP.z);
+      mesh.quaternion.copy(eQ);
+    }
+  };
+  // onDone 只触发一次: 正常完成 / 被取消收尾 / 外部调 finish, 谁先到谁触发
+  let doneFired = false;
+  const fireDone = () => {
+    if (doneFired) return;
+    doneFired = true;
+    applyEnd();
+    if (typeof onDone === 'function') onDone();
+  };
   interactionState.animations.push({
     body: hasBody ? body : null,
     t0, // 暴露 t0, 供标签页恢复时偏移
@@ -142,20 +167,14 @@ export function tweenBody(opts: TweenBodyOpts): void {
         mesh.quaternion.copy(_tmpQ);
       }
       if (t >= 1) {
-        if (hasBody && body) {
-          body.position.set(eP.x, eP.y, eP.z);
-          (body.quaternion as unknown as THREE.Quaternion).copy(eQ);
-          restBody(body);
-        }
-        if (mesh) {
-          mesh.position.set(eP.x, eP.y, eP.z);
-          mesh.quaternion.copy(eQ);
-        }
-        if (typeof onDone === 'function') onDone();
+        fireDone();
         return false;
       }
       return true;
     },
+    // 取消路径的收尾入口 (main.ts 丢弃 dead 动画前调用):
+    // 吸附到本动画的终点并触发 onDone, 编排逻辑不再依赖 setTimeout 兜底
+    finish: fireDone,
   } as Animation);
 }
 

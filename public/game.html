@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/src/theme/tokens.css" />
 <link rel="stylesheet" href="/src/theme/base.css" />
 <link rel="stylesheet" href="/src/theme/game.css" />
+<link rel="stylesheet" href="/src/theme/perf.css" />
 </head>
 <body>
   <div id="app"></div>
@@ -23,10 +24,11 @@
       <div class="en" data-i18n="brandEn">M A H J O N G &nbsp;·&nbsp; L A N</div>
     </div>
     <div class="meta">
-      <div class="chip"><span data-i18n="metaSeat">方位</span><b id="seatText">—</b></div>
-      <div class="chip"><span data-i18n="metaPhase">阶段</span><b id="statusText">连接中</b></div>
-      <div class="chip"><span data-i18n="metaTurn">当前</span><b id="turnText">—</b></div>
-      <div class="chip"><span data-i18n="metaWall">余牌</span><b id="wallCount">—</b></div>
+      <div class="chip" data-i18n-title="tipSeat"><span data-i18n="metaSeat">方位</span><b id="seatText">—</b></div>
+      <div class="chip" data-i18n-title="tipRound"><span data-i18n="metaRound">圈局</span><b id="roundText">—</b></div>
+      <div class="chip" data-i18n-title="tipPhase"><span data-i18n="metaPhase">阶段</span><b id="statusText">连接中</b></div>
+      <div class="chip" data-i18n-title="tipTurn"><span data-i18n="metaTurn">当前</span><b id="turnText">—</b></div>
+      <div class="chip" data-i18n-title="tipWall"><span data-i18n="metaWall">余牌</span><b id="wallCount">—</b></div>
     </div>
   </header>
 
@@ -44,22 +46,22 @@
     <div class="card">
       <h4 data-i18n="settingsTitle">桌 · 台 · 设 置</h4>
       <div class="row"><label for="feltHue" data-i18n="labelFeltHue">台面色</label>
-        <input id="feltHue" type="range" min="0" max="360" value="150" aria-label="台面色调" />
+        <input id="feltHue" type="range" min="0" max="360" value="150" aria-label="台面色调" data-i18n-title="tipFeltHue">
         <span class="val" id="feltHueV">150</span></div>
       <div class="row"><label for="lightInt" data-i18n="labelLightInt">灯光</label>
-        <input id="lightInt" type="range" min="20" max="200" value="100" aria-label="灯光强度" />
+        <input id="lightInt" type="range" min="20" max="200" value="100" aria-label="灯光强度" data-i18n-title="tipLightInt">
         <span class="val" id="lightIntV">100</span></div>
       <div class="actions">
-        <button class="dbtn" id="sortSuitBtn" aria-label="整理手牌" data-i18n="btnSort">整理</button>
-        <button class="dbtn" id="autoSortBtn" aria-label="自动理牌开关" aria-pressed="false" data-i18n="btnAutoSort">自动理牌</button>
-        <button class="dbtn" id="speedBtn" aria-label="动画速度切换" data-i18n="btnSpeed">速度×1</button>
+        <button class="dbtn" id="sortSuitBtn" aria-label="整理手牌" data-i18n="btnSort" data-i18n-title="tipSort">整理</button>
+        <button class="dbtn" id="autoSortBtn" aria-label="自动理牌开关" aria-pressed="false" data-i18n="btnAutoSort" data-i18n-title="tipAutoSort">自动理牌</button>
+        <button class="dbtn" id="speedBtn" aria-label="动画速度切换" data-i18n="btnSpeed" data-i18n-title="tipSpeed">速度×1</button>
       </div>
     </div>
     <button class="tab" id="settingsToggleBtn" aria-expanded="false" aria-controls="settingsDrawer"
-      data-i18n="settingsToggle">设 置</button>
+      data-i18n="settingsToggle" data-i18n-title="tipSettingsToggle">设 置</button>
   </aside>
 
-  <button class="discardFab" id="discardBtn" disabled aria-label="打出选中的牌" data-i18n="btnDiscard">打出</button>
+  <button class="discardFab" id="discardBtn" disabled aria-label="打出选中的牌" data-i18n="btnDiscard" data-i18n-title="tipDiscard">打出</button>
 
   <div class="hint" aria-hidden="true">
     <kbd>左键拖空白</kbd> <span data-i18n="hintRotate">旋转视角</span><br>
@@ -70,14 +72,14 @@
   </div>
 
   <div class="centerBtn" id="diceCenter">
-    <button class="roll" id="rollBtn" aria-label="投骰子" data-i18n="btnRoll">投 骰 子</button>
+    <button class="roll" id="rollBtn" aria-label="投骰子" data-i18n="btnRoll" data-i18n-title="tipRoll">投 骰 子</button>
     <div class="sub" id="diceSub">轮到你投骰子</div>
   </div>
 
   <div class="centerBtn" id="dealCenter">
-    <button class="roll" id="dealBtn" aria-label="发牌" data-i18n="btnDeal">发 牌</button>
+    <button class="roll" id="dealBtn" aria-label="发牌" data-i18n="btnDeal" data-i18n-title="tipDeal">发 牌</button>
     <div class="testGroup" id="testDealGroup" hidden>
-      <button class="roll small" id="testDealBtn" data-i18n="btnTestDeal">测试发牌</button>
+      <button class="roll small" id="testDealBtn" data-i18n="btnTestDeal" data-i18n-title="tipTestDeal">测试发牌</button>
       <select id="testScenarioSelect" aria-label="测试发牌场景">
         <option value="default">默认 (各家成套)</option>
         <option value="manual-pong">manual-pong (庄家碰)</option>

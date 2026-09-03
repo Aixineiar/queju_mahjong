@@ -25,8 +25,12 @@ import {
   alongToWorld,
   discardCell,
 } from './constants.ts';
-import { tossDiscard, flyToGrid, flyFromGridToWall, _X_AXIS } from './animation.ts';
+import { tossDiscard } from './animation/tile-anims.ts';
+import { flyToGrid, flyFromGridToWall } from './animation/wall-anims.ts';
+import { _X_AXIS } from './animation/core.ts';
+import { scheduleAt, cancelTask, type ScheduledTask } from './animation/scheduler.ts';
 import { toast, hideClaimBar, updateDiscardBtn, hideWinOverlay } from './ui.ts';
+import { ZH } from './i18n/zh.ts';
 import { emit, EV } from './events.ts';
 import { send as wsSend } from './network.ts';
 import { makeTileBody, yawQuat } from './geo.ts';
@@ -136,11 +140,11 @@ function highlightLastDiscard() {
 // ============ 出牌 (抛牌动画 + 发送 DISCARD) ============
 function finalizeThrow(obj: any) {
   if (gameState.currentTurn !== MY_SEAT) {
-    toast('不是你的回合', 1200);
+    toast(ZH.toastNotYourTurn, 1200);
     return;
   }
   if (myTotalTiles() < 14) {
-    toast('请先摸牌', 1500);
+    toast(ZH.toastDrawFirst, 1500);
     return;
   }
   const idx = handState.myHand.indexOf(obj);
@@ -239,7 +243,7 @@ function obtainTileObj(seat: any, tv: any, isBack: any) {
 // animate=true 时播放飞到天上矩阵→飞回牌墙的两阶段动画 (仅用于胡牌后重开)
 // animate=false 时直接清理 (首次进入/重连)
 // 设计约束 — 重整动画与发牌消息可能竞态 (发牌在 finalize 之前到达):
-//   (1) everything/wallPositions/timers 存到模块级 _resetAnimState,
+//   (1) everything/wallPositions/tasks 存到模块级 _resetAnimState,
 //       forceCompleteResetAnim 真正执行 finalize (先把所有 mesh 吸附到最终牌墙位姿,
 //       再轻量替换), 避免发牌从旧数组/空数组的位置飞出 (虚空发牌),
 //       也避免中途删牌跳变 (提前强杀零跳变);
@@ -247,7 +251,11 @@ function obtainTileObj(seat: any, tv: any, isBack: any) {
 //   (3) 多余的手牌/弃牌/副露 mesh 在 finalize 时 kill 释放, 不混入新牌墙;
 //   (4) 阶段2 启动时 startWallPrebuild 分帧预构建新牌墙 (records+合并几何),
 //       finalize 命中时零重建替换; 未完成则回退同步重建 (见 wall-ops.ts)
-let _resetAnimState: any = null; // { everything, wallPositions, assignments, timers, prebuild, finalized, onComplete }
+//   (5) 分波起飞不再用 setTimeout (原实现两个循环里生成约 274 个定时器,
+//       后台标签页只被节流不被暂停, 切回时整段重整挤在一帧里塌缩),
+//       改由 animation/scheduler.ts 的 rAF 任务队列按 startAt 驱动,
+//       与补间共用 performance.now() 时间轴, 后台冻结/恢复无缝。
+let _resetAnimState: any = null; // { everything, wallPositions, assignments, tasks, prebuild, finalized, onComplete }
 
 // 就近原则匹配 — 贪心算法为每张牌找最近的牌墙位置
 // 返回 assignments: [{ obj, wallPos, gridPos, dist }]
@@ -394,9 +402,10 @@ function resetBoard(animate = false, onComplete?: any) {
     .map((x: any) => x.idx);
 
   // 记录动画状态, 供 forceCompleteResetAnim 使用
-  const timers: any[] = [];
+  // tasks: scheduler 任务队列引用 (替代原 timers, finalize 时统一 cancel)
+  const tasks: ScheduledTask[] = [];
   // finalize 用 assignments 的 wallPos 信息组装牌墙(无缝衔接)
-  _resetAnimState = { everything, wallPositions, assignments, timers, prebuild: null, finalized: false, onComplete };
+  _resetAnimState = { everything, wallPositions, assignments, tasks, prebuild: null, finalized: false, onComplete };
 
   // 分波错峰参数 — 按"目标方位"分 4 波依次起飞, 波内保持就近排序:
   // 相比全局均匀错峰 (原 8ms/6ms 混杂), 分波产生明确的方位流水感
@@ -429,12 +438,12 @@ function resetBoard(animate = false, onComplete?: any) {
       if (!assign || !assign.gridPos) continue;
       const start = w * PHASE1_WAVE_GAP + k * PHASE1_STEP;
       phase1Time = Math.max(phase1Time, start + PHASE1_FLY);
-      timers.push(
-        setTimeout(() => {
+      tasks.push(
+        scheduleAt(start, () => {
           if (_resetAnimState && !_resetAnimState.finalized) {
             flyToGrid(assign.obj, assign.gridPos);
           }
-        }, start)
+        })
       );
     }
   }
@@ -455,8 +464,8 @@ function resetBoard(animate = false, onComplete?: any) {
     }
   }
 
-  timers.push(
-    setTimeout(() => {
+  tasks.push(
+    scheduleAt(phase1Time, () => {
       if (!_resetAnimState || _resetAnimState.finalized) return;
       // 阶段2启动: 同时开始分帧预构建新牌墙 (records+合并几何), 供 finalize 零成本采用
       // (若上一轮竞态残留未消费的 prebuild, 先取消避免泄漏)
@@ -469,23 +478,23 @@ function resetBoard(animate = false, onComplete?: any) {
           const assign = assignments[wave[k]];
           if (!assign || !assign.wallPos) continue;
           const start = w * PHASE2_WAVE_GAP + k * PHASE2_STEP;
-          timers.push(
-            setTimeout(() => {
+          tasks.push(
+            scheduleAt(start, () => {
               if (_resetAnimState && !_resetAnimState.finalized) {
                 flyFromGridToWall(assign.obj, assign.wallPos);
               }
-            }, start)
+            })
           );
         }
       }
-      timers.push(
-        setTimeout(() => {
+      tasks.push(
+        scheduleAt(phase2Time, () => {
           if (_resetAnimState && !_resetAnimState.finalized) {
             _finalizeResetAnim();
           }
-        }, phase2Time)
+        })
       );
-    }, phase1Time)
+    })
   );
 
   const totalTime = phase1Time + phase2Time + 100;
@@ -502,9 +511,9 @@ function _finalizeResetAnim() {
   const { assignments, onComplete, prebuild } = _resetAnimState;
   _resetAnimState.finalized = true;
 
-  // 取消所有未触发的 timers
-  for (const t of _resetAnimState.timers) clearTimeout(t);
-  _resetAnimState.timers = [];
+  // 取消所有未触发的编排任务 (scheduler 队列, 替代原 clearTimeout)
+  for (const t of _resetAnimState.tasks) cancelTask(t);
+  _resetAnimState.tasks = [];
 
   // 取消所有进行中的飞牌动画
   for (const a of interactionState.animations) a.dead = true;

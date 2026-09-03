@@ -88,6 +88,12 @@ jobs:
           PORT=18099 NODE_ENV=test node scripts/_anomaly_tests.ts
           kill $SERVER_PID 2>/dev/null || true
 
+      - name: Install Chrome for Puppeteer
+        # 显式下载 Chrome, 不依赖 puppeteer postinstall 的隐式行为 —
+        # 一旦 npm 缓存策略或 postinstall 被跳过, perf-bench 会在无 Chrome 环境下直接红
+        if: matrix.node-version == 24
+        run: npx puppeteer browsers install chrome
+
       - name: Performance baseline test with strict gate
         # 性能基线测试, 设硬门禁: FPS < 50 即失败
         if: matrix.node-version == 24

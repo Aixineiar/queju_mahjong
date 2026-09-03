@@ -53,4 +53,23 @@
   /* ---- 阴影 / 模糊 ---- */
   --shadow-pop: 0 8px 32px rgba(0, 0, 0, 0.5);
   --blur: 14px;
+
+  /* ---- z-index 层级尺度 ---- */
+  /* 从底到顶: 底景 → 装饰 → HUD → 模态 → 结算遮罩 → 错误/调试。
+     新增浮层必须取现有档位, 不允许插入裸数字 (曾散落 15 个魔法值)。 */
+  --z-bg: 0; /* 底景装饰 (bgGlow) */
+  --z-deco: 1; /* 场景装饰 (vignette / wrap / ipnote) */
+  --z-corner: 2; /* 四角装饰框 (corner) */
+  --z-hint: 9; /* 轻提示 (countdown / hint) */
+  --z-hud: 10; /* 常驻顶栏 (topbar) */
+  --z-side: 11; /* 侧栏面板 (players) */
+  --z-bar: 12; /* 操作条 (claimbar / btnGroup) */
+  --z-center: 20; /* 居中模态 (diceCenter) */
+  --z-center-top: 30; /* 居中模态上层 (dealCenter) */
+  --z-toast: 35; /* toast 浮层 */
+  --z-restart: 40; /* 再来一局浮层 */
+  --z-win: 50; /* 胡牌结算遮罩 */
+  --z-loader: 55; /* 加载遮罩 */
+  --z-error: 60; /* 错误遮罩 (全站最高, 必须可读) */
+  --z-debug: 9999; /* perf 调试浮层 (?perf=1 门控) */
 }

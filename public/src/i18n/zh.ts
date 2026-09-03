@@ -15,6 +15,26 @@ export const ZH: Record<string, string> = {
   metaPhase: '阶段',
   metaTurn: '当前',
   metaWall: '余牌',
+  metaRound: '圈局',
+
+  // 再来一局进度 (win.ts onRestartProgress)
+  restartProgressPrefix: '已准备',
+
+  // 圈风/局数/本场 (roundMetaText 拼接)
+  windEast: '东',
+  windSouth: '南',
+  windWest: '西',
+  windNorth: '北',
+  handNumOne: '一',
+  handNumTwo: '二',
+  handNumThree: '三',
+  handNumFour: '四',
+  roundTextFmt: '{wind}圈{hand}局·本{honba}',
+
+  // ---- 通用 ----
+  defaultPlayerName: '玩家',
+  singleModeNote: '单机模式 (无服务端)',
+  serverNoteFmt: '服务器: {host}',
 
   // ---- 玩家面板 ----
   playersTitle: '玩 家 列 表',
@@ -111,15 +131,91 @@ export const ZH: Record<string, string> = {
   toastDrawn: '摸到一张牌',
   toastYourTurn: '轮到你出牌',
   countdownLabel: '出牌',
+
+  // ---- 散落各模块的用户文案 (原为硬编码, 统一收口) ----
+  toastDrawFirst: '请先摸牌',
+  toastWallReshuffle: '重新整理牌墙...',
+  toastWallResetStart: '骰子阶段开始',
+  toastYouDealerFmt: '你是庄家({dir}),请点击「发牌」',
+  toastDealerWaitFmt: '庄家:{dir},等待发牌',
+  diceSubWaitFmt: '等待 {dir} 投骰子',
+  toastDiceRolledFmt: '你投了 {sum} 点 ({a}+{b})',
+  toastSeatAtFmt: '你坐在 {dir} 位',
+  errSeatTakenTitle: '座位已被占用',
+  errSeatTakenMsg: '该座位已被其他玩家选择, 请回大厅重新选座',
+  toastPlayerLeftFmt: '{name} 离开了',
+  toastPlayerDisconnectedFmt: '{name} 断线, 等待重连...',
+  toastPlayerReconnectedFmt: '{name} 已重连',
+  toastAutoDiscard: '出牌超时, 已自动代打',
+  claimActionableSuffix: ' · 可操作',
+  claimActionableOnly: '可操作',
+  toastAddKongFmt: '{dir} 续杠',
+  toastPongDiscard: '你已碰, 请出牌',
+  toastReconnected: '重连成功, 状态已恢复',
+  winYou: '你',
+  winWhoFmt: '{who} 胡牌',
+  winPointFmt: '（{dir} 点炮）',
+  winScoreError: '[结算异常: 算番失败, 已按基准 1 番计]',
+  toastSelectFirstRight: '先左键选一张牌, 再右键打出',
+  loaderReconnectFmt: '{msg} ({sec}s 后重连...)',
+  toastDisconnectedFmt: '与服务器断开, {sec}秒后重连',
+  speedBtnFmt: '速度×{n}',
+  errCannotJoin: '无法加入',
+  fanUnit: '番',
+  lobbyTipMultiFmt: '联机: 将以「{name}」坐在{dir}位',
+  lobbyTipSingleFmt: '可点击「单人对战」, 与 3 个 AI 在座位 0({dir})对局',
+  seatAriaFmt: '{dir}位: {name}',
+
+  // ---- 再来一局二次确认 ----
+  btnRestartConfirm: '确认再来一局? (3秒内再点一次)',
+
+  // ---- 控件 tooltip (title) ----
+  tipSeat: '我的方位 (庄/闲由骰子决定)',
+  tipRound: '圈风·局数·本场 (每四局一圈, 庄家连庄本场+1)',
+  tipPhase: '当前游戏阶段',
+  tipTurn: '当前行动玩家',
+  tipWall: '牌墙剩余张数',
+  tipSort: '按花色与点数整理手牌 (S 键)',
+  tipAutoSort: '开关: 摸牌后自动理牌',
+  tipSpeed: '动画速度 1x/2x 切换 (F 键)',
+  tipDiscard: '打出选中的牌 (右键 / D 键)',
+  tipRoll: '投骰子决定庄家与牌墙起点',
+  tipDeal: '庄家开始发牌',
+  tipTestDeal: '调试: 按指定场景发牌 (仅 DBG 模式)',
+  tipSettingsToggle: '打开/收起设置抽屉',
+  tipFeltHue: '调整台面呢绒色调',
+  tipLightInt: '调整灯光强度百分比',
 };
+
+/**
+ * 圈风/局数/本场的顶栏文案: '东圈一局·本0'。
+ * 服务端 PHASE / RECONNECT_STATE 消息附带 roundWind/handNumber/honba 三个字段,
+ * 此处只做纯展示拼接; 后续多语言只需替换字典模板。
+ */
+const _HAND_NUM_CN: Record<string, string> = {
+  1: ZH.handNumOne,
+  2: ZH.handNumTwo,
+  3: ZH.handNumThree,
+  4: ZH.handNumFour,
+};
+
+export function roundMetaText(roundWind: string, handNumber: number, honba: number): string {
+  const hand = _HAND_NUM_CN[handNumber] ?? String(handNumber); // 超过四局用数字
+  return roundTextFmtFill(ZH.roundTextFmt, { wind: roundWind, hand, honba: String(honba) });
+}
+
+// 简单占位符填充 (与 claim-buttons.ts 的 fmt 同构, 此处内联避免跨模块依赖)
+export function fmtFill(tpl: string, vars: Record<string, string | number>): string {
+  return tpl.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+}
+const roundTextFmtFill = fmtFill;
 
 // 阶段名映射: 协议 phase 字符串 → 显示文案 (dice-deal.ts setPhaseUI / reconnect.ts 复用)
 export function phaseName(p: string): string {
   return (
-    ({ waiting: ZH.phaseWaiting, dice: ZH.phaseDice, deal: ZH.phaseDeal, play: ZH.phasePlay } as Record<
-      string,
-      string
-    >)[p] || p
+    (
+      { waiting: ZH.phaseWaiting, dice: ZH.phaseDice, deal: ZH.phaseDeal, play: ZH.phasePlay } as Record<string, string>
+    )[p] || p
   );
 }
 
@@ -135,5 +231,10 @@ export function applyI18n(dict: Record<string, string> = ZH): void {
   document.querySelectorAll<HTMLElement>('[data-i18n-ph]').forEach((el) => {
     const v = dict[el.getAttribute('data-i18n-ph') || ''];
     if (typeof v === 'string') el.setAttribute('placeholder', v);
+  });
+  // data-i18n-title → title 属性 (原生 tooltip, 此前全站 0 个 title)
+  document.querySelectorAll<HTMLElement>('[data-i18n-title]').forEach((el) => {
+    const v = dict[el.getAttribute('data-i18n-title') || ''];
+    if (typeof v === 'string') el.setAttribute('title', v);
   });
 }

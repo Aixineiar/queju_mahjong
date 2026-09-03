@@ -8,7 +8,7 @@
 // ------------------------------------------------------------
 import { networkRefs } from './state/network-refs.ts';
 import { MSG, DBG, safeDecode } from './constants.ts';
-import { ZH } from './i18n/zh.ts';
+import { ZH, fmtFill } from './i18n/zh.ts';
 import { handleServer } from './handlers/index.ts';
 import { toast } from './ui.ts';
 import { LocalEngine } from './single-player/engine.ts';
@@ -114,6 +114,34 @@ function saveSeatToken(token: any) {
   }
 }
 
+// ============ 稳定玩家身份 ============
+// localStorage 持久 UUID: 服务端以它为计分聚合 key (同名不同人不混淆, 改名不丢分)。
+// 与 seatToken 的分工: token 是"本次占座的所有权凭证" (sessionStorage, 防踢人),
+// playerId 是"我是谁" (localStorage, 跨会话稳定)。不含任何隐私信息, 落盘无风险。
+const PLAYER_ID_STORAGE_KEY = 'mj_player_id';
+let cachedPlayerId: string | null = null;
+
+function getPlayerId(): string {
+  if (cachedPlayerId) return cachedPlayerId;
+  let id: string | null = null;
+  try {
+    id = localStorage.getItem(PLAYER_ID_STORAGE_KEY);
+    if (!id) {
+      const uuid =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : 'p-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+      localStorage.setItem(PLAYER_ID_STORAGE_KEY, uuid);
+      id = uuid;
+    }
+  } catch {
+    /* localStorage 不可用 (隐私模式): 每次会话生成临时 id, 不落盘 */
+    id = 'tmp-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  }
+  cachedPlayerId = id;
+  return id;
+}
+
 function clearReconnectTimers() {
   if (reconnectTimerId) {
     clearTimeout(reconnectTimerId);
@@ -133,7 +161,7 @@ function updateReconnectUI(message: any, retryInSec: any) {
   if (retryInSec !== undefined && retryInSec > 0) {
     let remaining = retryInSec;
     if (networkRefs.ui.loaderText) {
-      networkRefs.ui.loaderText.textContent = `${message} (${remaining}s 后重连...)`;
+      networkRefs.ui.loaderText.textContent = fmtFill(ZH.loaderReconnectFmt, { msg: message, sec: remaining });
     }
     reconnectCountdownId = setInterval(() => {
       remaining--;
@@ -141,7 +169,7 @@ function updateReconnectUI(message: any, retryInSec: any) {
         clearInterval(reconnectCountdownId);
         reconnectCountdownId = null;
       } else if (networkRefs.ui.loaderText) {
-        networkRefs.ui.loaderText.textContent = `${message} (${remaining}s 后重连...)`;
+        networkRefs.ui.loaderText.textContent = fmtFill(ZH.loaderReconnectFmt, { msg: message, sec: remaining });
       }
     }, 1000);
   }
@@ -163,12 +191,12 @@ function connect() {
     if (networkRefs.ui.loaderText) networkRefs.ui.loaderText.textContent = ZH.loaderWaiting;
     const params = new URLSearchParams(location.search);
     const seat = parseInt(params.get('seat') ?? '-1', 10);
-    const name = safeDecode(params.get('name'), '玩家');
+    const name = safeDecode(params.get('name'), ZH.defaultPlayerName);
     // 重连时携带 seatToken (从 sessionStorage 读取, 跨标签页由 BroadcastChannel 同步)
     const token = loadSeatToken();
     clientSeq = 0;
     lastServerSeq = -1;
-    const joinMsg: any = { type: MSG.JOIN, seat, name, seq: ++clientSeq };
+    const joinMsg: any = { type: MSG.JOIN, seat, name, seq: ++clientSeq, playerId: getPlayerId() };
     if (token) joinMsg.seatToken = token;
     (networkRefs.ws as any).send(JSON.stringify(joinMsg));
   };
@@ -216,7 +244,7 @@ function connect() {
     }
     const retryInSec = Math.round(retryDelay / 1000);
     updateReconnectUI(ZH.statusReconnecting, retryInSec);
-    toast(`与服务器断开, ${retryInSec}秒后重连`, 3000);
+    toast(fmtFill(ZH.toastDisconnectedFmt, { sec: retryInSec }), 3000);
     reconnectTimerId = setTimeout(connect, retryDelay);
     retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY);
   };

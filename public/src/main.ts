@@ -7,8 +7,8 @@ import { handState } from './state/hand-state.ts';
 import { interactionState } from './state/interaction-state.ts';
 import { networkRefs } from './state/network-refs.ts';
 import { sceneRefs } from './state/scene-refs.ts';
-import { MY_SEAT, MY_NAME, MSG, tileSortKey, DBG } from './constants.ts';
-import { ZH, applyI18n } from './i18n/zh.ts';
+import { MY_SEAT, MY_NAME, MSG, DBG } from './constants.ts';
+import { ZH, applyI18n, fmtFill } from './i18n/zh.ts';
 import { initScene, buildWalls } from './scene.ts';
 import * as interaction from './interaction.ts';
 import * as board from './board.ts';
@@ -24,6 +24,7 @@ import {
 } from './ui.ts';
 import { on, EV } from './events.ts';
 import { frameBegin, section, frameEnd } from './perf.ts';
+import { drainScheduledTasks, offsetScheduledTasks, scheduledTaskCount } from './animation/scheduler.ts';
 
 // board 触发事件, interaction / scene 订阅, 互不直接引用
 on(EV.HAND_CHANGED, () => {
@@ -45,6 +46,7 @@ function $<T extends HTMLElement = HTMLElement>(id: string): T | null {
 function collectUIElements() {
   networkRefs.ui = {
     seatText: $<HTMLDivElement>('seatText') ?? undefined,
+    roundText: $<HTMLSpanElement>('roundText') ?? undefined,
     statusText: $<HTMLSpanElement>('statusText') ?? undefined,
     turnText: $<HTMLSpanElement>('turnText') ?? undefined,
     wallCount: $<HTMLSpanElement>('wallCount') ?? undefined,
@@ -71,6 +73,18 @@ function collectUIElements() {
     errorTitle: $<HTMLHeadingElement>('errorTitle') ?? undefined,
     errorMsg: $<HTMLParagraphElement>('errorMsg') ?? undefined,
     loader: $<HTMLDivElement>('loader') ?? undefined,
+    app: $<HTMLDivElement>('app') ?? undefined,
+    restartFloat: $<HTMLDivElement>('restartFloat') ?? undefined,
+    restartFloatBtn: $<HTMLButtonElement>('restartFloatBtn') ?? undefined,
+    restartFloatInfo: $<HTMLDivElement>('restartFloatInfo') ?? undefined,
+    countdownWrap: $<HTMLDivElement>('countdownWrap') ?? undefined,
+    countdownText: $<HTMLSpanElement>('countdownText') ?? undefined,
+    countdownBar: $<HTMLDivElement>('countdownBar') ?? undefined,
+    testDealGroup: $<HTMLDivElement>('testDealGroup') ?? undefined,
+    testDealBtn: $<HTMLButtonElement>('testDealBtn') ?? undefined,
+    testScenarioSelect: $<HTMLSelectElement>('testScenarioSelect') ?? undefined,
+    settingsDrawer: $<HTMLDivElement>('settingsDrawer') ?? undefined,
+    settingsToggleBtn: $<HTMLButtonElement>('settingsToggleBtn') ?? undefined,
   };
   // 错误弹窗按钮
   const errorBtn = $<HTMLButtonElement>('errorBtn');
@@ -82,9 +96,7 @@ function collectUIElements() {
 // ============ 绑定按钮 ============
 function bindButtons() {
   networkRefs.ui.sortSuitBtn!.addEventListener('click', () => {
-    handState.myHand.sort((a: any, b: any) => tileSortKey(a) - tileSortKey(b));
-    interaction.recomputeSlots();
-    interaction.relayoutHand(true);
+    interaction.sortAndRelayoutHand(true);
     toast(ZH.toastSorted, 1000);
   });
 
@@ -105,11 +117,10 @@ function bindButtons() {
   // 测试发牌 UI: 默认隐藏 (game.html 中 #testDealGroup 带 hidden 属性),
   // 仅调试模式 (constants.DBG: URL ?dbg=1 或 localStorage mj_dbg=1) 时显示。
   // 统一由客户端 DBG 门控, 服务端/构建期不再剔除, 避免双路径漂移。
-  const testDealGroup = document.getElementById('testDealGroup');
-  if (testDealGroup) testDealGroup.hidden = !DBG;
+  if (networkRefs.ui.testDealGroup) networkRefs.ui.testDealGroup.hidden = !DBG;
   if (DBG) {
-    const testDealBtn = document.getElementById('testDealBtn') as any;
-    const testScenarioSelect = document.getElementById('testScenarioSelect') as any;
+    const testDealBtn = networkRefs.ui.testDealBtn;
+    const testScenarioSelect = networkRefs.ui.testScenarioSelect;
     if (testDealBtn) {
       testDealBtn.addEventListener('click', () => {
         if (!gameState.myDealer) return;
@@ -135,8 +146,8 @@ function bindButtons() {
   });
 
   // 设置抽屉开合 (左下角拉手)
-  const drawer = document.getElementById('settingsDrawer');
-  const drawerTab = document.getElementById('settingsToggleBtn');
+  const drawer = networkRefs.ui.settingsDrawer;
+  const drawerTab = networkRefs.ui.settingsToggleBtn;
   if (drawer && drawerTab) {
     drawerTab.addEventListener('click', () => {
       const open = drawer.classList.toggle('open');
@@ -162,14 +173,16 @@ function bindButtons() {
   if (spb) {
     const syncSpeed = () => {
       const m = currentSpeed();
-      spb.textContent = '速度×' + m;
+      spb.textContent = fmtFill(ZH.speedBtnFmt, { n: m });
       spb.classList.toggle('active', m === 2);
       applySpeed(m);
     };
     syncSpeed();
     spb.addEventListener('click', () => {
       const next = currentSpeed() === 2 ? 1 : 2;
-      try { localStorage.setItem('mj_speed', String(next)); } catch {}
+      try {
+        localStorage.setItem('mj_speed', String(next));
+      } catch {}
       syncSpeed();
     });
   }
@@ -212,19 +225,27 @@ function tick() {
   }
 
   // 动画 (动画 update 会把 body 加入 interactionState.dirtyBodies)
-  // 用 swap-pop 替代 splice, 避免 array 重排开销
+  // 先驱动编排任务 (牌墙重整分波起飞等, 到期的任务会 push 新动画, 同帧即可开始插值)
   section('anim');
+  drainScheduledTasks();
+  // 用 swap-pop 替代 splice, 避免 array 重排开销
   let _animWrite = 0;
   for (let _animRead = 0; _animRead < interactionState.animations.length; _animRead++) {
     const a = interactionState.animations[_animRead];
-    if (!a.dead && (a as any).update()) {
+    if (a.dead) {
+      // 被取消的动画丢弃前先收尾: finish() 吸附到终点并触发 onDone,
+      // 保证等待它的编排逻辑 (副露吸附等) 不会永远挂起;
+      // 无 finish 的动画 (如骰子) 保持原行为直接丢弃
+      if (typeof a.finish === 'function') a.finish();
+    } else if (a.update?.()) {
       interactionState.animations[_animWrite++] = a;
     }
-    // else: 动画完成或 dead, 不保留 → 释放引用 (帮助 GC)
+    // else: 动画完成, 不保留 → 释放引用 (帮助 GC)
   }
   interactionState.animations.length = _animWrite;
   // 暴露给 perf 模块用于归因
   window.__animCount = interactionState.animations.length;
+  window.__schedCount = scheduledTaskCount();
 
   section('sync');
   // dirty 是 Map<body, mesh>, 直接遍历 dirty 即可, 无需全量遍历 4×58=232 个 obj
@@ -308,14 +329,19 @@ function main() {
       pauseAt = performance.now();
     } else {
       // 直接调用 tick() 会创建新的 rAF 链 (标签页多次切换后帧率指数级崩溃),
-      // 原 rAF 链在页面恢复可见时自动恢复 — 这里只偏移所有动画的 t0,
-      // 让动画无缝继续 (而非 snap 到终点)
+      // 原 rAF 链在页面恢复可见时自动恢复 — 这里只偏移所有动画的 t0 与编排任务的 startAt,
+      // 让动画与任务无缝继续 (而非 snap 到终点); setTimeout 编排已改由 scheduler 驱动,
+      // 不再出现切回时整段动画挤在一帧里塌缩。
       if (pauseAt !== null) {
         const offset = performance.now() - pauseAt;
         for (const a of interactionState.animations) {
           if (a.dead) continue; // dead 动画会被下一帧 swap-pop 清除, 偏移其 t0 无意义
           if (a.t0) a.t0 += offset;
         }
+        offsetScheduledTasks(offset);
+        // boardAnimEndTime 是墙钟, 动画冻结了它也要跟着顺延, 否则骰子阶段
+        // 的 pendingDiceTurn 判断会误认为重整动画已结束
+        if (gameState.boardAnimEndTime > 0) gameState.boardAnimEndTime += offset;
         pauseAt = null;
       }
     }

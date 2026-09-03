@@ -25,7 +25,7 @@
     "test:cov": "c8 --check-coverage --lines 50 --functions 45 --branches 50 --statements 50 node --test test/*.test.ts",
     "test:coverage": "c8 node --test test/*.test.ts",
     "test:coverage:html": "c8 --reporter=html --reporter=text node --test test/*.test.ts",
-    "test:e2e": "node scripts/e2e-test.ts",
+    "test:e2e": "NODE_ENV=test node scripts/e2e-accelerated.ts",
     "test:e2e:fast": "NODE_ENV=test node scripts/e2e-accelerated.ts",
     "test:e2e:fast:server": "NODE_ENV=test PORT=18080 node server.ts",
     "test:multi-round": "node scripts/test-multi-round.ts",

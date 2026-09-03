@@ -7,7 +7,7 @@
 import { gameState } from '../state/game-state.ts';
 import { networkRefs } from '../state/network-refs.ts';
 import { DIR_NAME } from '../constants.ts';
-import { ZH } from '../i18n/zh.ts';
+import { ZH, fmtFill } from '../i18n/zh.ts';
 import type { ServerMsg } from './index.ts';
 import { toast, showError, handleServerError, renderPlayers, hideLoader } from '../ui.ts';
 
@@ -46,7 +46,7 @@ function onRoomState(m: ServerMsg): void {
 }
 
 function onSeatFull(): void {
-  showError('座位已被占用', '该座位已被其他玩家选择, 请回大厅重新选座');
+  showError(ZH.errSeatTakenTitle, ZH.errSeatTakenMsg);
   setTimeout(() => (location.href = 'index.html'), 2000);
 }
 
@@ -57,19 +57,19 @@ function onError(m: ServerMsg): void {
 function onPlayerLeft(m: ServerMsg): void {
   gameState.playerInfo[m.seat].name = '';
   renderPlayers();
-  toast(`${m.name || '玩家'} 离开了`, 2000);
+  toast(fmtFill(ZH.toastPlayerLeftFmt, { name: m.name || ZH.defaultPlayerName }), 2000);
 }
 
 function onPlayerDisconnected(m: ServerMsg): void {
   gameState.playerInfo[m.seat].disconnected = true;
   renderPlayers();
-  toast(`${m.name || '玩家'} 断线, 等待重连...`, 3000);
+  toast(fmtFill(ZH.toastPlayerDisconnectedFmt, { name: m.name || ZH.defaultPlayerName }), 3000);
 }
 
 function onPlayerReconnected(m: ServerMsg): void {
   gameState.playerInfo[m.seat].disconnected = false;
   renderPlayers();
-  toast(`${m.name || '玩家'} 已重连`, 2000);
+  toast(fmtFill(ZH.toastPlayerReconnectedFmt, { name: m.name || ZH.defaultPlayerName }), 2000);
 }
 
 export { onWelcome, onRoomState, onSeatFull, onError, onPlayerLeft, onPlayerDisconnected, onPlayerReconnected };

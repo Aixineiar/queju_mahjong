@@ -1,0 +1,96 @@
+/* ============================================================
+   theme/perf.css — 性能调试 HUD (public/src/perf.ts, ?perf=1 门控)
+   ============================================================
+   game.html 通过 <link> 引入; Vite dev/build 会作为 HTML 样式依赖打包,
+   npm start (server/static.ts) 按扩展名静态服务 (与 tokens.css 同机制)。
+   此前 perf.ts 用约 26 处内联 style 自成一套调色板, 完全绕开 theme/。
+   静态结构样式收进本文件, 层级/表面/字号引用 tokens.css;
+   阈值色 (ok/warn/bad) 是 perf 专用语义色, 定义为局部变量统一调整。
+   运行时数值 (FPS 阈值配色/条宽百分比/拖拽坐标) 仍由 JS 注入。
+   ------------------------------------------------------------ */
+:root {
+  --perf-accent: #7cff7c; /* HUD 主色: 高对比绿, 仅调试浮层使用 */
+  --perf-ok: #7cff7c; /* 健康 (FPS>=55 / 段耗时<=5ms) */
+  --perf-warn: #ffd76a; /* 偏高 (FPS>=40 / 段耗时>5ms) */
+  --perf-bad: #ff6a5c; /* 超预算 (FPS<40 / 段耗时>10ms) */
+}
+
+.perf-hud {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-debug);
+  background: rgba(0, 0, 0, 0.85);
+  color: var(--perf-accent);
+  font-family: 'Sarasa Mono SC', 'Consolas', monospace;
+  font-size: var(--fs-tiny);
+  line-height: 1.5;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--perf-accent);
+  border-radius: var(--r-sm);
+  pointer-events: auto;
+  user-select: none;
+  cursor: move;
+  min-width: 320px;
+  backdrop-filter: blur(4px);
+  box-shadow: var(--shadow-pop);
+}
+
+.perf-hud-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid color-mix(in srgb, var(--perf-accent) 25%, transparent);
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.perf-hud-title {
+  color: var(--perf-accent);
+}
+.perf-hud-fold {
+  color: var(--fg-dim);
+  font-size: var(--fs-tiny);
+}
+.perf-mem {
+  margin-top: 6px;
+  color: var(--fg-dim);
+  font-size: var(--fs-tiny);
+}
+.perf-slow {
+  margin-top: 6px;
+  color: var(--perf-warn);
+  font-size: var(--fs-tiny);
+  max-height: 80px;
+  overflow: auto;
+}
+
+/* 分段耗时条 (perf-bars): 每行 = 标签 + 轨道 + 数值 */
+.perf-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 1px 0;
+}
+.perf-row-label {
+  color: var(--fg-dim);
+  width: 60px;
+}
+.perf-bar-track {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.13);
+  height: 10px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.perf-row-value {
+  width: 50px;
+  text-align: right;
+}
+
+/* summary 行的次要字段 (raw/frames 计数) */
+.perf-muted {
+  color: var(--fg-dim);
+  margin-left: 12px;
+}

@@ -18,6 +18,9 @@ export interface Meld {
 export interface Seat {
   ws: import('ws').WebSocket | null;
   name: string;
+  // 稳定玩家身份 (客户端 localStorage 持久 UUID, JOIN 时携带)。
+  // 计分聚合以它为 key, 同名不同人不混淆、改名不丢分; 空串 = 旧客户端未携带。
+  playerId: string;
   disconnectedAt: number | null;
   reconnectTimer: NodeJS.Timeout | null;
   lastPongAt: number;

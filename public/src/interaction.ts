@@ -19,10 +19,12 @@ import {
   CFG,
   IS_MOBILE,
   dlog,
+  tileSortKey,
 } from './constants.ts';
 import { setEmissive, finalizeThrow } from './board.ts';
 import { toast, updateDiscardBtn } from './ui.ts';
-import { animateTo } from './animation.ts';
+import { ZH } from './i18n/zh.ts';
+import { animateTo } from './animation/tile-anims.ts';
 import { yawQuatCached, restBody, _Y_AXIS } from './geo.ts';
 
 const raycaster = new THREE.Raycaster();
@@ -64,11 +66,11 @@ function onPointerDown(e: any) {
   if (e.button === 2) {
     // 右键 = 打出已选中的牌
     if (gameState.currentTurn !== MY_SEAT) {
-      toast('不是你的回合', 1200);
+      toast(ZH.toastNotYourTurn, 1200);
       return;
     }
     if (!interactionState.selected || !handState.myHand.includes(interactionState.selected)) {
-      toast('先左键选一张牌, 再右键打出', 1600);
+      toast(ZH.toastSelectFirstRight, 1600);
       return;
     }
     finalizeThrow(interactionState.selected);
@@ -139,6 +141,21 @@ function recomputeSlots() {
   for (let i = 0; i < handState.myHand.length; i++) {
     handState.handSlotPos[i] = (i - (handState.myHand.length - 1) / 2) * (CFG.tile.w + CFG.spacing.handGap);
   }
+}
+
+/**
+ * 按牌面顺序整理自家手牌 (只改数组顺序, 不重排坐标)。
+ * 「整理」按钮与开局的自动理牌共用这一份, 避免两处各写一次比较器后漂移。
+ */
+function sortMyHand(): void {
+  handState.myHand.sort((a: any, b: any) => tileSortKey(a) - tileSortKey(b));
+}
+
+/** 整理 + 重算槽位 + 重新布局, 一步到位 */
+function sortAndRelayoutHand(animated: any): void {
+  sortMyHand();
+  recomputeSlots();
+  relayoutHand(animated);
 }
 
 function relayoutHand(animated: any, except?: any) {
@@ -331,4 +348,6 @@ export {
   clearSelect,
   recomputeSlots,
   relayoutHand,
+  sortMyHand,
+  sortAndRelayoutHand,
 };

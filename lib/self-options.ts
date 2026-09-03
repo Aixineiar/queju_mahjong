@@ -10,18 +10,16 @@
 // 实现才能杜绝这类漂移。浏览器经 /lib/*.ts 路由加载
 // (见 server/static.ts 与 vite.config.mjs)。
 // ------------------------------------------------------------
-import {
-  canWin,
-  countMap,
-  tileKey,
-  tenpai,
-  type Tile,
-  type Meld as LibMeld,
-  type WaitTile,
-} from './mahjong.ts';
+import { canWin, countMap, tileKey, tenpai, type Tile, type Meld as LibMeld, type WaitTile } from './mahjong.ts';
 
-export interface CkongItem { type: string; value: number | string }
-export interface AddKongItem { type: string; value: number | string }
+export interface CkongItem {
+  type: string;
+  value: number | string;
+}
+export interface AddKongItem {
+  type: string;
+  value: number | string;
+}
 export interface TenpaiHint {
   discard: { type: string; value: number | string } | null;
   waits: WaitTile[];

@@ -4,6 +4,8 @@
 // 用相对路径而不是 '/proto/protocol.mjs': 根绝对路径在浏览器里能取到 (由
 // server/static.ts 从 public/ 提供), 但在 Node 下会被解析成文件系统根目录,
 // 导致这个模块无法被单元测试直接导入。相对路径两种环境都成立。
+import { ZH as _ZH } from './i18n/zh.ts';
+const ZH_DEFAULT_NAME = _ZH.defaultPlayerName;
 import { DIR_NAME, PHASE, MSG, tileSortKey } from '../proto/protocol.mjs';
 
 // URL 参数
@@ -23,7 +25,7 @@ export function safeDecode(raw: string | null, fallback: string): string {
     return fallback;
   }
 }
-const MY_NAME = safeDecode(params.get('name'), '玩家');
+const MY_NAME = safeDecode(params.get('name'), ZH_DEFAULT_NAME);
 
 // 调试日志统一开关 (URL ?dbg=1 或 localStorage mj_dbg=1 启用, 默认关闭)
 // 替代散落的 console.log 性能打点, 生产环境零输出

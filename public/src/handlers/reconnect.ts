@@ -22,11 +22,27 @@ import {
   alongToWorld,
   discardCell,
 } from '../constants.ts';
-import { resetBoard, createStandTile, createStandTileBack, obtainTileObj, setEmissive, highlightLastDiscard } from '../board.ts';
-import { hideLoader, toast, renderPlayers, updateDiscardBtn, showClaimBar, hideClaimBar, showWinOverlay } from '../ui.ts';
-import { layFlatTile, meldAlong } from '../animation.ts';
+import {
+  resetBoard,
+  createStandTile,
+  createStandTileBack,
+  obtainTileObj,
+  setEmissive,
+  highlightLastDiscard,
+} from '../board.ts';
+import {
+  hideLoader,
+  toast,
+  renderPlayers,
+  updateDiscardBtn,
+  showClaimBar,
+  hideClaimBar,
+  showWinOverlay,
+  updateRoundIndicator,
+} from '../ui.ts';
+import { layFlatTile, meldAlong } from '../animation/tile-anims.ts';
 import { setWallStart, setDealerMark } from '../scene.ts';
-import { ZH, phaseName } from '../i18n/zh.ts';
+import { ZH, phaseName, fmtFill } from '../i18n/zh.ts';
 import { buildWallMesh } from '../wall-ops.ts';
 import * as interaction from '../interaction.ts';
 import { yawQuat, restBody } from '../geo.ts';
@@ -41,6 +57,7 @@ import {
 function applyReconnectState(m: ServerMsg) {
   resetBoard();
   restorePhase(m);
+  updateRoundIndicator(m as any); // 圈风/局数/本场
   restoreDice(m);
   restoreMyHand(m);
   restoreOppHands(m);
@@ -51,7 +68,7 @@ function applyReconnectState(m: ServerMsg) {
   restoreUI(m);
   restoreClaimAndSelfOptions(m); // 恢复认领窗口/自摸选项
   hideLoader();
-  toast('重连成功, 状态已恢复', 2000);
+  toast(ZH.toastReconnected, 2000);
 }
 
 // 恢复最后弃牌的高亮 (箭头)
@@ -80,7 +97,7 @@ function restoreClaimAndSelfOptions(m: any) {
     const btns = buildSelfOptionButtons(so);
     const hints = tenpaiHintsSubtitle(so.tenpaiHints);
     if (btns.length) {
-      showClaimBar(btns, hints ? hints + ' · 可操作' : '可操作', 0);
+      showClaimBar(btns, hints ? hints + ZH.claimActionableSuffix : ZH.claimActionableOnly, 0);
     } else if (hints) {
       showClaimBar([{ label: ZH.claimContinue, cls: 'pass', onClick: () => hideClaimBar() }], hints, 0);
     }
@@ -259,7 +276,8 @@ function restoreUI(m: any) {
         if (networkRefs.ui.rollBtn) networkRefs.ui.rollBtn.disabled = false;
       } else {
         if (networkRefs.ui.diceCenter) networkRefs.ui.diceCenter.classList.remove('show');
-        if (networkRefs.ui.diceSub) networkRefs.ui.diceSub!.textContent = `等待 ${DIR_NAME[curSeat]} 投骰子`;
+        if (networkRefs.ui.diceSub)
+          networkRefs.ui.diceSub!.textContent = fmtFill(ZH.diceSubWaitFmt, { dir: DIR_NAME[curSeat] });
       }
     }
   } else if (m.phase === 'deal') {
@@ -275,7 +293,7 @@ function restoreUI(m: any) {
     }
     updateDiscardBtn();
     if (m.isMyTurn) {
-      toast(m.mustDiscardOnly ? '你已碰, 请出牌' : ZH.toastYourTurn, 2000);
+      toast(m.mustDiscardOnly ? ZH.toastPongDiscard : ZH.toastYourTurn, 2000);
     }
   }
   if (m.gameOver) {

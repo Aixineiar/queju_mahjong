@@ -14,16 +14,10 @@ import { sceneRefs } from '../state/scene-refs.ts';
 import { interactionState } from '../state/interaction-state.ts';
 import { networkRefs } from '../state/network-refs.ts';
 import { DIR_NAME, MSG, MY_SEAT, STAND_TILE_Y, CFG, EMISSIVE, handTrack, alongToWorld } from '../constants.ts';
-import { ZH } from '../i18n/zh.ts';
+import { ZH, fmtFill } from '../i18n/zh.ts';
 import { createStandTile, setEmissive } from '../board.ts';
-import {
-  hideClaimBar,
-  renderPlayers,
-  stopTurnCountdown,
-  armWinOverlayAutoDismiss,
-  showWinOverlay,
-} from '../ui.ts';
-import { tipOverTile } from '../animation.ts';
+import { hideClaimBar, renderPlayers, stopTurnCountdown, armWinOverlayAutoDismiss, showWinOverlay } from '../ui.ts';
+import { tipOverTile } from '../animation/tile-anims.ts';
 import { world } from '../physics.ts';
 import { send } from '../network.ts';
 import { yawQuat, restBody } from '../geo.ts';
@@ -121,18 +115,21 @@ function onWinBc(m: ServerMsg): void {
 
   // 3. 显示胡牌弹窗 (2 秒后自动关闭, 不挡视线)
   // 流局处理 (seat=-1 + draw=true) — 显示"流局"提示, 不高亮赢家; 同时展示番数明细
-  if (networkRefs.ui.winTitle) networkRefs.ui.winTitle.textContent = m.draw ? ZH.winDraw : m.selfDraw ? ZH.winSelfDraw : ZH.winTitle;
+  if (networkRefs.ui.winTitle)
+    networkRefs.ui.winTitle.textContent = m.draw ? ZH.winDraw : m.selfDraw ? ZH.winSelfDraw : ZH.winTitle;
   if (networkRefs.ui.winInfo) {
     if (m.draw) {
       networkRefs.ui.winInfo.textContent = ZH.winInfoDraw;
     } else {
-      const who = m.seat === MY_SEAT ? '你' : DIR_NAME[m.seat];
+      const who = m.seat === MY_SEAT ? ZH.winYou : DIR_NAME[m.seat];
       let info =
-        `${who} 胡牌` +
-        (m.fromSeat !== undefined && m.fromSeat >= 0 && !m.selfDraw ? `（${DIR_NAME[m.fromSeat]} 点炮）` : '');
+        fmtFill(ZH.winWhoFmt, { who }) +
+        (m.fromSeat !== undefined && m.fromSeat >= 0 && !m.selfDraw
+          ? fmtFill(ZH.winPointFmt, { dir: DIR_NAME[m.fromSeat] })
+          : '');
       // 算番异常时服务端带 scoreError=true, 客户端显式提示「按基准 1 番计」
       if ((m as any).scoreError) {
-        info += '\n[结算异常: 算番失败, 已按基准 1 番计]';
+        info += '\n' + ZH.winScoreError;
       } else if (m.score && m.score.breakdown && m.score.breakdown.length > 0) {
         const fanText = `${m.score.fan ?? 0} 番: ${m.score.breakdown.map((b: ScoreBreakdown) => `${b.name}(${b.fan})`).join('、')}`;
         info += '\n' + fanText;
@@ -153,19 +150,36 @@ function onWinBc(m: ServerMsg): void {
   armWinOverlayAutoDismiss(showRestartFloat);
 }
 
+const RESTART_CONFIRM_WINDOW_MS = 3000;
+
 function showRestartFloat(): void {
-  const restartFloat = document.getElementById('restartFloat');
+  const restartFloat = networkRefs.ui.restartFloat;
   if (restartFloat) {
     restartFloat.classList.add('show');
-    const btn = document.getElementById('restartFloatBtn') as HTMLButtonElement | null;
-    const info = document.getElementById('restartFloatInfo');
+    const btn = networkRefs.ui.restartFloatBtn ?? null;
+    const info = networkRefs.ui.restartFloatInfo;
     if (btn) {
       btn.disabled = false;
       btn.textContent = ZH.btnRestart;
+      // 二次确认: 首次点击只进入确认态 (3s 内再点才真正准备),
+      // 防结算弹窗关闭瞬间误触。出牌是高频操作不加确认, 此处是低频入口。
+      let armed = false;
+      let armTimer: ReturnType<typeof setTimeout> | null = null;
       btn.onclick = () => {
-        send({ type: MSG.RESTART });
-        btn.disabled = true;
-        btn.textContent = ZH.btnReady;
+        if (armed) {
+          if (armTimer) clearTimeout(armTimer);
+          armed = false;
+          send({ type: MSG.RESTART });
+          btn.disabled = true;
+          btn.textContent = ZH.btnReady;
+          return;
+        }
+        armed = true;
+        btn.textContent = ZH.btnRestartConfirm;
+        armTimer = setTimeout(() => {
+          armed = false;
+          if (!btn.disabled) btn.textContent = ZH.btnRestart;
+        }, RESTART_CONFIRM_WINDOW_MS);
       };
     }
     if (info) info.textContent = ZH.restartInfo;
@@ -175,13 +189,13 @@ function showRestartFloat(): void {
 function onRestartProgress(m: ServerMsg): void {
   const readyCount = m.ready.length;
   const total = m.total;
-  const info = document.getElementById('restartFloatInfo');
+  const info = networkRefs.ui.restartFloatInfo;
   if (info) {
-    info.textContent = `已准备 ${readyCount}/${total}`;
+    info.textContent = `${ZH.restartProgressPrefix} ${readyCount}/${total}`;
   }
   // 如果自己也准备了, 禁用按钮
   if (m.ready.includes(MY_SEAT)) {
-    const btn = document.getElementById('restartFloatBtn') as HTMLButtonElement | null;
+    const btn = networkRefs.ui.restartFloatBtn ?? null;
     if (btn) {
       btn.disabled = true;
       btn.textContent = ZH.btnReady;
@@ -189,7 +203,7 @@ function onRestartProgress(m: ServerMsg): void {
   }
   // 全员准备后隐藏浮动按钮
   if (readyCount >= total) {
-    const restartFloat = document.getElementById('restartFloat');
+    const restartFloat = networkRefs.ui.restartFloat;
     if (restartFloat) restartFloat.classList.remove('show');
   }
 }

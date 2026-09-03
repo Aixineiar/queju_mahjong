@@ -2,7 +2,7 @@
 // ui.ts — DOM UI (toast / showError / renderPlayers / claimBar / loader)
 // ============================================================
 import { DIR_NAME, PHASE, CFG, TURN_TIMEOUT_MS } from './constants.ts';
-import { ZH, phaseName } from './i18n/zh.ts';
+import { ZH, phaseName, roundMetaText } from './i18n/zh.ts';
 import { gameState } from './state/game-state.ts';
 import { handState, myTotalTiles } from './state/hand-state.ts';
 import { interactionState } from './state/interaction-state.ts';
@@ -49,7 +49,7 @@ function handleServerError(msg: any) {
   const severe = /没有这张牌|内部错误|即将关闭|非法 JSON|缺少 type/;
   const fatal = /游戏已开始|座位已被占用/;
   if (fatal.test(msg)) {
-    showError('无法加入', msg);
+    showError(ZH.errCannotJoin, msg);
     setTimeout(() => (location.href = 'index.html'), 2000);
     return;
   }
@@ -114,6 +114,16 @@ function renderPlayers() {
 
     playersEl.appendChild(row);
   }
+}
+
+// ============ 圈风/局数/本场 指示器 ============
+// 数据源: 服务端 PHASE 消息与 RECONNECT_STATE 附带的 roundWind/handNumber/honba
+// (lib/game-core.ts roundMeta())。骰子阶段即知局数, DEAL 后知本场归属。
+function updateRoundIndicator(m: { roundWind?: string; handNumber?: number; honba?: number }) {
+  const el = networkRefs.ui.roundText;
+  if (!el) return;
+  if (typeof m.roundWind !== 'string' || typeof m.handNumber !== 'number') return;
+  el.textContent = roundMetaText(m.roundWind, m.handNumber, m.honba ?? 0);
 }
 
 function setPhaseUI(p: any) {
@@ -259,9 +269,9 @@ let countdownTimer: any = null;
 const COUNTDOWN_LOW_MS = 10 * 1000; // 最后 10s 转警示色脉动
 
 function startTurnCountdown() {
-  const wrap = document.getElementById('countdownWrap');
-  const text = document.getElementById('countdownText');
-  const bar = document.getElementById('countdownBar');
+  const wrap = networkRefs.ui.countdownWrap;
+  const text = networkRefs.ui.countdownText;
+  const bar = networkRefs.ui.countdownBar;
   if (!wrap || !text || !bar) return;
   stopTurnCountdown();
   const deadline = Date.now() + TURN_TIMEOUT_MS;
@@ -285,7 +295,7 @@ function stopTurnCountdown() {
     clearInterval(countdownTimer);
     countdownTimer = null;
   }
-  const wrap = document.getElementById('countdownWrap');
+  const wrap = networkRefs.ui.countdownWrap;
   if (wrap) {
     wrap.classList.remove('show', 'low');
     wrap.setAttribute('aria-hidden', 'true');
@@ -304,11 +314,17 @@ function hideLoader() {
 // ============ 设置: 自动理牌 / 速度 ============
 // 自动理牌: 默认开, localStorage 'mj_autosort' !== '0' 时启用
 export function autoSortEnabled(): boolean {
-  try { return localStorage.getItem('mj_autosort') !== '0'; } catch { return true; }
+  try {
+    return localStorage.getItem('mj_autosort') !== '0';
+  } catch {
+    return true;
+  }
 }
 export function toggleAutoSort(): boolean {
   const next = autoSortEnabled() ? '0' : '1';
-  try { localStorage.setItem('mj_autosort', next); } catch {}
+  try {
+    localStorage.setItem('mj_autosort', next);
+  } catch {}
   return autoSortEnabled();
 }
 // 动画速度: 1x 或 2x (倍率), localStorage 'mj_speed' 默认 '1'
@@ -317,7 +333,11 @@ export function toggleAutoSort(): boolean {
 const _BASE_ANIM: Record<string, number> = {} as any;
 let _baseAnimCaptured = false;
 export function currentSpeed(): 1 | 2 {
-  try { return (localStorage.getItem('mj_speed') === '2' ? 2 : 1) as 1 | 2; } catch { return 1; }
+  try {
+    return (localStorage.getItem('mj_speed') === '2' ? 2 : 1) as 1 | 2;
+  } catch {
+    return 1;
+  }
 }
 export function applySpeed(mult: 1 | 2): void {
   if (!_baseAnimCaptured) {
@@ -333,6 +353,7 @@ export function applySpeed(mult: 1 | 2): void {
 
 export {
   toast,
+  updateRoundIndicator,
   showError,
   handleServerError,
   renderPlayers,

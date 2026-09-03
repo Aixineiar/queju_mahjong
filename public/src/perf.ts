@@ -93,6 +93,7 @@ const perf: PerfState = {
 declare global {
   interface Window {
     __animCount?: number;
+    __schedCount?: number;
     __dirtyCount?: number;
     perf?: {
       summary: () => void;
@@ -196,27 +197,21 @@ function _flushSec(): void {
 // ============ HUD 浮层 ============
 function _buildHud(): void {
   if (perf._hud) return;
+  // 样式在 theme/perf.css (.perf-hud 系列), 引用 tokens.css 的层级/字号 token;
+  // 此前 26 处内联 style 自成调色板, 已收敛 (阈值色 --perf-ok/warn/bad)
   const hud = document.createElement('div');
   hud.id = 'perf-hud';
-  hud.style.cssText = `
-    position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
-    z-index: 9999; background: rgba(0,0,0,.85); color: #0f0;
-    font-family: 'Sarasa Mono SC', 'Consolas', monospace; font-size: 11px;
-    line-height: 1.5; padding: 8px 12px; border: 1px solid #0f0;
-    border-radius: 6px; pointer-events: auto; user-select: none;
-    cursor: move; min-width: 320px; backdrop-filter: blur(4px);
-    box-shadow: 0 4px 16px rgba(0,0,0,.5);
-  `;
+  hud.className = 'perf-hud';
   hud.innerHTML = `
-    <div id="perf-head" style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #0f04;padding-bottom:4px;margin-bottom:6px;cursor:pointer">
-      <b style="color:#0f0">PERF MONITOR</b>
-      <span id="perf-fold" style="color:#888;font-size:10px">[双击折叠]</span>
+    <div id="perf-head" class="perf-hud-head">
+      <b class="perf-hud-title">PERF MONITOR</b>
+      <span id="perf-fold" class="perf-hud-fold">[双击折叠]</span>
     </div>
     <div id="perf-body">
       <div id="perf-summary"></div>
-      <div id="perf-bars" style="margin-top:6px"></div>
-      <div id="perf-mem" style="margin-top:6px;color:#888;font-size:10px"></div>
-      <div id="perf-slow" style="margin-top:6px;color:#f80;font-size:10px;max-height:80px;overflow:auto"></div>
+      <div id="perf-bars"></div>
+      <div id="perf-mem" class="perf-mem"></div>
+      <div id="perf-slow" class="perf-slow"></div>
     </div>
   `;
   document.body.appendChild(hud);
@@ -269,13 +264,14 @@ function _updateHud(entry: HistoryEntry): void {
   if (!hud) return;
 
   // summary
-  const fpsColor = entry.fpsEma >= 55 ? '#0f0' : entry.fpsEma >= 40 ? '#ff0' : '#f44';
-  const maxColor = entry.maxFrame <= 20 ? '#0f0' : entry.maxFrame <= 40 ? '#ff0' : '#f44';
+  const fpsColor = entry.fpsEma >= 55 ? 'var(--perf-ok)' : entry.fpsEma >= 40 ? 'var(--perf-warn)' : 'var(--perf-bad)';
+  const maxColor =
+    entry.maxFrame <= 20 ? 'var(--perf-ok)' : entry.maxFrame <= 40 ? 'var(--perf-warn)' : 'var(--perf-bad)';
   (hud.querySelector('#perf-summary') as HTMLElement).innerHTML = `
     <span style="color:${fpsColor}"><b>FPS: ${entry.fpsEma}</b></span>
-    <span style="color:#888;margin-left:12px">raw: ${entry.fps}</span>
-    <span style="color:${maxColor};margin-left:12px">max: ${entry.maxFrame.toFixed(1)}ms</span>
-    <span style="color:#888;margin-left:12px">frames: ${entry.frames}</span>
+    <span class="perf-muted">raw: ${entry.fps}</span>
+    <span style="color:${maxColor}">max: ${entry.maxFrame.toFixed(1)}ms</span>
+    <span class="perf-muted">frames: ${entry.frames}</span>
   `;
 
   // bars: 各阶段平均耗时
@@ -284,17 +280,17 @@ function _updateHud(entry: HistoryEntry): void {
   const barsHtml = sorted
     .map(([k, v]) => {
       const pct = (v / maxMs) * 100;
-      const color = v > 10 ? '#f44' : v > 5 ? '#ff0' : '#0f0';
-      return `<div style="display:flex;align-items:center;gap:6px;margin:1px 0">
-        <span style="color:#888;width:60px">${k}</span>
-        <div style="flex:1;background:#222;height:10px;border-radius:2px;overflow:hidden">
+      const color = v > 10 ? 'var(--perf-bad)' : v > 5 ? 'var(--perf-warn)' : 'var(--perf-ok)';
+      return `<div class="perf-row">
+        <span class="perf-row-label">${k}</span>
+        <div class="perf-bar-track">
           <div style="width:${pct}%;height:100%;background:${color}"></div>
         </div>
-        <span style="color:${color};width:50px;text-align:right">${v.toFixed(2)}ms</span>
+        <span class="perf-row-value" style="color:${color}">${v.toFixed(2)}ms</span>
       </div>`;
     })
     .join('');
-  (hud.querySelector('#perf-bars') as HTMLElement).innerHTML = barsHtml || '<div style="color:#888">无分段数据</div>';
+  (hud.querySelector('#perf-bars') as HTMLElement).innerHTML = barsHtml || '<div class="perf-mem">无分段数据</div>';
 
   // 内存 (Chrome only)
   const perfMem = (
@@ -305,7 +301,8 @@ function _updateHud(entry: HistoryEntry): void {
     const used = (m.usedJSHeapSize / 1024 / 1024).toFixed(1);
     const total = (m.totalJSHeapSize / 1024 / 1024).toFixed(1);
     const limit = (m.jsHeapSizeLimit / 1024 / 1024).toFixed(0);
-    const memColor = parseFloat(used) > 100 ? '#f44' : parseFloat(used) > 50 ? '#ff0' : '#888';
+    const memColor =
+      parseFloat(used) > 100 ? 'var(--perf-bad)' : parseFloat(used) > 50 ? 'var(--perf-warn)' : 'var(--fg-dim)';
     (hud.querySelector('#perf-mem') as HTMLElement).innerHTML = `
       <span style="color:${memColor}">mem: ${used}MB / ${total}MB (limit ${limit}MB)</span>
     `;

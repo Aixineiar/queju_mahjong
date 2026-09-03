@@ -10,7 +10,7 @@ import type { ServerMsg } from './index.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { networkRefs } from '../state/network-refs.ts';
 import { DIR_NAME, PHASE, MY_SEAT, handTrack, seatTotal, slotAlong } from '../constants.ts';
-import { ZH } from '../i18n/zh.ts';
+import { ZH, fmtFill } from '../i18n/zh.ts';
 import {
   createStandTile,
   createStandTileBack,
@@ -19,14 +19,34 @@ import {
   forceCompleteResetAnim,
   highlightLastDiscard,
 } from '../board.ts';
-import { toast, setPhaseUI, updateDiscardBtn, hideClaimBar, renderPlayers, startTurnCountdown, stopTurnCountdown, hideWinOverlay } from '../ui.ts';
-import { popWallTile, popWallTileJumpDeal, showDiceResult, startJumpDeal, setWallStart, setDealerMark } from '../scene.ts';
-import { flyTileTo } from '../animation.ts';
+import {
+  toast,
+  setPhaseUI,
+  updateRoundIndicator,
+  updateDiscardBtn,
+  hideClaimBar,
+  renderPlayers,
+  startTurnCountdown,
+  stopTurnCountdown,
+  hideWinOverlay,
+  autoSortEnabled,
+} from '../ui.ts';
+import {
+  popWallTile,
+  popWallTileJumpDeal,
+  showDiceResult,
+  startJumpDeal,
+  setWallStart,
+  setDealerMark,
+} from '../scene.ts';
+import { flyTileTo } from '../animation/tile-anims.ts';
 import { world } from '../physics.ts';
 import * as interaction from '../interaction.ts';
 
 function onPhase(m: ServerMsg) {
   setPhaseUI(m.phase);
+  // 圈风/局数/本场 (DICE/DEAL/PLAY 阶段的服务器消息附带; WAITING 无附带, 保留上次显示)
+  if ((m as any).roundWind) updateRoundIndicator(m as any);
   // 牌墙余量同步显示 (PHASE.DICE/DEAL/PLAY 各阶段刷新, PLAY 时由 TURN_CHANGE 推送)
   if (networkRefs.ui.wallCount) {
     networkRefs.ui.wallCount.textContent =
@@ -34,7 +54,7 @@ function onPhase(m: ServerMsg) {
         ? String((m as any).wallRemaining)
         : m.phase === PHASE.WAITING || m.phase === PHASE.DICE
           ? '—'
-          : (networkRefs.ui.wallCount.textContent || '—');
+          : networkRefs.ui.wallCount.textContent || '—';
   }
   if (m.phase === PHASE.DICE) {
     const willAnimate = gameState.gameEnded;
@@ -49,7 +69,7 @@ function onPhase(m: ServerMsg) {
         _showDiceTurnUIForMe();
       }
     });
-    toast(willAnimate ? '重新整理牌墙...' : '骰子阶段开始');
+    toast(willAnimate ? ZH.toastWallReshuffle : ZH.toastWallResetStart);
   } else if (m.phase === PHASE.DEAL) {
     gameState.dealerSeat = m.dealer;
     gameState.myDealer = m.dealer === MY_SEAT;
@@ -174,6 +194,12 @@ function onDealEnd(_m?: ServerMsg) {
   if (networkRefs.ui.dealCenter) networkRefs.ui.dealCenter.classList.remove('show');
   updateDiscardBtn();
   setTimeout(() => {
+    // 开局自动理牌。发牌是按 handIdx (发牌顺序) 落位的, 与牌面顺序无关,
+    // 所以发完必然是乱序的。此前自动理牌只在摸牌路径 (onDrawBc) 生效,
+    // 开局这一下没覆盖到, 玩家必须手动点一次「整理」才排好。
+    if (autoSortEnabled()) {
+      interaction.sortMyHand();
+    }
     interaction.recomputeSlots();
     interaction.relayoutHand(false);
     for (const seat of [0, 1, 2, 3]) relayoutOpp(seat);
@@ -207,7 +233,7 @@ function showDiceResultText(values: any, seat: any, sum: any) {
   gameState.playerInfo[seat].dice = values;
   renderPlayers();
   if (seat === MY_SEAT) {
-    toast(`你投了 ${sum} 点 (${values[0]}+${values[1]})`, 2200);
+    toast(fmtFill(ZH.toastDiceRolledFmt, { sum, a: values[0], b: values[1] }), 2200);
   }
 }
 
