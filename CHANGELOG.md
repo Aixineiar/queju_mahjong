@@ -2,6 +2,13 @@
 
 本文件记录雀局 · 联机麻将的发布版本。版本号以根目录 `package.json` 为准，运行时的 `/health` 版本来自 `server.ts` 的 `SERVER_VERSION`。
 
+## [2.4.2] — 2026-12-17
+
+CI 工作流修复版本；无应用代码改动。
+
+- 修复 Performance baseline 步骤中未加引号的性能测试 URL：URL 内的 `&` 被 bash 解释为命令分隔符，导致 `200: command not found` 并让 CI 失败；现在 URL 整体加单引号，帧数参数 `200` 可正常传入 `perf-bench.ts`。
+- 2.4.1 已修复的 `npm audit --audit-level=moderate`（0 vulnerabilities）、许可证检查、依赖升级与测试结果不受影响。
+
 ## [2.4.1] — 2026-12-17
 
 安全依赖与开发者工具链修复版本；无应用功能改动。

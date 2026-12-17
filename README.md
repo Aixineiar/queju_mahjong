@@ -7,7 +7,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0%20strict-blue.svg)](./tsconfig.json)
 [![CI](https://github.com/Aixineiar/queju_mahjong/actions/workflows/ci.yml/badge.svg)](https://github.com/Aixineiar/queju_mahjong/actions/workflows/ci.yml)
 
-**当前版本：v2.4.1** · [更新日志](./CHANGELOG.md)
+**当前版本：v2.4.2** · [更新日志](./CHANGELOG.md)
 
 ## 界面预览
 

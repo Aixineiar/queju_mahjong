@@ -108,7 +108,7 @@ jobs:
           SERVER_PID=$!
           sleep 2
           # 性能基线, 失败即阻塞 CI
-          node scripts/perf-bench.ts http://localhost:18080/game.html?seat=0&name=PerfTest 200
+          node scripts/perf-bench.ts 'http://localhost:18080/game.html?seat=0&name=PerfTest' 200
           kill $SERVER_PID 2>/dev/null || true
 
       - name: Visual regression test
