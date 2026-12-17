@@ -33,7 +33,7 @@ export async function findChrome() {
   if (explicit && fs.existsSync(explicit)) return explicit;
   try {
     const puppeteer = (await import('puppeteer')).default;
-    const p = puppeteer.executablePath();
+    const p = await puppeteer.executablePath();
     if (p && fs.existsSync(p)) return p;
   } catch {
     /* 未安装自带浏览器 */

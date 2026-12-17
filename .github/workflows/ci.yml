@@ -48,12 +48,7 @@ jobs:
         continue-on-error: false
 
       - name: License compliance check
-        run: |
-          npx license-checker --production --failOn "GPL;GPL-2.0;GPL-3.0;AGPL-1.0;AGPL-3.0;Unlicense;WTFPL" || {
-            echo "❌ 检测到不兼容许可证"
-            exit 1
-          }
-          echo "✅ 许可证合规"
+        run: npm run license:check
 
       - name: Unit tests
         run: npm test

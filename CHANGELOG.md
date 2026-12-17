@@ -2,6 +2,24 @@
 
 本文件记录雀局 · 联机麻将的发布版本。版本号以根目录 `package.json` 为准，运行时的 `/health` 版本来自 `server.ts` 的 `SERVER_VERSION`。
 
+## [2.4.1] — 2026-12-17
+
+安全依赖与开发者工具链修复版本；无应用功能改动。
+
+### 安全与依赖
+
+- 升级 `ws` 到 `~8.23.3`，修复 8.0.0–8.22.2 的内存耗尽 DoS 公告。
+- 升级 `vite` 到 `~6.4.6`，修复 6.4.5 及以下的多项 critical 公告。
+- 升级仅用于开发/自动化的 `puppeteer` 到 `~26.3.0`（23→26）、`c8` 到 `~12.0.0`（10→12）、`typescript-eslint` 到 `~8.76.0`（8.61→8.76）；`npm audit fix` 同步更新其余兼容的传递依赖。
+- 通过定向 `overrides` 固定 `test-exclude` 使用的 `glob@15.0.5` 与 `minimatch@11.0.13`，修复 c8 依赖链的中危公告。
+- `npm audit --audit-level=moderate` 的结果由 33 个漏洞（14 moderate / 17 high / 2 critical）降为 **0**。
+
+### CI 与工具链
+
+- 移除停止维护的 `license-checker`（其旧依赖链带无法修复的中危漏洞）；新增无第三方依赖的 `scripts/check-licenses.mjs` 检查 `package-lock.json` 的生产依赖许可证，CI 改用 `npm run license:check`，继续阻断 GPL / AGPL / Unlicense / WTFPL。
+- 依赖安全审计仍为阻断门禁 `npm audit --audit-level=moderate`，未放宽等级。
+- 升级后 `typecheck` / `lint` / `format:check` / `test:cov` / `build` 通过；`npm test` 270 pass；`npm run test:all` 全绿。
+
 ## [2.4.0] — 2026-12-17
 
 ### 新增
