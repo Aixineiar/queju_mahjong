@@ -27,7 +27,13 @@ async function main() {
     browser = await puppeteer.launch({
       executablePath: chrome,
       headless: true as any,
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader'],
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+      ],
     });
   } catch (e: any) {
     console.error('Puppeteer 启动失败 (依赖已安装但浏览器不可用?)');
@@ -68,7 +74,7 @@ async function main() {
     };
   });
 
-  console.log(`[perf-bench] 加载 ${URL}`);
+  console.log(`[perf-bench] 加载 ${GAME_URL}`);
   await page.goto(GAME_URL, { waitUntil: 'networkidle2', timeout: 30000 });
 
   console.log(`[perf-bench] 等待 ${FRAMES} 帧采样...`);
@@ -95,7 +101,7 @@ async function main() {
   const verySlowFrames = times.filter((t: any) => t > 100).length; // >100ms = 严重卡顿
 
   const result = {
-    url: URL,
+    url: GAME_URL,
     frames: times.length,
     timestamp: new Date().toISOString(),
     frameTime: {
@@ -122,7 +128,7 @@ async function main() {
   console.log('\n============================================================');
   console.log('  性能基线测试结果');
   console.log('============================================================');
-  console.log(`  URL:        ${URL}`);
+  console.log(`  URL:        ${GAME_URL}`);
   console.log(`  帧数:       ${result.frames}`);
   console.log(`  平均帧时:   ${result.frameTime.avg}ms`);
   console.log(`  P50 帧时:   ${result.frameTime.p50}ms`);

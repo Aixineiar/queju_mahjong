@@ -49,7 +49,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT: number = parseInt(process.env.PORT || '8080', 10);
-const SERVER_VERSION = '2.4.2';
+const SERVER_VERSION = '2.4.3';
 
 // ---------------- 静态文件服务 ----------------
 const PUBLIC_DIR = path.join(__dirname, 'public');

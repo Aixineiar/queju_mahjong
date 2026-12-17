@@ -1,6 +1,6 @@
 {
   "name": "queju-mahjong-online",
-  "version": "2.4.2",
+  "version": "2.4.3",
   "description": "四人局域网联机 3D 麻将游戏 (服务器权威 + Three.js)",
   "type": "module",
   "main": "server.ts",

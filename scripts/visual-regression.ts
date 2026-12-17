@@ -45,7 +45,13 @@ async function runVisualRegression(): Promise<void> {
   const browser = await puppeteer.launch({
     executablePath: chrome,
     headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader'],
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--use-gl=angle',
+      '--use-angle=swiftshader',
+      '--enable-unsafe-swiftshader',
+    ],
   });
 
   const results: Array<{ scenario: string; status: 'pass' | 'fail' | 'baseline'; diffPct?: number }> = [];

@@ -2,6 +2,14 @@
 
 本文件记录雀局 · 联机麻将的发布版本。版本号以根目录 `package.json` 为准，运行时的 `/health` 版本来自 `server.ts` 的 `SERVER_VERSION`。
 
+## [2.4.3] — 2026-12-17
+
+CI 性能/视觉测试工具修复版本；无应用代码改动与阈值变化。
+
+- `scripts/perf-bench.ts` 与 `scripts/visual-regression.ts` 的 Chromium 启动参数对齐同仓截图工具：`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`，适配 CI Chrome 160 的软件 WebGL，修复性能基准采集到 0 帧（rAF 未运行）的问题。
+- 修复 `perf-bench.ts` 把 Node 全局 `URL` 类误当成本地 `GAME_URL` 的日志/结果字段，改为输出实际测试 URL。
+- 未更改性能阈值、`npm audit` 门禁、许可证门禁或应用功能。
+
 ## [2.4.2] — 2026-12-17
 
 CI 工作流修复版本；无应用代码改动。
