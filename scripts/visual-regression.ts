@@ -17,6 +17,7 @@ import puppeteer from 'puppeteer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { requireChromeOrSkip } from './_chrome.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.TEST_PORT || process.env.PORT || '18081';
@@ -34,12 +35,15 @@ const SCENARIOS = [
 ];
 
 async function runVisualRegression(): Promise<void> {
+  // 没有 Chrome 时清晰跳过 (退出码 0); CI 设 REQUIRE_CHROME=1 则失败
+  const chrome = await requireChromeOrSkip({ requireChrome: process.env.REQUIRE_CHROME === '1' });
   // 创建截图目录
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
   fs.mkdirSync(BASELINE_DIR, { recursive: true });
 
   console.log('[visual-regression] 启动 Puppeteer...');
   const browser = await puppeteer.launch({
+    executablePath: chrome,
     headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader'],
   });

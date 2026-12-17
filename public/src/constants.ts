@@ -4,14 +4,28 @@
 // 用相对路径而不是 '/proto/protocol.mjs': 根绝对路径在浏览器里能取到 (由
 // server/static.ts 从 public/ 提供), 但在 Node 下会被解析成文件系统根目录,
 // 导致这个模块无法被单元测试直接导入。相对路径两种环境都成立。
-import { ZH as _ZH } from './i18n/zh.ts';
-const ZH_DEFAULT_NAME = _ZH.defaultPlayerName;
+import { T } from './i18n/index.ts';
+// 默认玩家名的兜底值: 页面加载时按当前 locale 取一次 (切语言会整页 reload)
+const DEFAULT_PLAYER_NAME = T.defaultPlayerName;
 import { DIR_NAME, PHASE, MSG, tileSortKey } from '../proto/protocol.mjs';
 
 // URL 参数
 // 同样做环境守卫: Node / SSR 下没有 location, 不能让模块导入直接抛 ReferenceError
 const params = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
 const MY_SEAT = parseInt(params.get('seat') ?? '-1', 10);
+
+// 房间码 (多房间支持): URL ?room= 携带, WS 连接与 JOIN 路由到对应房间。
+// 规范化规则与服务端 normalizeRoomCode (server/rooms.ts) 一致:
+// 大写字母数字, 最长 8 位; 空串 = 默认房间。
+// 本函数是浏览器端唯一实现 (lobby 页与本文件共用), 不要再内联第四份。
+export function normalizeRoom(raw: unknown): string {
+  return (typeof raw === 'string' ? raw : '')
+    .trim()
+    .toUpperCase()
+    .slice(0, 8)
+    .replace(/[^A-Z0-9]/g, '');
+}
+const ROOM_CODE = normalizeRoom(params.get('room'));
 
 // 安全解码: 畸形 percent-encoding (如 ?name=%E4%B) 会让 decodeURIComponent 抛
 // URIError。调用点在模块顶层, 一旦抛出整个模块导入失败 —— 页面直接白屏,
@@ -25,7 +39,17 @@ export function safeDecode(raw: string | null, fallback: string): string {
     return fallback;
   }
 }
-const MY_NAME = safeDecode(params.get('name'), ZH_DEFAULT_NAME);
+const MY_NAME = safeDecode(params.get('name'), DEFAULT_PLAYER_NAME);
+/** 单机模式 (与 3 位 AI 对局): UI 用 AI 标签区分非本家座位 */
+const SINGLE_MODE = params.get('mode') === 'single';
+
+// WebSocket 主机: Vite dev (5173) 直连 8080 游戏服务, 其余用同源。
+// 全前端唯一判定来源 (network.ts 与 lobby 页共用, 勿再各写一份)。
+export const WS_HOST: string = (() => {
+  if (typeof location === 'undefined') return '';
+  const isViteDev = typeof import.meta !== 'undefined' && !!(import.meta as any).env?.DEV;
+  return isViteDev ? `${location.hostname}:8080` : location.host;
+})();
 
 // 调试日志统一开关 (URL ?dbg=1 或 localStorage mj_dbg=1 启用, 默认关闭)
 // 替代散落的 console.log 性能打点, 生产环境零输出
@@ -171,7 +195,11 @@ const SEAT_DISCARD_ZONE: SeatDiscardZone[] = [
   { axis: 'z', near: -3.8, far: -7.4, minX: -4, maxX: 4, minZ: -7.4, maxZ: -3.8 },
   { axis: 'x', near: 3.8, far: 7.4, minX: 3.8, maxX: 7.4, minZ: -4, maxZ: 4 },
 ];
-const SEAT_PIVOT_ROT = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+// 相机初始方位角 (deg, setCam 约定): 0°=+x(东) 90°=+z(南) 180°=-x(西) 270°=-z(北)。
+// 座位即罗盘方位 (0南 1西 2北 3东): 进游戏时相机摆在自家方位的正后方, 正对牌桌 —
+// 我是北 → 一进去视角就在正北方。配套: seatPivot 不再按座位旋转 (scene.ts),
+// 桌面方位字/手牌轨道保持世界罗盘朝向。
+const SEAT_CAM_AZIMUTH = [90, 180, 270, 0];
 const SEAT_LEFT_SIGN = [-1, -1, 1, 1];
 
 function handTrack(seat: number) {
@@ -183,8 +211,9 @@ function meldTrack(seat: number) {
 function discardZone(seat: number) {
   return SEAT_DISCARD_ZONE[seat];
 }
-function pivotRotYForSeat(seat: number) {
-  return SEAT_PIVOT_ROT[seat];
+/** 相机初始方位角 (deg): 座位即罗盘方位, 相机摆自家方位正后方 */
+function camAzimuthForSeat(seat: number) {
+  return SEAT_CAM_AZIMUTH[seat] ?? 90;
 }
 function leftSign(seat: number) {
   return SEAT_LEFT_SIGN[seat];
@@ -250,6 +279,8 @@ export {
   tileSortKey,
   MY_SEAT,
   MY_NAME,
+  ROOM_CODE,
+  SINGLE_MODE,
   CFG,
   GROUND_Y,
   HALF_W,
@@ -269,12 +300,11 @@ export {
   DRAG_THRESH,
   SEAT_TRACK,
   SEAT_DISCARD_ZONE,
-  SEAT_PIVOT_ROT,
   SEAT_LEFT_SIGN,
   handTrack,
   meldTrack,
   discardZone,
-  pivotRotYForSeat,
+  camAzimuthForSeat,
   leftSign,
   alongToWorld,
   discardCell,

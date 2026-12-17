@@ -1,6 +1,6 @@
 {
   "name": "queju-mahjong-online",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "四人局域网联机 3D 麻将游戏 (服务器权威 + Three.js)",
   "type": "module",
   "main": "server.ts",
@@ -25,14 +25,16 @@
     "test:cov": "c8 --check-coverage --lines 50 --functions 45 --branches 50 --statements 50 node --test test/*.test.ts",
     "test:coverage": "c8 node --test test/*.test.ts",
     "test:coverage:html": "c8 --reporter=html --reporter=text node --test test/*.test.ts",
-    "test:e2e": "NODE_ENV=test node scripts/e2e-accelerated.ts",
-    "test:e2e:fast": "NODE_ENV=test node scripts/e2e-accelerated.ts",
-    "test:e2e:fast:server": "NODE_ENV=test PORT=18080 node server.ts",
+    "test:e2e": "cross-env NODE_ENV=test node scripts/e2e-accelerated.ts",
+    "test:e2e:fast": "cross-env NODE_ENV=test node scripts/e2e-accelerated.ts",
+    "test:e2e:fast:server": "cross-env NODE_ENV=test PORT=18080 node server.ts",
     "test:multi-round": "node scripts/test-multi-round.ts",
     "test:engine-smoke": "node --import ./scripts/_lib-resolver.mjs scripts/engine-smoke.ts",
     "test:anomaly": "node scripts/_anomaly_tests.ts",
-    "test:perf": "NODE_ENV=test node scripts/perf-bench.ts",
-    "test:visual": "NODE_ENV=test node scripts/visual-regression.ts",
+    "test:perf": "cross-env NODE_ENV=test node scripts/perf-bench.ts",
+    "test:visual": "cross-env NODE_ENV=test node scripts/visual-regression.ts",
+    "test:mobile": "node scripts/mobile-smoke.mjs",
+    "test:all": "node scripts/test-all.mjs",
     "test:regression": "bash scripts/regression-test.sh",
     "audit": "npm audit --audit-level=moderate",
     "audit:fix": "npm audit fix",
@@ -42,11 +44,10 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "husky || true",
-    "syntax-check": "node --check server.ts && for f in public/proto/*.mjs test/*.ts scripts/*.ts; do node --check \"$f\" || exit 1; done && tsc --noEmit"
+    "syntax-check": "node scripts/syntax-check.mjs && tsc --noEmit"
   },
   "dependencies": {
     "esbuild": "~0.28.1",
-    "three": "~0.180.0",
     "ws": "~8.21.0"
   },
   "devDependencies": {
@@ -61,12 +62,13 @@
     "lint-staged": "~17.0.8",
     "prettier": "~3.8.4",
     "puppeteer": "~23.0.0",
+    "three": "~0.180.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "~8.61.1",
     "vite": "~6.4.3"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "lint-staged": {
     "*.{ts,mjs,js}": [
@@ -82,12 +84,16 @@
     "include": [
       "lib/**/*.ts",
       "server/**/*.ts",
-      "server.ts"
+      "server.ts",
+      "public/src/constants.ts",
+      "public/src/claim-text.ts",
+      "public/src/wall-positions.ts",
+      "public/src/scene/wall-view.ts",
+      "public/src/i18n/**/*.ts"
     ],
     "exclude": [
       "test/**",
       "scripts/**",
-      "vendor/**",
       "node_modules/**",
       "public/**",
       "dist/**"

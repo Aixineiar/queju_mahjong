@@ -36,4 +36,7 @@ export const EV = {
   BOARD_RESET: 'board:reset',
   // board → interaction: 出牌完成, 需要清除选中
   DISCARD_DONE: 'discard:done',
+  // ui → main: 服务端报错暗示本地与权威状态可能失步 (弃牌被拒/内部错误),
+  // main.ts 订阅后发送 MSG.SYNC 请求重发 RECONNECT_STATE
+  RESYNC_REQUEST: 'resync:request',
 } as const;

@@ -7,9 +7,10 @@ import { handState } from './state/hand-state.ts';
 import { interactionState } from './state/interaction-state.ts';
 import { networkRefs } from './state/network-refs.ts';
 import { sceneRefs } from './state/scene-refs.ts';
-import { MY_SEAT, MY_NAME, MSG, DBG } from './constants.ts';
-import { ZH, applyI18n, fmtFill } from './i18n/zh.ts';
-import { initScene, buildWalls } from './scene.ts';
+import { MY_SEAT, MY_NAME, MSG, DBG, ROOM_CODE } from './constants.ts';
+import { T, getLocale, setLocale, applyLocaleI18n, fmtFill } from './i18n/index.ts';
+import { unlockAudio, soundEnabled, toggleSound, playSound } from './audio.ts';
+import { initScene, buildWalls, updateOverheadFade } from './scene.ts';
 import * as interaction from './interaction.ts';
 import * as board from './board.ts';
 import { connect, send, startSinglePlayer } from './network.ts';
@@ -21,10 +22,14 @@ import {
   currentSpeed,
   applySpeed,
   hideErrorOverlay,
+  initHud,
 } from './ui.ts';
 import { on, EV } from './events.ts';
 import { frameBegin, section, frameEnd } from './perf.ts';
 import { drainScheduledTasks, offsetScheduledTasks, scheduledTaskCount } from './animation/scheduler.ts';
+import { updateFx, resizeRenderPipeline } from './scene/env/fx.ts';
+import { LIGHTS } from './scene/env/layout.ts';
+import { setShadowDirty } from './scene/shadow.ts';
 
 // board 触发事件, interaction / scene 订阅, 互不直接引用
 on(EV.HAND_CHANGED, () => {
@@ -34,57 +39,56 @@ on(EV.HAND_CHANGED, () => {
 on(EV.DISCARD_DONE, () => {
   interaction.clearSelect();
 });
+// 出牌被拒等失步信号 → 请求服务端重发权威状态 (server/protocol.ts MSG.SYNC)
+on(EV.RESYNC_REQUEST, () => {
+  send({ type: MSG.SYNC });
+});
 on(EV.BOARD_RESET, () => {
   buildWalls();
 });
 
-// ============ 收集 UI 元素引用 ============
+// ============ 收集 UI 元素引用 (handlers 经 networkRefs.ui 读写) ============
 function $<T extends HTMLElement = HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
 }
 
 function collectUIElements() {
   networkRefs.ui = {
-    seatText: $<HTMLDivElement>('seatText') ?? undefined,
-    roundText: $<HTMLSpanElement>('roundText') ?? undefined,
-    statusText: $<HTMLSpanElement>('statusText') ?? undefined,
-    turnText: $<HTMLSpanElement>('turnText') ?? undefined,
-    wallCount: $<HTMLSpanElement>('wallCount') ?? undefined,
-    dealBtn: $<HTMLButtonElement>('dealBtn') ?? undefined,
-    dealCenter: $<HTMLDivElement>('dealCenter') ?? undefined,
-    discardBtn: $<HTMLButtonElement>('discardBtn') ?? undefined,
-    sortSuitBtn: $<HTMLButtonElement>('sortSuitBtn') ?? undefined,
-    autoSortBtn: $<HTMLButtonElement>('autoSortBtn') ?? undefined,
-    speedBtn: $<HTMLButtonElement>('speedBtn') ?? undefined,
-    diceCenter: $<HTMLDivElement>('diceCenter') ?? undefined,
-    rollBtn: $<HTMLButtonElement>('rollBtn') ?? undefined,
-    diceSub: $<HTMLSpanElement>('diceSub') ?? undefined,
-    toastEl: $<HTMLDivElement>('toast') ?? undefined,
-    playersEl: $<HTMLDivElement>('players') ?? undefined,
-    playersBox: $<HTMLDivElement>('playersBox') ?? undefined,
-    loaderText: $<HTMLDivElement>('loaderText') ?? undefined,
-    claimBar: $<HTMLDivElement>('claimBar') ?? undefined,
-    claimBtns: $<HTMLDivElement>('claimBtns') ?? undefined,
-    claimSub: $<HTMLDivElement>('claimSub') ?? undefined,
-    winOverlay: $<HTMLDialogElement>('winOverlay') ?? undefined,
-    winTitle: $<HTMLHeadingElement>('winTitle') ?? undefined,
-    winInfo: $<HTMLParagraphElement>('winInfo') ?? undefined,
-    errorOverlay: $<HTMLDialogElement>('errorOverlay') ?? undefined,
-    errorTitle: $<HTMLHeadingElement>('errorTitle') ?? undefined,
-    errorMsg: $<HTMLParagraphElement>('errorMsg') ?? undefined,
-    loader: $<HTMLDivElement>('loader') ?? undefined,
+    // 3D 画布挂载点
     app: $<HTMLDivElement>('app') ?? undefined,
-    restartFloat: $<HTMLDivElement>('restartFloat') ?? undefined,
+    // 顶部状态胶囊
+    seatText: $<HTMLElement>('seatText') ?? undefined,
+    statusText: $<HTMLElement>('statusText') ?? undefined,
+    // 玩家面板容器 (renderPlayers 写入; onWelcome 加 .on)
+    playersBox: $<HTMLElement>('playersBox') ?? undefined,
+    playersEl: $<HTMLElement>('playersBox') ?? undefined,
+    // 投骰子 / 发牌
+    diceCenter: $<HTMLElement>('diceCenter') ?? undefined,
+    diceSub: $<HTMLElement>('diceSub') ?? undefined,
+    rollBtn: $<HTMLButtonElement>('rollBtn') ?? undefined,
+    dealCenter: $<HTMLElement>('dealCenter') ?? undefined,
+    dealBtn: $<HTMLButtonElement>('dealBtn') ?? undefined,
+    // 出牌
+    discardBtn: $<HTMLButtonElement>('discardBtn') ?? undefined,
+    turnText: $<HTMLElement>('turnText') ?? undefined,
+    // 余牌
+    wallCount: $<HTMLElement>('wallCount') ?? undefined,
+    // 弹窗 (原生 <dialog>)
+    winOverlay: $<HTMLDialogElement>('winOverlay') ?? undefined,
+    winTitle: $<HTMLElement>('winTitle') ?? undefined,
+    winInfo: $<HTMLElement>('winInfo') ?? undefined,
+    errorOverlay: $<HTMLDialogElement>('errorOverlay') ?? undefined,
+    // 再来一局浮卡
+    restartFloat: $<HTMLElement>('restartFloat') ?? undefined,
     restartFloatBtn: $<HTMLButtonElement>('restartFloatBtn') ?? undefined,
-    restartFloatInfo: $<HTMLDivElement>('restartFloatInfo') ?? undefined,
-    countdownWrap: $<HTMLDivElement>('countdownWrap') ?? undefined,
-    countdownText: $<HTMLSpanElement>('countdownText') ?? undefined,
-    countdownBar: $<HTMLDivElement>('countdownBar') ?? undefined,
-    testDealGroup: $<HTMLDivElement>('testDealGroup') ?? undefined,
+    restartFloatInfo: $<HTMLElement>('restartFloatInfo') ?? undefined,
+    // loader
+    loader: $<HTMLElement>('loader') ?? undefined,
+    loaderText: $<HTMLElement>('loaderText') ?? undefined,
+    // 调试发牌 (DBG 门控)
+    testDealGroup: $<HTMLElement>('testDealGroup') ?? undefined,
     testDealBtn: $<HTMLButtonElement>('testDealBtn') ?? undefined,
     testScenarioSelect: $<HTMLSelectElement>('testScenarioSelect') ?? undefined,
-    settingsDrawer: $<HTMLDivElement>('settingsDrawer') ?? undefined,
-    settingsToggleBtn: $<HTMLButtonElement>('settingsToggleBtn') ?? undefined,
   };
   // 错误弹窗按钮
   const errorBtn = $<HTMLButtonElement>('errorBtn');
@@ -95,86 +99,71 @@ function collectUIElements() {
 
 // ============ 绑定按钮 ============
 function bindButtons() {
-  networkRefs.ui.sortSuitBtn!.addEventListener('click', () => {
+  $('sortSuitBtn')?.addEventListener('click', () => {
     interaction.sortAndRelayoutHand(true);
-    toast(ZH.toastSorted, 1000);
+    toast(T.toastSorted, 1000);
   });
 
   // 投骰子
-  networkRefs.ui.rollBtn!.addEventListener('click', () => {
-    networkRefs.ui.rollBtn!.disabled = true;
+  networkRefs.ui.rollBtn?.addEventListener('click', () => {
+    if (networkRefs.ui.rollBtn) networkRefs.ui.rollBtn.disabled = true;
     send({ type: MSG.ROLL_DICE });
   });
 
   // 发牌
-  networkRefs.ui.dealBtn!.addEventListener('click', () => {
+  networkRefs.ui.dealBtn?.addEventListener('click', () => {
     if (!gameState.myDealer) return;
-    networkRefs.ui.dealBtn!.disabled = true;
-    networkRefs.ui.dealCenter!.classList.remove('show');
+    if (networkRefs.ui.dealBtn) networkRefs.ui.dealBtn.disabled = true;
+    networkRefs.ui.dealCenter?.classList.remove('show');
     send({ type: MSG.START_DEAL });
   });
 
   // 测试发牌 UI: 默认隐藏 (game.html 中 #testDealGroup 带 hidden 属性),
   // 仅调试模式 (constants.DBG: URL ?dbg=1 或 localStorage mj_dbg=1) 时显示。
-  // 统一由客户端 DBG 门控, 服务端/构建期不再剔除, 避免双路径漂移。
   if (networkRefs.ui.testDealGroup) networkRefs.ui.testDealGroup.hidden = !DBG;
   if (DBG) {
-    const testDealBtn = networkRefs.ui.testDealBtn;
-    const testScenarioSelect = networkRefs.ui.testScenarioSelect;
-    if (testDealBtn) {
-      testDealBtn.addEventListener('click', () => {
-        if (!gameState.myDealer) return;
-        networkRefs.ui.dealBtn!.disabled = true;
-        networkRefs.ui.dealCenter!.classList.remove('show');
-        const scenario = testScenarioSelect ? testScenarioSelect.value : 'default';
-        send({ type: MSG.TEST_DEAL, scenario });
-      });
-    }
+    networkRefs.ui.testDealBtn?.addEventListener('click', () => {
+      if (!gameState.myDealer) return;
+      if (networkRefs.ui.dealBtn) networkRefs.ui.dealBtn.disabled = true;
+      networkRefs.ui.dealCenter?.classList.remove('show');
+      const scenario = networkRefs.ui.testScenarioSelect?.value ?? 'default';
+      send({ type: MSG.TEST_DEAL, scenario });
+    });
   }
 
   // 打出按钮
-  networkRefs.ui.discardBtn!.addEventListener('click', () => {
+  networkRefs.ui.discardBtn?.addEventListener('click', () => {
     if (gameState.currentTurn !== MY_SEAT) {
-      toast(ZH.toastNotYourTurn, 1200);
+      toast(T.toastNotYourTurn, 1200);
       return;
     }
     if (!interactionState.selected || !handState.myHand.includes(interactionState.selected)) {
-      toast(ZH.toastSelectFirst, 1500);
+      toast(T.toastSelectFirst, 1500);
       return;
     }
     board.finalizeThrow(interactionState.selected);
   });
 
-  // 设置抽屉开合 (左下角拉手)
-  const drawer = networkRefs.ui.settingsDrawer;
-  const drawerTab = networkRefs.ui.settingsToggleBtn;
-  if (drawer && drawerTab) {
-    drawerTab.addEventListener('click', () => {
-      const open = drawer.classList.toggle('open');
-      drawerTab.setAttribute('aria-expanded', String(open));
-    });
-  }
-
   // 自动理牌开关 (默认开) 与动画速度 1x/2x 开关
-  const asb = networkRefs.ui.autoSortBtn;
+  const asb = $<HTMLButtonElement>('autoSortBtn');
   if (asb) {
     const syncAuto = () => {
-      asb.classList.toggle('active', autoSortEnabled());
+      asb.classList.toggle('on', autoSortEnabled());
       asb.setAttribute('aria-pressed', String(autoSortEnabled()));
     };
     syncAuto();
     asb.addEventListener('click', () => {
       const on = toggleAutoSort();
       syncAuto();
-      toast(on ? ZH.toastAutoSortOn : ZH.toastAutoSortOff, 900);
+      toast(on ? T.toastAutoSortOn : T.toastAutoSortOff, 900);
     });
   }
-  const spb = networkRefs.ui.speedBtn;
+  const spb = $<HTMLButtonElement>('speedBtn');
   if (spb) {
     const syncSpeed = () => {
       const m = currentSpeed();
-      spb.textContent = fmtFill(ZH.speedBtnFmt, { n: m });
-      spb.classList.toggle('active', m === 2);
+      spb.textContent = fmtFill(T.speedBtnFmt, { n: m });
+      spb.classList.toggle('on', m === 2);
       applySpeed(m);
     };
     syncSpeed();
@@ -186,25 +175,24 @@ function bindButtons() {
       syncSpeed();
     });
   }
-}
 
-// ============ 滑块绑定 ============
-function bindRange(id: any, fn: any) {
-  const el = document.getElementById(id);
-  const val = document.getElementById(id + 'V');
-  if (!el || !val) return;
-  const update = () => {
-    const min = +(el as HTMLInputElement).min,
-      max = +(el as HTMLInputElement).max,
-      v = +(el as HTMLInputElement).value;
-    el.style.setProperty('--p', ((v - min) / (max - min)) * 100 + '%');
-    val.textContent = String(v);
-  };
-  el.addEventListener('input', () => {
-    update();
-    fn(+(el as HTMLInputElement).value);
-  });
-  update();
+  // 音效开关 (localStorage 持久化; 默认开启)
+  const sndb = $<HTMLButtonElement>('soundBtn');
+  if (sndb) {
+    const syncSound = () => {
+      const on = soundEnabled();
+      sndb.textContent = on ? T.btnSoundOn : T.btnSoundOff;
+      sndb.setAttribute('aria-pressed', String(on));
+      sndb.classList.toggle('on', on);
+    };
+    syncSound();
+    sndb.addEventListener('click', () => {
+      const on = toggleSound();
+      syncSound();
+      // 开启时给一声确认音 (静音状态下播放是空操作, 故先切换再播)
+      if (on) playSound('select');
+    });
+  }
 }
 
 // ============ 主循环 ============
@@ -214,6 +202,9 @@ function tick() {
   const now = performance.now();
   const elapsed = (now - startTime) / 1000;
   frameBegin();
+
+  // 俯视硬隐藏: 相机升到梁上方/贴近天花时隐藏横梁与吊灯 (一次数值比较, 无 GC)
+  updateOverheadFade();
 
   // 骰子同步 — 仅在骰子动画期间进行 (静止时跳过, 省每帧 2 次 copy)
   section('dice');
@@ -249,10 +240,10 @@ function tick() {
 
   section('sync');
   // dirty 是 Map<body, mesh>, 直接遍历 dirty 即可, 无需全量遍历 4×58=232 个 obj
-  // (典型 dirty size 1-5, 每帧 0.3-0.8ms → 0.02-0.05ms)
   const dirty = interactionState.dirtyBodies;
   window.__dirtyCount = dirty.size;
-  if (dirty.size > 0) {
+  const bodiesMoved = dirty.size > 0;
+  if (bodiesMoved) {
     for (const [body, mesh] of dirty) {
       if (mesh) {
         mesh.position.copy(body.position);
@@ -262,6 +253,18 @@ function tick() {
     // 清空 dirty 集合 (下一帧动画 update 会重新标记)
     dirty.clear();
   }
+  // 阴影按需重算 (renderer.shadowMap.autoUpdate = false, 见 scene/shadow.ts):
+  // 只有"物体真的动了"才需要新的阴影 pass —— 手牌/弃牌/副露位移、补间动画、
+  // 牌桌重整动画、骰子飞行。静止画面 (只有氛围灯/相机阻尼在动) 不重算,
+  // 每帧省两张阴影贴图 (2048 + 1024)。
+  if (
+    bodiesMoved ||
+    interactionState.animations.length > 0 ||
+    gameState.boardAnimEndTime > 0 ||
+    sceneRefs._diceActive
+  ) {
+    setShadowDirty();
+  }
 
   // 上家弃牌头顶箭头
   section('arrow');
@@ -270,12 +273,18 @@ function tick() {
     interactionState.discardArrow.position.set(_arrowWP.x, _arrowWP.y + 0.6 + Math.sin(elapsed * 4) * 0.06, _arrowWP.z);
   }
 
-  // 灯光动画
+  // 氛围灯缓移 (场景环境光效, 非 UI 可调项; 基准与 lights.ts 的 fill/rim 一致)
+  // 幅度取自 LIGHTS.sway*, 现为 0: 点光在 20 单位外扫 1 m 会在白牌面上拖出一条
+  // 移动的高光边, 观感就是"牌墙一直在闪"。通道保留, 要恢复只改 layout 的锚点。
   section('lights');
   if (sceneRefs.lights) {
-    sceneRefs.lights!.fill.position.x = -7 + Math.sin(elapsed * 0.4) * 1.2;
-    sceneRefs.lights!.rim.position.z = 7 + Math.cos(elapsed * 0.3) * 1.2;
+    // 基准位置与幅度都取自 env/layout.ts 的 LIGHTS 锚点 (房间放大后不再写死 -5/5)
+    sceneRefs.lights!.fill.position.x = LIGHTS.fill[0] + Math.sin(elapsed * 0.4) * LIGHTS.swayFill;
+    sceneRefs.lights!.rim.position.z = LIGHTS.rim[2] + Math.cos(elapsed * 0.3) * LIGHTS.swayRim;
   }
+  // 光效呼吸 (窗光光池/体积光柱的极轻微明暗浮动)。updateFx 收的是**绝对时间**
+  // elapsed (秒), 不是帧间隔 —— 之前两者混用, 相位按 t² 增长, 挂机久了会变频闪。
+  updateFx(elapsed);
 
   section('controls');
   // controls.update() 含阻尼计算每帧 ~0.5ms, 无交互时跳过:
@@ -303,22 +312,50 @@ function main() {
     location.href = 'index.html';
     return;
   }
-  // i18n: 应用 [data-i18n] 文案 (当前仅 zh, 为多语言预留)
-  applyI18n();
+  // i18n: 应用 [data-i18n] 文案 (locale: localStorage mj_locale → navigator.language)
+  applyLocaleI18n();
+  // 记录语言到 <html lang>: CSS 据此切换西文/中文的字体栈回退 (见 tokens.css)
+  document.documentElement.lang = getLocale() === 'en' ? 'en' : 'zh-CN';
+  // 音效解锁必须发生在用户手势之后 (浏览器自动播放策略)
+  const unlockOnce = () => {
+    unlockAudio();
+    document.removeEventListener('pointerdown', unlockOnce);
+    document.removeEventListener('keydown', unlockOnce);
+  };
+  document.addEventListener('pointerdown', unlockOnce);
+  document.addEventListener('keydown', unlockOnce);
   collectUIElements();
+  // 语言切换按钮: zh ⇄ en, 写入 localStorage 后整页刷新 (静态文案 + 模块级
+  // 字典快照都需重载; 游戏页无进行中的客户端状态可无损切换, 大厅同理)
+  const langBtn = $<HTMLButtonElement>('langBtn');
+  if (langBtn) {
+    const syncLang = () => {
+      langBtn.textContent = getLocale() === 'zh' ? 'EN' : '中';
+      langBtn.setAttribute('aria-pressed', String(getLocale() === 'en'));
+    };
+    syncLang();
+    langBtn.addEventListener('click', () => {
+      if (setLocale(getLocale() === 'zh' ? 'en' : 'zh')) location.reload();
+    });
+  }
+  // 房间码徽标 (多房间模式): URL ?room= 携带时显示
+  if (ROOM_CODE) {
+    const chip = $('roomChip');
+    const val = $('roomChipVal');
+    if (val) val.textContent = ROOM_CODE;
+    if (chip) chip.hidden = false;
+  }
   initScene();
+  // 调试通道 (?dbg=1): 把场景引用挂到 window, 供控制台/截图脚本排查 3D 问题
+  if (DBG) {
+    (window as any).__sceneRefs = sceneRefs;
+    (window as any).__updateOverhead = updateOverheadFade;
+    (window as any).__handState = handState;
+    (window as any).__gameState = gameState;
+  }
   bindButtons();
+  initHud();
   interaction.bindInteraction();
-
-  bindRange('feltHue', (v: any) => {
-    sceneRefs.table!.feltMat.color.setHSL(v / 360, 0.55, 0.18);
-  });
-  bindRange('lightInt', (v: any) => {
-    const f = v / 100;
-    sceneRefs.lights!.key.intensity = 2.0 * f;
-    sceneRefs.lights!.spot.intensity = 2.5 * f;
-    sceneRefs.lights!.amb!.intensity = 0.8 * f;
-  });
 
   // 启动主循环
   requestAnimationFrame(tick);
@@ -330,8 +367,7 @@ function main() {
     } else {
       // 直接调用 tick() 会创建新的 rAF 链 (标签页多次切换后帧率指数级崩溃),
       // 原 rAF 链在页面恢复可见时自动恢复 — 这里只偏移所有动画的 t0 与编排任务的 startAt,
-      // 让动画与任务无缝继续 (而非 snap 到终点); setTimeout 编排已改由 scheduler 驱动,
-      // 不再出现切回时整段动画挤在一帧里塌缩。
+      // 让动画与任务无缝继续 (而非 snap 到终点)。
       if (pauseAt !== null) {
         const offset = performance.now() - pauseAt;
         for (const a of interactionState.animations) {
@@ -347,7 +383,7 @@ function main() {
     }
   });
 
-  // 连接服务器或启动单机模式 (?mode=single 由大厅 "单人对战" 按钮触发)
+  // 连接服务器或启动单机模式 (?mode=single 由大厅 "开始训练" 按钮触发)
   const isSingleMode = new URLSearchParams(location.search).get('mode') === 'single';
   if (isSingleMode) {
     startSinglePlayer(MY_SEAT, MY_NAME);
@@ -362,6 +398,8 @@ function main() {
     sceneRefs.camera!.aspect = innerWidth / innerHeight;
     sceneRefs.camera!.updateProjectionMatrix();
     sceneRefs.renderer!.setSize(innerWidth, innerHeight);
+    // 后期管线若已启用, 需要同步 composer 与色调 shader 的分辨率
+    resizeRenderPipeline(innerWidth, innerHeight);
   });
 }
 

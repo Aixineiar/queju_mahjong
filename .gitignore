@@ -61,3 +61,6 @@ _c.mjs
 
 # 内部设计文档（不公开）
 docs/superpowers/
+
+# 对局战报落盘 (server/records.ts)
+game-records/

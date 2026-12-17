@@ -209,8 +209,14 @@ async function waitFor(cond: () => boolean, timeout = 2000, interval = 50) {
 // 每个场景之间: 关闭所有客户端, 等服务器检测全员断线后回 WAITING.
 // 测试模式下重连窗口 30s 压到 50ms, 但清座定时器 + phase 重置需要时间.
 // 等 2000ms 确保所有 4 个清座定时器都触发且 phase 回到 WAITING.
+//
+// 加固: 场景内客户端 close 与服务端 close-handler 是异步的,
+// 若上一场景的"同名旧连接"还挂在座位上, 下一场景 mkClient 的 JOIN 会走
+// joinRefresh 分支并被 token 校验拒绝 → 骰子阶段永远等不到 → 超时。
+// 场景结束时统一 close 并追加 300ms, 让服务端 close 事件先落地。
 async function resetServer() {
   await sleep(2000);
+  await sleep(300);
 }
 
 async function startTestDeal(dealer: any, scenario: string) {
@@ -661,6 +667,12 @@ async function anomaly_wrongToken() {
 async function anomaly_joinRefresh() {
   console.log('\n[异常 O] joinRefresh 刷新重连计数器正确');
   const c1: any = await mkClient(NAMES[0], 0);
+  // mkClient 在 open 时立即 resolve, WELCOME (含 seatToken) 异步到达。
+  // 必须等 token 就绪再开始刷新 —— 不等 token 的 JOIN 只能靠服务端 3s
+  // 宽限期侥幸通过, 宽限期收紧后该竞态会直接暴露。
+  if (!(await waitFor(() => !!c1.seatToken, 2000))) {
+    return ko('异常O', '未在超时前收到 seatToken');
+  }
   // 模拟浏览器刷新: 同名同 token 重新连接 (走 joinRefresh 分支)
   for (let i = 0; i < 5; i++) {
     const newWs = new WebSocket(URL);
@@ -900,7 +912,8 @@ async function anomaly_reconnectDiffName() {
   let rejected = false;
   intruder.on('message', (d) => {
     const m = JSON.parse(d as any);
-    if (m.type === 'error' && m.msg.includes('等待原玩家重连')) rejected = true;
+    // 拒绝文案二选一: 重连窗口内的原始文案 / 顶替宽限窗文案 (takeover 特性引入)
+    if (m.type === 'error' && (m.msg.includes('等待原玩家重连') || m.msg.includes('可顶替'))) rejected = true;
   });
   intruder.send(JSON.stringify({ type: 'join', seat: seat1.seat, name: 'Imposter' }));
   const detected = await waitFor(() => rejected, 1000);

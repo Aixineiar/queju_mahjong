@@ -3,10 +3,11 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>雀局 · 联机麻将</title>
-<!-- 设计令牌 (深木+金): 颜色/字号/间距/圆角统一来源。
+<link rel="icon" href="data:," />
+<title>雀局 · 雅座</title>
+<!-- 设计令牌 「雅座」(茶室暖调): 与 3D 场景的暖木/绒绿/黄铜呼应。
      Vite dev/build: 作为 HTML 样式依赖打包 (build 产物为哈希外链);
-     npm start (server/static.ts): /src/theme/tokens.css 按扩展名静态服务。 -->
+     npm start (server/static.ts): /src/theme/*.css 按扩展名静态服务。 -->
 <link rel="stylesheet" href="/src/theme/tokens.css" />
 <link rel="stylesheet" href="/src/theme/base.css" />
 <link rel="stylesheet" href="/src/theme/game.css" />
@@ -14,132 +15,252 @@
 </head>
 <body>
   <div id="app"></div>
-  <div class="vignette" aria-hidden="true"></div>
-  <div class="corner tl" aria-hidden="true"></div><div class="corner tr" aria-hidden="true"></div>
-  <div class="corner bl" aria-hidden="true"></div><div class="corner br" aria-hidden="true"></div>
 
-  <header class="topbar">
-    <div class="brand">
-      <div class="ch" data-i18n="brandCh">雀　局</div>
-      <div class="en" data-i18n="brandEn">M A H J O N G &nbsp;·&nbsp; L A N</div>
+  <!-- ============ 顶栏: 全局对局信息 (始终可见) ============ -->
+  <header class="topbar" aria-label="对局状态">
+    <div class="tb-brand">
+      <span class="seal" aria-hidden="true">雀</span>
+      <span class="tb-brand-name" data-i18n="brandName">雀局</span>
     </div>
-    <div class="meta">
-      <div class="chip" data-i18n-title="tipSeat"><span data-i18n="metaSeat">方位</span><b id="seatText">—</b></div>
-      <div class="chip" data-i18n-title="tipRound"><span data-i18n="metaRound">圈局</span><b id="roundText">—</b></div>
-      <div class="chip" data-i18n-title="tipPhase"><span data-i18n="metaPhase">阶段</span><b id="statusText">连接中</b></div>
-      <div class="chip" data-i18n-title="tipTurn"><span data-i18n="metaTurn">当前</span><b id="turnText">—</b></div>
-      <div class="chip" data-i18n-title="tipWall"><span data-i18n="metaWall">余牌</span><b id="wallCount">—</b></div>
+    <div class="tb-room" id="roomChip" hidden aria-label="房间码">
+      <i data-i18n="metaRoom">房间</i><b id="roomChipVal">—</b>
+    </div>
+    <div class="tb-items">
+      <div class="tb-item" data-i18n-title="tipRound">
+        <label data-i18n="metaRound">圈局</label><b id="roundText">—</b>
+      </div>
+      <div class="tb-item tb-wall" data-i18n-title="tipWall">
+        <label data-i18n="metaWall">余牌</label><b id="wallCount">—</b>
+        <span class="meter" aria-hidden="true"><span id="wallMeterFill"></span></span>
+      </div>
+      <div class="tb-item tb-seat" data-i18n-title="tipSeat">
+        <label data-i18n="metaSeat">方位</label><b id="seatText">—</b>
+      </div>
+      <div class="tb-item tb-phase" data-i18n-title="tipPhase">
+        <label data-i18n="metaPhase">阶段</label><b id="statusText">连接中</b>
+      </div>
+      <div class="tb-item tb-turn" data-i18n-title="tipTurn">
+        <label data-i18n="metaTurn">当前</label><b id="turnText">—</b>
+      </div>
+    </div>
+    <div class="tb-live" title="实时对局">
+      <span class="live-dot" aria-hidden="true"></span>
+      <span data-i18n="liveLabel">实时</span>
     </div>
   </header>
 
-  <div class="countdown" id="countdownWrap" role="timer" aria-hidden="true">
-    <span class="cdText" id="countdownText"></span>
-    <div class="cdTrack"><div class="cdBar" id="countdownBar"></div></div>
-  </div>
-
-  <aside class="players" id="playersBox" style="display:none" aria-label="玩家列表">
-    <h5 data-i18n="playersTitle">玩 家 列 表</h5>
-    <div id="players"></div>
+  <!-- ============ 左侧「对局」面板 (常驻; 四行玩家卡) ============ -->
+  <aside class="panel panel-left" id="leftPanel" aria-label="对局">
+    <header class="panel-head">
+      <h2 data-i18n="panelMatch">对局</h2>
+      <button class="panel-toggle" id="leftToggle" aria-expanded="true" aria-controls="leftBody"
+        data-i18n-title="tipCollapse"><span class="tg-txt" data-i18n="btnCollapse">收起</span><i aria-hidden="true">‹</i></button>
+    </header>
+    <div class="panel-body" id="leftBody">
+      <div class="players" id="playersBox" aria-label="对局玩家"></div>
+      <p class="panel-note" data-i18n="panelMatchNote">庄家连庄 · 本场加算 · 当前行动者高亮</p>
+    </div>
   </aside>
 
-  <aside class="drawer" id="settingsDrawer" aria-label="设置">
-    <div class="card">
-      <h4 data-i18n="settingsTitle">桌 · 台 · 设 置</h4>
-      <div class="row"><label for="feltHue" data-i18n="labelFeltHue">台面色</label>
-        <input id="feltHue" type="range" min="0" max="360" value="150" aria-label="台面色调" data-i18n-title="tipFeltHue">
-        <span class="val" id="feltHueV">150</span></div>
-      <div class="row"><label for="lightInt" data-i18n="labelLightInt">灯光</label>
-        <input id="lightInt" type="range" min="20" max="200" value="100" aria-label="灯光强度" data-i18n-title="tipLightInt">
-        <span class="val" id="lightIntV">100</span></div>
-      <div class="actions">
-        <button class="dbtn" id="sortSuitBtn" aria-label="整理手牌" data-i18n="btnSort" data-i18n-title="tipSort">整理</button>
-        <button class="dbtn" id="autoSortBtn" aria-label="自动理牌开关" aria-pressed="false" data-i18n="btnAutoSort" data-i18n-title="tipAutoSort">自动理牌</button>
-        <button class="dbtn" id="speedBtn" aria-label="动画速度切换" data-i18n="btnSpeed" data-i18n-title="tipSpeed">速度×1</button>
+  <!-- ============ 右侧「场况」面板 (常驻; 场况 / 余牌统计 双 Tab) ============ -->
+  <aside class="panel panel-right" id="rightPanel" aria-label="场况">
+    <header class="panel-head">
+      <div class="tabs" role="tablist" aria-label="场况与统计">
+        <button class="tab active" id="tabStatus" role="tab" aria-selected="true" aria-controls="statusPane"
+          data-i18n="panelSituation">场况</button>
+        <button class="tab" id="tabStats" role="tab" aria-selected="false" aria-controls="statsPane"
+          data-i18n="statsTitle">余牌统计</button>
       </div>
+      <button class="panel-toggle" id="rightToggle" aria-expanded="true" aria-controls="rightBody"
+        data-i18n-title="tipCollapse"><span class="tg-txt" data-i18n="btnCollapse">收起</span><i aria-hidden="true">›</i></button>
+    </header>
+    <div class="panel-body" id="rightBody">
+      <!-- 场况 Tab -->
+      <section class="tabpane" id="statusPane" role="tabpanel" aria-labelledby="tabStatus">
+        <div class="wall-big">
+          <div class="wall-big-top">
+            <span class="wall-label" data-i18n="metaWall">余牌</span>
+            <span class="wall-num"><b id="rightWallCount">—</b><span data-i18n="metaWallLeft">张</span></span>
+          </div>
+          <div class="wall-track"><span id="rightWallFill"></span></div>
+        </div>
+
+        <dl class="facts">
+          <div><dt data-i18n="metaDealer">庄家</dt><dd id="rightDealer">—</dd></div>
+          <div><dt data-i18n="metaTurn">当前</dt><dd id="rightTurn">—</dd></div>
+          <div><dt data-i18n="metaPhase">阶段</dt><dd id="rightPhase">—</dd></div>
+          <div><dt data-i18n="metaRoom">房间</dt><dd id="rightRoom">—</dd></div>
+        </dl>
+
+        <section class="feed-wrap" aria-labelledby="discardFeedTitle">
+          <h3 id="discardFeedTitle" data-i18n="recentDiscards">最近弃牌</h3>
+          <ol class="discard-feed" id="discardFeed"></ol>
+        </section>
+
+        <section class="ops" aria-labelledby="opsTitle">
+          <h3 id="opsTitle" data-i18n="opsTitle">操作</h3>
+          <div class="ops-grid">
+            <button id="sortSuitBtn" class="btn ghost" data-i18n="btnSort" data-i18n-title="tipSort">整理</button>
+            <button id="autoSortBtn" class="btn ghost" aria-pressed="false" data-i18n="btnAutoSort"
+              data-i18n-title="tipAutoSort">自动理牌</button>
+            <button id="speedBtn" class="btn ghost" data-i18n="btnSpeed" data-i18n-title="tipSpeed">速度×1</button>
+            <button id="soundBtn" class="btn ghost" aria-pressed="true" data-i18n="btnSoundOn"
+              data-i18n-title="tipSound">音效</button>
+            <button id="btnHelp" class="btn ghost" aria-expanded="false" aria-controls="helpPop"
+              data-i18n="btnHelp" data-i18n-title="tipHelp">帮助</button>
+            <button id="btnSettings" class="btn ghost" aria-expanded="false" aria-controls="settingsPop"
+              data-i18n="btnSettings" data-i18n-title="tipSettings">设置</button>
+          </div>
+        </section>
+      </section>
+
+      <!-- 余牌统计 Tab -->
+      <section class="tabpane" id="statsPane" role="tabpanel" aria-labelledby="tabStats" hidden>
+        <div id="statsBody"></div>
+      </section>
     </div>
-    <button class="tab" id="settingsToggleBtn" aria-expanded="false" aria-controls="settingsDrawer"
-      data-i18n="settingsToggle" data-i18n-title="tipSettingsToggle">设 置</button>
   </aside>
 
-  <button class="discardFab" id="discardBtn" disabled aria-label="打出选中的牌" data-i18n="btnDiscard" data-i18n-title="tipDiscard">打出</button>
+  <!-- ============ 战况日志 (常驻左下, 最近 8 条) ============ -->
+  <section class="panel log-panel" id="logPanel" aria-label="战况记录">
+    <header class="panel-head">
+      <h2 data-i18n="logTitle">战况记录</h2>
+      <span class="log-live"><i aria-hidden="true"></i><span data-i18n="liveLabel">实时</span></span>
+    </header>
+    <div class="log-body" id="logFeed" aria-live="polite"></div>
+  </section>
 
-  <div class="hint" aria-hidden="true">
-    <kbd>左键拖空白</kbd> <span data-i18n="hintRotate">旋转视角</span><br>
-    <kbd>左键点手牌</kbd> <span data-i18n="hintSelect">选中高亮</span><br>
-    <kbd>左键拖手牌</kbd> <span data-i18n="hintRearrange">整理(插入)</span><br>
-    <kbd>右键</kbd> <span data-i18n="hintDiscard">打出选中的牌</span><br>
-    <kbd>滚轮</kbd> <span data-i18n="hintZoom">缩放</span>
-  </div>
+  <!-- ============ 移动端: 上拉面板切换条 + 遮罩 ============ -->
+  <div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
+  <nav class="sheet-tabs" id="sheetTabs" aria-label="面板切换">
+    <button data-sheet="left" aria-controls="leftPanel" data-i18n="panelMatch">对局</button>
+    <button data-sheet="right" aria-controls="rightPanel" data-i18n="panelSituation">场况</button>
+    <button data-sheet="log" aria-controls="logPanel" data-i18n="panelLog">战况</button>
+  </nav>
 
-  <div class="centerBtn" id="diceCenter">
-    <button class="roll" id="rollBtn" aria-label="投骰子" data-i18n="btnRoll" data-i18n-title="tipRoll">投 骰 子</button>
-    <div class="sub" id="diceSub">轮到你投骰子</div>
-  </div>
-
-  <div class="centerBtn" id="dealCenter">
-    <button class="roll" id="dealBtn" aria-label="发牌" data-i18n="btnDeal" data-i18n-title="tipDeal">发 牌</button>
-    <div class="testGroup" id="testDealGroup" hidden>
-      <button class="roll small" id="testDealBtn" data-i18n="btnTestDeal" data-i18n-title="tipTestDeal">测试发牌</button>
-      <select id="testScenarioSelect" aria-label="测试发牌场景">
-        <option value="default">默认 (各家成套)</option>
-        <option value="manual-pong">manual-pong (庄家碰)</option>
-        <option value="manual-kong">manual-kong (庄家明杠)</option>
-        <option value="manual-ckong">manual-ckong (庄家暗杠)</option>
-        <option value="manual-self-win">manual-self-win (庄家自摸胡)</option>
-        <option value="manual-point-win">manual-point-win (下家点炮庄家胡)</option>
-        <option value="pong">pong (原碰场景)</option>
-        <option value="kong">kong (原明杠场景)</option>
-        <option value="addkong">addkong (原续杠场景)</option>
-        <option value="ckong-win">ckong-win (暗杠后胡)</option>
-        <option value="self-win">self-win (原自摸场景)</option>
-        <option value="seven-pairs">seven-pairs (七对)</option>
-      </select>
+  <!-- ============ 底部行动坞: 常驻; 无行动时显示等待占位 ============ -->
+  <footer class="dock" id="dock" aria-label="行动">
+    <div class="dock-idle" id="dockIdle" role="status" aria-live="polite">
+      <span class="idle-dot" aria-hidden="true"></span>
+      <span id="dockIdleText" data-i18n="dockWaiting">等待其他玩家</span>
     </div>
-    <div class="sub" id="dealSub">你是庄家,请发牌</div>
-  </div>
 
-  <div class="claimBar" id="claimBar" role="group" aria-label="操作选择">
-    <div class="claimBtns" id="claimBtns"></div>
-    <div class="sub" id="claimSub"></div>
-  </div>
-
-  <!-- 原生 <dialog>: 自带焦点陷阱 / Esc 关闭 / 背景 inert。
-       由 showModal() 打开, 因此隐含 role=dialog 与 aria-modal, 无需手写。 -->
-  <dialog class="winOverlay" id="winOverlay" aria-labelledby="winTitle">
-    <div class="winCard">
-      <div class="winTitle" id="winTitle" data-i18n="winTitle">胡 牌</div>
-      <div class="winInfo" id="winInfo"></div>
+    <!-- 认领卡 (碰 / 杠 / 胡 / 过) -->
+    <div class="claim" id="claimBar" role="group" aria-label="操作选择">
+      <div class="claim-sub" id="claimSub"></div>
+      <div class="claim-btns" id="claimBtns"></div>
     </div>
+
+    <!-- 投骰子 -->
+    <div class="act-card" id="diceCenter">
+      <button class="act-primary" id="rollBtn" data-i18n="btnRoll" data-i18n-title="tipRoll">投骰子</button>
+      <div class="act-sub" id="diceSub" data-i18n="diceSubYourTurn">轮到你投骰子</div>
+    </div>
+
+    <!-- 发牌 -->
+    <div class="act-card" id="dealCenter">
+      <button class="act-primary" id="dealBtn" data-i18n="btnDeal" data-i18n-title="tipDeal">发牌</button>
+      <div class="test-group" id="testDealGroup" hidden>
+        <button class="btn ghost small" id="testDealBtn" data-i18n="btnTestDeal" data-i18n-title="tipTestDeal">测试发牌</button>
+        <select id="testScenarioSelect" aria-label="测试发牌场景">
+          <option value="default">默认 (各家成套)</option>
+          <option value="manual-pong">manual-pong (庄家碰)</option>
+          <option value="manual-kong">manual-kong (庄家明杠)</option>
+          <option value="manual-ckong">manual-ckong (庄家暗杠)</option>
+          <option value="manual-self-win">manual-self-win (庄家自摸胡)</option>
+          <option value="manual-point-win">manual-point-win (下家点炮庄家胡)</option>
+          <option value="pong">pong (原碰场景)</option>
+          <option value="kong">kong (原明杠场景)</option>
+          <option value="addkong">addkong (原续杠场景)</option>
+          <option value="ckong-win">ckong-win (暗杠后胡)</option>
+          <option value="self-win">self-win (原自摸场景)</option>
+          <option value="seven-pairs">seven-pairs (七对)</option>
+        </select>
+      </div>
+      <div class="act-sub" id="dealSub" data-i18n="dealSubDealer">你是庄家, 请发牌</div>
+    </div>
+
+    <!-- 再来一局 -->
+    <div class="restart" id="restartFloat">
+      <button class="act-primary" id="restartFloatBtn" data-i18n="btnRestart" data-i18n-title="tipRestart">再来一局</button>
+      <div class="act-sub" id="restartFloatInfo" data-i18n="restartInfo">已准备 0/4</div>
+    </div>
+
+    <!-- 出牌行: 倒计时 + 选中回显 + 打出 -->
+    <div class="play-row" id="playRow">
+      <div class="countdown" id="countdownWrap" role="timer" aria-hidden="true">
+        <span id="countdownText"></span>
+        <span class="cd-track"><span id="countdownBar"></span></span>
+      </div>
+      <span id="selectionEcho" class="sel-echo" aria-live="polite"></span>
+      <button id="discardBtn" class="btn primary" disabled aria-keyshortcuts="Enter Space"
+        data-i18n="btnDiscard" data-i18n-title="tipDiscard">打出</button>
+    </div>
+  </footer>
+
+  <!-- ============ 帮助弹卡 ============ -->
+  <section class="pop pop-help" id="helpPop" role="dialog" aria-label="操作说明" aria-hidden="true">
+    <header class="pop-head">
+      <span data-i18n="helpTitle">操作说明</span>
+      <button class="pop-close" id="helpClose" aria-label="关闭">×</button>
+    </header>
+    <div class="pop-body">
+      <ul class="help-list">
+        <li><kbd data-i18n="hintKeyRotate">拖空白</kbd><span data-i18n="hintRotate">旋转视角</span></li>
+        <li><kbd data-i18n="hintKeySelect">点手牌</kbd><span data-i18n="hintSelect">选中高亮</span></li>
+        <li><kbd data-i18n="hintKeyRearrange">拖手牌</kbd><span data-i18n="hintRearrange">整理 (插入)</span></li>
+        <li><kbd data-i18n="hintKeyDiscard">右键</kbd><span data-i18n="hintDiscard">打出选中的牌</span></li>
+        <li><kbd data-i18n="hintKeyZoom">滚轮</kbd><span data-i18n="hintZoom">缩放</span></li>
+        <li><kbd data-i18n="hintKeyHelp">H</kbd><span data-i18n="hintHelp">打开/关闭帮助</span></li>
+        <li><kbd data-i18n="hintKeyMute">M</kbd><span data-i18n="hintMute">静音切换</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ============ 设置弹卡 ============ -->
+  <section class="pop pop-settings" id="settingsPop" role="dialog" aria-label="设置" aria-hidden="true">
+    <header class="pop-head">
+      <span data-i18n="settingsTitle">设置</span>
+      <button class="pop-close" id="settingsClose" aria-label="关闭">×</button>
+    </header>
+    <div class="pop-body">
+      <div class="set-row">
+        <button id="langBtn" class="btn ghost" title="Language / 语言">EN</button>
+      </div>
+      <p class="set-note" data-i18n="settingsNote">自动理牌: 摸牌后按花色顺序插入手牌 · 动画速度影响发牌与出牌动画</p>
+    </div>
+  </section>
+
+  <!-- ============ 结算弹窗 (原生 <dialog>: 焦点陷阱 / Esc / 背景 inert) ============ -->
+  <dialog class="dialog" id="winOverlay" aria-labelledby="winTitle">
+    <article class="settle card" id="winCard">
+      <h2 id="winTitle" class="settle-title" data-i18n="winTitle">胡牌</h2>
+      <div id="winInfo" class="settle-body"></div>
+    </article>
   </dialog>
 
-  <div class="restartFloat" id="restartFloat">
-    <button class="restartFloatBtn" id="restartFloatBtn" data-i18n="btnRestart">再 来 一 局</button>
-    <div class="restartFloatInfo" id="restartFloatInfo" data-i18n="restartInfo">已准备 0/4</div>
-  </div>
+  <!-- ============ 错误弹窗 ============ -->
+  <dialog class="dialog" id="errorOverlay" aria-labelledby="errorTitle">
+    <article class="errcard card">
+      <h2 id="errorTitle" data-i18n="errorTitle">出错了</h2>
+      <p id="errorMsg"></p>
+      <button id="errorBtn" class="btn brass" data-i18n="errorBtn">知道了</button>
+    </article>
+  </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <!-- 同 winOverlay: 改用原生 <dialog>, Esc 与焦点陷阱由浏览器提供 -->
-  <dialog class="errorOverlay" id="errorOverlay" aria-labelledby="errorTitle">
-    <div class="errorCard">
-      <div class="errorTitle" id="errorTitle" data-i18n="errorTitle">出错了</div>
-      <div class="errorMsg" id="errorMsg"></div>
-      <button class="errorBtn" id="errorBtn" data-i18n="errorBtn">知道了</button>
-    </div>
-  </dialog>
-
   <div class="loader" id="loader" aria-busy="true">
-    <div class="tiles"><div class="t"></div><div class="t"></div>
-      <div class="t"></div><div class="t"></div></div>
-    <p id="loaderText" data-i18n="loaderText">连 接 中</p>
+    <div class="loader-mark" aria-hidden="true">雀</div>
+    <p id="loaderText" data-i18n="loaderText">连接中</p>
   </div>
 
-<!-- importmap 仅用于非 Vite 开发模式 (npm start).
-     Vite 构建时会清空此 importmap, 通过 alias 解析 three -->
+<!-- importmap 仅用于非 Vite 开发模式 (npm start), 指向 npm 安装的 three;
+     Vite 构建时此 importmap 会被剔除, three 由 rollup 直接解析打包 -->
 <script type="importmap">
 {"imports":{
-  "three":"/vendor/three/three.module.js",
-  "three/addons/":"/vendor/three/addons/"
+  "three":"/node_modules/three/build/three.module.js",
+  "three/addons/":"/node_modules/three/examples/jsm/"
 }}
 </script>
 

@@ -139,7 +139,8 @@ function canMeldsSorted(sortedKeys: string[], counts: Record<string, number>, ne
   return false;
 }
 
-/** canMelds 的公开入口 (自行排序 key) */
+/** canMelds 的公开入口 (自行排序 key)。生产代码全走 canWin 内部的 canMeldsSorted;
+ *  此公开包装仅作为测试入口保留 (test/mahjong.test.ts 直接驱动它)。 */
 export function canMelds(counts: Record<string, number>, need: number): boolean {
   return canMeldsSorted(Object.keys(counts).sort(), counts, need);
 }
@@ -459,12 +460,16 @@ export function calcScore(args: CalcScoreArgs): ScoreResult {
   }
 
   // === 国标常见番型扩展 ===
-  // 基于《中国麻将竞赛规则》(国标) 常见番型, 简化为 1-4 番
+  // 基于《中国麻将竞赛规则》(国标) 常见番型, 简化为 1-4 番。
+  // 门前清的国标定义是「没有吃、碰、明杠」—— 暗杠不破门前清。
+  // meldCount 只数副露组数, 暗杠 (ckong) 也计入, 因此这里必须显式排除:
+  // 只有「零副露」或「副露全部为暗杠」才算门清状态。
+  const isConcealedState = meldCount === 0 || melds.every((m) => m.kind === 'ckong');
 
-  // 9. 门前清 (1 番): 无副露且点炮胡 (国标: 门前清指门清状态下的点和)
-  if (meldCount === 0 && !selfDraw && !isSevenPairs) {
+  // 9. 门前清 (1 番): 门清状态且点炮胡 (国标: 门前清指门清状态下的点和)
+  if (isConcealedState && !selfDraw && !isSevenPairs) {
     fan += 1;
-    breakdown.push({ name: '门前清', fan: 1, reason: '无副露' });
+    breakdown.push({ name: '门前清', fan: 1, reason: '门清 (暗杠不破门清)' });
   }
 
   // 10. 无字 (1 番): 无字牌且有 1/9 (与断幺互斥, 断幺时不叠加)
@@ -557,6 +562,7 @@ export function calcScore(args: CalcScoreArgs): ScoreResult {
   }
 
   // 17/24. 三暗刻 (2 番) / 双暗刻 (1 番): 拆分中暗刻的最大组数
+  // 暗杠 (ckong) 同样是暗刻 (国标口径), 与暗手刻子合并计数
   if (!isSevenPairs && splits.length > 0) {
     let maxTriplets = 0;
     for (const s of splits) {
@@ -564,6 +570,7 @@ export function calcScore(args: CalcScoreArgs): ScoreResult {
       for (const st of s.sets) if (st.kind === 'triplet') n++;
       if (n > maxTriplets) maxTriplets = n;
     }
+    maxTriplets += melds.filter((m) => m.kind === 'ckong').length;
     if (maxTriplets >= 3) {
       fan += 2;
       breakdown.push({ name: '三暗刻', fan: 2, reason: `${maxTriplets} 组暗刻` });
@@ -596,10 +603,10 @@ export function calcScore(args: CalcScoreArgs): ScoreResult {
     breakdown.push({ name: '全求人', fan: 2, reason: '4 副露 + 点炮单钓' });
   }
 
-  // 20. 不求人 (1 番): 门前清 + 自摸 (无副露且自摸)
-  if (meldCount === 0 && selfDraw && !isSevenPairs) {
+  // 20. 不求人 (1 番): 门前清 + 自摸 (门清状态且自摸, 暗杠不破门清)
+  if (isConcealedState && selfDraw && !isSevenPairs) {
     fan += 1;
-    breakdown.push({ name: '不求人', fan: 1, reason: '门前清自摸' });
+    breakdown.push({ name: '不求人', fan: 1, reason: '门清自摸' });
   }
 
   // 25. 五门齐 (3 番): 万/筒/条/风牌/箭牌五种全有

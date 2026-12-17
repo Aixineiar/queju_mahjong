@@ -80,12 +80,21 @@ jobs:
           PORT=18080 NODE_ENV=test node scripts/e2e-accelerated.ts
           kill $SERVER_PID 2>/dev/null || true
 
+      - name: Multi-round stability test
+        # 多局稳定性: 牌墙顺序 / 每局重洗 / 连庄规则 (依赖同一个测试服务端)
+        run: |
+          NODE_ENV=test PORT=18080 node server.ts &
+          SERVER_PID=$!
+          sleep 2
+          PORT=18080 NODE_ENV=test node scripts/test-multi-round.ts
+          kill $SERVER_PID 2>/dev/null || true
+
       - name: Anomaly injection tests
         run: |
           NODE_ENV=test PORT=18099 node server.ts &
           SERVER_PID=$!
           sleep 2
-          PORT=18099 NODE_ENV=test node scripts/_anomaly_tests.ts
+          TEST_PORT=18099 NODE_ENV=test node scripts/_anomaly_tests.ts
           kill $SERVER_PID 2>/dev/null || true
 
       - name: Install Chrome for Puppeteer
@@ -95,8 +104,10 @@ jobs:
         run: npx puppeteer browsers install chrome
 
       - name: Performance baseline test with strict gate
-        # 性能基线测试, 设硬门禁: FPS < 50 即失败
+        # 性能基线测试, 设硬门禁: FPS < 50 即失败; CI 已安装 Chrome, 因此要求 Chrome 存在
         if: matrix.node-version == 24
+        env:
+          REQUIRE_CHROME: '1'
         run: |
           NODE_ENV=test PORT=18080 node server.ts &
           SERVER_PID=$!

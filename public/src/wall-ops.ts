@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TileFactory } from './tile-factory.ts';
 import { sceneRefs } from './state/scene-refs.ts';
-import { CFG } from './constants.ts';
+import { CFG, IS_MOBILE } from './constants.ts';
 import { generateWallPositions, generateWallBackPositions, type WallRecord } from './wall-positions.ts';
 
 // 复用 Object3D 计算位姿矩阵, 避免逐张 new
@@ -113,6 +113,15 @@ function tileVertices(baseGeo: THREE.BufferGeometry, rec: WallRecord): TileVerti
   return tv;
 }
 
+// 合并牌墙投/收阴影: 只是 1 个 draw call, 但能让牌墙在桌面与彼此之间有真实遮挡。
+// 两条构建路径 (buildWallMesh 的共享几何 / resetWallToCanonical 的预构建几何)
+// 必须用同一份标记 —— 漏掉预构建分支, "再来一局"后牌墙会永久失去影子, 且因为
+// 阴影贴图是按需更新, 肉眼很难第一时间发现。
+function applyWallShadowFlags(mesh: THREE.Mesh): void {
+  mesh.castShadow = !IS_MOBILE;
+  mesh.receiveShadow = !IS_MOBILE;
+}
+
 // 基于未取的记录重建合并几何; 替换 sceneRefs.wallMesh.geometry
 //
 // 材质分组: mergeGeometries(geos, true) 会把每个输入 geometry 整体
@@ -170,8 +179,7 @@ export function buildWallMesh() {
     // 首次构建: 创建 mesh + 加入 wallGroup
     if (!TileFactory.backMats) return; // init 前不应走到这里, 防御
     const mesh = new THREE.Mesh(geo, TileFactory.backMats);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    applyWallShadowFlags(mesh);
     sceneRefs.wallMesh = mesh;
     if (sceneRefs.wallGroup) sceneRefs.wallGroup.add(mesh);
   } else {
@@ -228,8 +236,6 @@ export function dissolveWallToMeshes(): THREE.Mesh[] {
     mesh.quaternion.identity();
     mesh.scale.set(1, 1, 1);
     mesh.visible = true;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
     _wallTileObj.position.set(rec.x, rec.y, rec.z);
     _wallTileObj.rotation.set(0, rec.rotY, 0, 'YXZ');
     _wallTileObj.rotateX(Math.PI / 2);
@@ -393,8 +399,7 @@ export function resetWallToCanonical(prebuild?: WallPrebuild | null) {
       sceneRefs.wallMesh.visible = true;
     } else {
       const mesh = new THREE.Mesh(prebuild.geometry, TileFactory.backMats);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
+      applyWallShadowFlags(mesh);
       sceneRefs.wallMesh = mesh;
       sceneRefs.wallGroup.add(mesh);
     }

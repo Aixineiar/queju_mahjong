@@ -198,7 +198,7 @@ function _flushSec(): void {
 function _buildHud(): void {
   if (perf._hud) return;
   // 样式在 theme/perf.css (.perf-hud 系列), 引用 tokens.css 的层级/字号 token;
-  // 此前 26 处内联 style 自成调色板, 已收敛 (阈值色 --perf-ok/warn/bad)
+  // 不要写 26 处内联 style 自成调色板 (阈值色统一用 --perf-ok/warn/bad)
   const hud = document.createElement('div');
   hud.id = 'perf-hud';
   hud.className = 'perf-hud';

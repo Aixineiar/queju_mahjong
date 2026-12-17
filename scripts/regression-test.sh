@@ -3,6 +3,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# CRLF 兼容检查: Windows 下若脚本以 CRLF 保存, bash 会在每行末尾报
+# $'\r': command not found。.gitattributes 已声明 *.sh eol=lf, 这里再兜底提示。
+if grep -q $'\r' "$0" 2>/dev/null; then
+  echo "[warn] $0 含 CRLF 换行 (git 重新检出或 dos2unix 后可消除); 继续执行"
+fi
+
 echo "============================================================"
 echo "  雀局项目全量回归验证"
 echo "============================================================"
@@ -46,10 +52,10 @@ fi
 
 echo ""
 echo "[6/8] 启动服务器 (开发模式)"
-PORT=18080 LOG_LEVEL=info node server.ts > /tmp/server_out.log 2>&1 &
+PORT=${TEST_PORT:-18080} LOG_LEVEL=info node server.ts > /tmp/server_out.log 2>&1 &
 SERVER_PID=$!
 sleep 2
-if curl -s -o /dev/null -w "%{http_code}" http://localhost:18080/ | grep -q "200"; then
+if curl -s -o /dev/null -w "%{http_code}" http://localhost:${TEST_PORT:-18080}/ | grep -q "200"; then
   echo "  ✓ 服务器启动成功 (PID=$SERVER_PID, port=18080)"
 else
   echo "  ✗ 服务器启动失败"
@@ -60,8 +66,8 @@ fi
 
 echo ""
 echo "[7/8] HTTP 静态资源 + 路径穿越防护"
-for url in "/" "/game.html" "/proto/protocol.mjs" "/vendor/three/three.module.js" "/vendor/cannon-es/cannon-es.js"; do
-  code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:18080$url")
+for url in "/" "/game.html" "/proto/protocol.mjs" "/vendor/three/three.module.js"; do
+  code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:${TEST_PORT:-18080}$url")
   if [ "$code" = "200" ]; then
     echo "  ✓ $url -> 200"
   else
@@ -69,7 +75,7 @@ for url in "/" "/game.html" "/proto/protocol.mjs" "/vendor/three/three.module.js
   fi
 done
 for url in "/../package.json" "/../etc/passwd" "/etc/passwd"; do
-  code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:18080$url")
+  code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:${TEST_PORT:-18080}$url")
   if [ "$code" = "404" ] || [ "$code" = "403" ]; then
     echo "  ✓ 路径穿越拒绝: $url -> $code"
   else
@@ -85,7 +91,7 @@ import WebSocket from 'ws';
 
 function test(label, fn) {
   return new Promise((resolve) => {
-    const ws = new WebSocket('ws://localhost:18080');
+    const ws = new WebSocket('ws://localhost:' + (process.env.TEST_PORT || '18080'));
     ws.on('open', async () => {
       try {
         await fn(ws);
@@ -105,18 +111,21 @@ function test(label, fn) {
 }
 
 (async () => {
-  // 测试 1: XSS payload 被转义
-  await test('XSS payload 转义', (ws) => {
+  // 测试 1: XSS payload 存储原文, 渲染层由 textContent/DOM API 防注入 (审计 D7-#2)。
+  // 存储层不再做 HTML 转义 (双重转义会显示成 Tom&amp;Jerry), 因此断言:
+  //   a) 存储值与输入一致 (无实体转义)
+  //   b) < > 未被当作标签消费 (JSON 文本层原样传输, 浏览器端不解析)
+  await test('XSS payload 存储原文 (渲染层防注入)', (ws) => {
     return new Promise((resolve) => {
       ws.send(JSON.stringify({ type: 'join', seat: 0, name: '<b>x</b>' }));
       ws.on('message', (d) => {
         const m = JSON.parse(d);
         if (m.type === 'welcome') {
           const stored = m.roomSeats[0].name;
-          if (!stored.includes('<') && !stored.includes('>') && stored.includes('&lt;') && stored.includes('&gt;')) {
-            console.log('  ✓ XSS payload 被转义:', JSON.stringify(stored));
+          if (stored === '<b>x</b>') {
+            console.log('  ✓ XSS payload 存储原文 (渲染层 textContent 免疫):', JSON.stringify(stored));
           } else {
-            console.log('  ✗ XSS 防护失败:', JSON.stringify(stored));
+            console.log('  ✗ XSS payload 存储值异常:', JSON.stringify(stored));
           }
           resolve();
         }

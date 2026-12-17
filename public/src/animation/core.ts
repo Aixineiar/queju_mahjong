@@ -80,7 +80,7 @@ export interface TweenBodyOpts {
 //   onDone: 完成回调 — 正常完成与被取消 (finish) 两条路径都保证触发且仅触发一次
 //
 // 取消路径的收尾: cancelAnimsFor 标记 dead 后, 主循环丢弃该动画前会调用其
-// finish(): 吸附到终末位姿并触发 onDone。此前 dead 动画直接被丢弃, onDone
+// finish(): 吸附到终末位姿并触发 onDone。直接丢弃 dead 动画会让 onDone
 // 永远不触发, 调用方只能退回 setTimeout 猜时长兜底 (见 handlers/play.ts 注释)。
 export function tweenBody(opts: TweenBodyOpts): void {
   const {

@@ -1,0 +1,18 @@
+# 换行与二进制策略 — 统一 LF, 避免 Windows/macOS 协作时整文件 diff
+# (Prettier 已显式 endOfLine: "lf", 这里保证 git 检出/提交两侧一致)
+* text=auto eol=lf
+
+# shell 脚本必须是 LF, 否则 bash 报 $'\r': command not found
+*.sh text eol=lf
+*.bash text eol=lf
+
+# 二进制资产: 不做任何换行转换或文本 diff
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff2 binary
+*.mp3 binary
+*.ogg binary

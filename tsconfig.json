@@ -17,8 +17,6 @@
     "ignoreDeprecations": "6.0",
     "baseUrl": ".",
     "paths": {
-      "/proto/protocol": ["public/proto/protocol"],
-      "/proto/protocol.mjs": ["public/proto/protocol"],
       "/lib/*": ["lib/*"],
       "/lib/*.ts": ["lib/*.ts"]
     }
@@ -37,5 +35,5 @@
     "scripts/**/*.ts",
     "scripts/**/*.mjs"
   ],
-  "exclude": ["node_modules", "vendor", "dist"]
+  "exclude": ["node_modules", "dist"]
 }

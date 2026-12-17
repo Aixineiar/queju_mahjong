@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { Tex } from './tex.ts';
-import { CFG } from './constants.ts';
+import { CFG, IS_MOBILE } from './constants.ts';
 
 interface TileFactoryState {
   geo: RoundedBoxGeometry | null;
@@ -37,7 +37,10 @@ const FINISH = {
 // 牌面材质缓存 — key 为 `${type}|${value}`, 共 34 种。
 // 同一牌型共享材质, Three.js 才能按材质排序合批; 若每张牌各建一个材质,
 // 手牌/弃牌/副露各产生 6 个 draw call 且完全无法合批。
-const _faceMatCache = new Map<string, THREE.MeshStandardMaterial>();
+// 牌面用 MeshPhysicalMaterial 叠一层 clearcoat 釉光 (与 docs/SCENE-CONTRACT.md
+// 的"牌面 | MeshPhysicalMaterial + clearcoat"一致): 34 个物理材质, program
+// 数量仍在可控范围; 侧面/牌背保持 Standard, 不额外增加 shader 变体。
+const _faceMatCache = new Map<string, THREE.MeshPhysicalMaterial>();
 
 // RoundedBoxGeometry 把 UV 0..1 铺满整张面, 包含倒角圆弧区。
 // 于是牌面素材里靠近边缘的装饰边框会被贴到圆弧上"折弯"—— 34 种牌面无一幸免。
@@ -128,18 +131,23 @@ const TileFactory: TileFactoryState = {
       // 必须一并关闭 mipmap, 否则会在 atlas 层面重建 mip 链 (见 tex.ts 注释)
       faceTex.generateMipmaps = false;
       faceTex.minFilter = atlasTex.minFilter;
-      faceMat = new THREE.MeshStandardMaterial({
+      faceMat = new THREE.MeshPhysicalMaterial({
         map: faceTex,
         roughness: FINISH.face.roughness,
         metalness: FINISH.face.metalness,
+        // 釉面: 麻将牌是上釉树脂/骨牌, 高光应有一层清漆反射而非纯哑光
+        clearcoat: 0.35,
+        clearcoatRoughness: 0.16,
+        envMapIntensity: 0.9,
       });
       _faceMatCache.set(key, faceMat);
     }
 
     const mats = [this.sideMat, this.sideMat, this.sideMat, this.sideMat, faceMat, this.backMat];
     const mesh = new THREE.Mesh(this.geo, mats);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    // 牌面/牌背都要投影并接收阴影 (移动端关闭, 与 init.ts 的 shadowMap.enabled 一致)
+    mesh.castShadow = !IS_MOBILE;
+    mesh.receiveShadow = !IS_MOBILE;
     mesh.userData = { type, value };
     return mesh;
   },
@@ -147,8 +155,8 @@ const TileFactory: TileFactoryState = {
     if (!this.sideMat || !this.backMat || !this.geo) throw new Error('TileFactory.createBack called before init()');
     const mats = [this.sideMat, this.sideMat, this.sideMat, this.sideMat, this.backMat, this.backMat];
     const mesh = new THREE.Mesh(this.geo, mats);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    mesh.castShadow = !IS_MOBILE;
+    mesh.receiveShadow = !IS_MOBILE;
     return mesh;
   },
   // 是否为全局共享材质 (侧面/牌背/缓存的牌面)。共享材质不能随某张牌 dispose,

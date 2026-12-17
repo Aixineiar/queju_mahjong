@@ -455,3 +455,38 @@ test('三暗刻不与双暗刻同时计算', () => {
   assert.ok(names.includes('三暗刻'), '应含三暗刻');
   assert.ok(!names.includes('双暗刻'), '不应含双暗刻 (与三暗刻互斥)');
 });
+
+// === 三暗刻 — 暗杠计入暗刻数 (国标口径) ===
+test('三暗刻 — 1 暗杠 + 2 组暗手刻子 → 计三暗刻', () => {
+  // 1 副露 (暗杠) → 暗手 10 张 = (4-1)*3+1 (点炮等待手)
+  const concealed = makeTiles([
+    ['wan', 1],
+    ['wan', 1],
+    ['wan', 1],
+    ['wan', 9],
+    ['wan', 9],
+    ['wan', 9],
+    ['tong', 1],
+    ['tong', 2],
+    ['tong', 3],
+    ['tiao', 5],
+  ]);
+  const melds: Meld[] = [
+    {
+      kind: 'ckong',
+      tiles: makeTiles([
+        ['tiao', 7],
+        ['tiao', 7],
+        ['tiao', 7],
+        ['tiao', 7],
+      ]),
+      fromSeat: 0,
+    },
+  ];
+  const winTile: Tile = { type: 'tiao', value: 5 };
+  const score = calcScore({ concealed, melds, winTile, selfDraw: false });
+  assert.ok(
+    score.breakdown.some((b) => b.name === '三暗刻'),
+    '暗杠应计入暗刻数: 1 暗杠 + 2 暗手刻 = 三暗刻 (旧实现漏计, 只给双暗刻)'
+  );
+});

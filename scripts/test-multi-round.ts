@@ -11,7 +11,7 @@
  */
 import WebSocket from 'ws';
 
-const PORT = parseInt(process.env.TEST_PORT || '18080', 10);
+const PORT = parseInt(process.env.TEST_PORT || process.env.PORT || '18080', 10);
 const URL = `ws://localhost:${PORT}`;
 const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
 
@@ -32,6 +32,7 @@ function mkClient(name: string, seat: number) {
     diceValues: null,
     gameOver: false,
     winner: -1,
+    newDealer: -1, // winBc 广播的下局庄家 (连庄验证用)
     melds: [] as any[],
     selfOptions: null,
     errors: [] as any[],
@@ -72,6 +73,7 @@ function mkClient(name: string, seat: number) {
       case 'winBc':
         st.gameOver = true;
         st.winner = m.seat;
+        st.newDealer = m.newDealer;
         break;
       case 'error':
         st.errors.push(m.msg);
@@ -156,6 +158,16 @@ async function main() {
     process.exit(1);
   }
   console.log('  ✓ 第2局进入发牌阶段');
+
+  // 连庄规则验证: 第1局庄家自摸胡 → 第2局庄家必须等于第1局 WIN_BC 宣称的 newDealer。
+  // (不要在每局重投骰选庄: 那会覆盖 calcNextDealer 的结果, 连庄规则形同虚设)
+  const claimedDealer = clients[0].newDealer;
+  const actualDealer2 = clients[0].dealer;
+  if (actualDealer2 !== claimedDealer) {
+    console.log(`  ✗ 连庄规则未生效: 第1局宣称 newDealer=seat${claimedDealer}, 第2局实际庄家=seat${actualDealer2}`);
+    process.exit(1);
+  }
+  console.log(`  ✓ 连庄规则生效: 第2局庄家 seat${actualDealer2} 与第1局宣称的 newDealer 一致`);
 
   // 重置客户端状态 (在 testDeal 之前重置 dealOrder)
   clients.forEach((c) => {

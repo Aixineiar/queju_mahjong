@@ -17,15 +17,20 @@ const FRAMES = parseInt(process.argv[3] || '1000', 10);
 const BASELINE_FILE = 'perf-baseline.json';
 
 async function main() {
+  // Chrome 探测在动态 import puppeteer 之前: 没有浏览器时打印清晰跳过原因并以 0 退出
+  // (CI 设置 REQUIRE_CHROME=1 则视为失败, 不会静默放过性能门禁)
+  const { requireChromeOrSkip } = await import('./_chrome.mjs');
+  const chrome = await requireChromeOrSkip({ requireChrome: process.env.REQUIRE_CHROME === '1' });
   let browser;
   try {
     const puppeteer = (await import('puppeteer')).default;
     browser = await puppeteer.launch({
+      executablePath: chrome,
       headless: true as any,
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader'],
     });
   } catch (e: any) {
-    console.error('puppeteer 未安装, 请运行: npm install --save-dev puppeteer');
+    console.error('Puppeteer 启动失败 (依赖已安装但浏览器不可用?)');
     console.error('错误:', e.message);
     process.exit(2);
   }

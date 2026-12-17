@@ -20,18 +20,32 @@ import {
   IS_MOBILE,
   dlog,
   tileSortKey,
+  tileLabel,
 } from './constants.ts';
 import { setEmissive, finalizeThrow } from './board.ts';
 import { toast, updateDiscardBtn } from './ui.ts';
-import { ZH } from './i18n/zh.ts';
+import { T, fmtFill } from './i18n/index.ts';
 import { animateTo } from './animation/tile-anims.ts';
 import { yawQuatCached, restBody, _Y_AXIS } from './geo.ts';
+import { playSound } from './audio.ts';
+import { CAMERA } from './scene/env/layout.ts';
 
 const raycaster = new THREE.Raycaster();
 const mouse = new THREE.Vector2();
 const dragPlane = new THREE.Plane();
 const intersectPt = new THREE.Vector3();
 const _localPt = new THREE.Vector3();
+
+// 长按悬空: 按住手牌超过该时长且未拖动/未松手, 牌直接提起 (不用等拖动 6px)
+const HOLD_LIFT_MS = 120;
+let _holdTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearHoldTimer() {
+  if (_holdTimer !== null) {
+    clearTimeout(_holdTimer);
+    _holdTimer = null;
+  }
+}
 
 function getNDC(e: any) {
   const r = sceneRefs.renderer!.domElement.getBoundingClientRect();
@@ -43,10 +57,28 @@ function handMeshes() {
   return handState.myHand.map((o: any) => o.mesh);
 }
 
+/**
+ * 选中牌的文字回显 (HUD 可见 + aria-live 播报)。
+ * 纯键盘/读屏用户看不到 3D 高亮, 必须有一条文字告诉他们"当前选中的是哪张、
+ * 第几张", 否则方向键移动选择是完全不可感知的。
+ */
+function echoSelection() {
+  const node = document.getElementById('selectionEcho');
+  if (!node) return;
+  const sel = interactionState.selected;
+  const idx = sel ? handState.myHand.indexOf(sel) : -1;
+  node.textContent =
+    sel && idx >= 0
+      ? fmtFill(T.selectionEchoFmt, { tile: tileLabel(sel as any), idx: idx + 1, total: handState.myHand.length })
+      : '';
+}
+
 function selectHand(obj: any) {
   for (const o of handState.myHand) setEmissive(o.mesh, EMISSIVE.OFF);
   interactionState.selected = obj;
   setEmissive(obj.mesh, EMISSIVE.SELECT);
+  playSound('select');
+  echoSelection();
   updateDiscardBtn();
 }
 
@@ -55,6 +87,7 @@ function clearSelect() {
     setEmissive(interactionState.selected.mesh, EMISSIVE.OFF);
   }
   interactionState.selected = null;
+  echoSelection();
   updateDiscardBtn();
 }
 
@@ -66,11 +99,11 @@ function onPointerDown(e: any) {
   if (e.button === 2) {
     // 右键 = 打出已选中的牌
     if (gameState.currentTurn !== MY_SEAT) {
-      toast(ZH.toastNotYourTurn, 1200);
+      toast(T.toastNotYourTurn, 1200);
       return;
     }
     if (!interactionState.selected || !handState.myHand.includes(interactionState.selected)) {
-      toast(ZH.toastSelectFirstRight, 1600);
+      toast(T.toastSelectFirstRight, 1600);
       return;
     }
     finalizeThrow(interactionState.selected);
@@ -86,6 +119,14 @@ function onPointerDown(e: any) {
   selectHand(obj);
   interactionState.pending = { obj, sx: e.clientX, sy: e.clientY };
   if (sceneRefs.controls) sceneRefs.controls.enabled = false;
+  // 长按悬空: 按住不动超过 HOLD_LIFT_MS 直接起牌, 不必先拖动 6px
+  clearHoldTimer();
+  _holdTimer = setTimeout(() => {
+    _holdTimer = null;
+    if (!interactionState.pending || interactionState.dragging) return;
+    if (interactionState.pending.obj !== obj) return;
+    beginArrangeDrag(obj);
+  }, HOLD_LIFT_MS);
   // 指针捕获: 拖到画布外才松手时仍能收到 pointerup / pointercancel。
   // 缺了它, 在画布外释放就永远等不到 onPointerUp —— dragging 卡在 true、
   // controls 永久禁用、牌悬在半空, 相机再也不能转动。
@@ -200,6 +241,8 @@ function onPointerMove(e: any) {
   if (interactionState.pending && !interactionState.dragging) {
     if (Math.hypot(e.clientX - interactionState.pending.sx, e.clientY - interactionState.pending.sy) < DRAG_THRESH)
       return;
+    // 未满长按时长就开始拖动: 走快速拖拽路径, 取消长按计时
+    clearHoldTimer();
     beginArrangeDrag(interactionState.pending.obj);
   }
   if (!interactionState.dragging || !interactionState.selected || interactionState.dragMode !== 'move') return;
@@ -239,6 +282,7 @@ function reorderDuringDrag() {
 }
 
 function onPointerUp() {
+  clearHoldTimer();
   if (interactionState.pending && !interactionState.dragging) {
     interactionState.pending = null;
     if (sceneRefs.controls) sceneRefs.controls.enabled = true;
@@ -298,7 +342,9 @@ function onTouchMove(e: TouchEvent) {
     const factor = _touchPinchDist > 0 ? dist / _touchPinchDist : 1;
     offset.multiplyScalar(factor);
     const len = offset.length();
-    const clamped = Math.max(12, Math.min(42, len));
+    // 上限/下限与 OrbitControls (scene/init.ts, 取自 env/layout.ts 的 CAMERA) 对齐:
+    // 超过 maxDist 时相机穿出房间墙外, 会看见墙背面/场景空洞。
+    const clamped = Math.max(CAMERA.minDist, Math.min(CAMERA.maxDist, len));
     offset.setLength(clamped);
     sceneRefs.camera.position.copy(target).add(offset);
     sceneRefs._controlsDirty = true;
@@ -315,6 +361,65 @@ function onTouchEnd(e: TouchEvent) {
   }
 }
 
+// ============ 键盘操作 (无鼠标完成选牌 + 出牌) ============
+// 手牌选中的唯一入口原本是指针射线拾取, 纯键盘用户能进牌桌但永远打不出牌
+// (WCAG 2.1.1)。这里补上: ←/→ 移动选中、Enter/Space 打出、Esc 取消。
+// 输入框/对话框/原生按钮聚焦时不抢占按键 (避免与原生行为重复触发)。
+function isTypingTarget(t: EventTarget | null): boolean {
+  const el = t as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+}
+
+function isNativeInteractive(t: EventTarget | null): boolean {
+  const el = t as HTMLElement | null;
+  if (!el) return false;
+  return /^(BUTTON|A|INPUT|SELECT|TEXTAREA)$/.test(el.tagName);
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.defaultPrevented || isTypingTarget(e.target)) return;
+  // 结算/错误弹窗打开期间不抢键盘: 交给 <dialog> 的原生焦点陷阱与 Esc
+  if (document.querySelector('dialog[open]')) return;
+  if (gameState.phase !== PHASE.PLAY || gameState.gameEnded) return;
+  const hand = handState.myHand;
+  if (!hand.length) return;
+  const myTurn = gameState.currentTurn === MY_SEAT;
+
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    const dir = e.key === 'ArrowRight' ? 1 : -1;
+    const cur = interactionState.selected ? hand.indexOf(interactionState.selected) : -1;
+    const next = cur < 0 ? (dir > 0 ? 0 : hand.length - 1) : (cur + dir + hand.length) % hand.length;
+    selectHand(hand[next]);
+    e.preventDefault();
+    return;
+  }
+
+  if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+    if (isNativeInteractive(e.target)) return; // 焦点在按钮上: 走原生 click, 避免双重出牌
+    if (!myTurn) {
+      toast(T.toastNotYourTurn, 1200);
+      e.preventDefault();
+      return;
+    }
+    const sel = interactionState.selected;
+    if (!sel || !hand.includes(sel)) {
+      toast(T.toastSelectFirst, 1500);
+      e.preventDefault();
+      return;
+    }
+    finalizeThrow(sel);
+    e.preventDefault();
+    return;
+  }
+
+  if (e.key === 'Escape') {
+    // 不清 defaultPrevented: 工具弹卡的 Esc 收起由 main.ts 另行处理
+    clearSelect();
+  }
+}
+
 function bindInteraction() {
   const el = sceneRefs.renderer!.domElement;
   el.addEventListener('pointerdown', onPointerDown);
@@ -325,6 +430,8 @@ function bindInteraction() {
   el.addEventListener('pointercancel', onPointerUp);
   el.addEventListener('contextmenu', onContext);
   el.style.cursor = 'grab';
+  // 键盘: 挂在 document 上, 这样焦点在 body/画布/任意非输入控件时都生效
+  document.addEventListener('keydown', onKeyDown);
 
   // 移动端触摸手势 (双指捏合缩放)
   if (IS_MOBILE) {
@@ -350,4 +457,5 @@ export {
   relayoutHand,
   sortMyHand,
   sortAndRelayoutHand,
+  onKeyDown,
 };

@@ -13,6 +13,9 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - LOG_FORMAT=${LOG_FORMAT:-json}
       - MAX_CONNECTIONS=${MAX_CONNECTIONS:-100}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
+      # /api/rooms 与 /api/records 的鉴权 token (公网部署建议设置, 留空 = 无鉴权)
+      - ROOMS_API_TOKEN=${ROOMS_API_TOKEN:-}
     restart: unless-stopped
     healthcheck:
       test: ['CMD', 'wget', '--quiet', '--tries=1', '--spider', 'http://localhost:8080/health']

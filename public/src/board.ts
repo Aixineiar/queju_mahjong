@@ -30,10 +30,12 @@ import { flyToGrid, flyFromGridToWall } from './animation/wall-anims.ts';
 import { _X_AXIS } from './animation/core.ts';
 import { scheduleAt, cancelTask, type ScheduledTask } from './animation/scheduler.ts';
 import { toast, hideClaimBar, updateDiscardBtn, hideWinOverlay } from './ui.ts';
-import { ZH } from './i18n/zh.ts';
+import { T } from './i18n/index.ts';
 import { emit, EV } from './events.ts';
 import { send as wsSend } from './network.ts';
 import { makeTileBody, yawQuat } from './geo.ts';
+import { setShadowDirty } from './scene/shadow.ts';
+import { playSound } from './audio.ts';
 import { generateWallPositions, generateWallBackPositions, generateQuadrantGridPositions } from './wall-positions.ts';
 import {
   dissolveWallToMeshes,
@@ -82,8 +84,9 @@ function ensureArrow() {
   c.width = s;
   c.height = s;
   const x: any = c.getContext('2d');
-  x.fillStyle = '#ffffff';
-  x.strokeStyle = 'rgba(60,60,60,.6)';
+  // 颜色与桌体木色一致 (scene.ts railMat color #a87848), 描边用深一档木色
+  x.fillStyle = '#a87848';
+  x.strokeStyle = 'rgba(74,50,26,.75)';
   x.lineWidth = 3;
   x.lineJoin = 'round';
   x.beginPath();
@@ -140,11 +143,11 @@ function highlightLastDiscard() {
 // ============ 出牌 (抛牌动画 + 发送 DISCARD) ============
 function finalizeThrow(obj: any) {
   if (gameState.currentTurn !== MY_SEAT) {
-    toast(ZH.toastNotYourTurn, 1200);
+    toast(T.toastNotYourTurn, 1200);
     return;
   }
   if (myTotalTiles() < 14) {
-    toast(ZH.toastDrawFirst, 1500);
+    toast(T.toastDrawFirst, 1500);
     return;
   }
   const idx = handState.myHand.indexOf(obj);
@@ -160,6 +163,7 @@ function finalizeThrow(obj: any) {
   gameState.lastDiscardBy = MY_SEAT;
   if (obj.mesh.parent !== sceneRefs.seatPivot) sceneRefs.seatPivot!.add(obj.mesh);
   tossDiscard(obj, placed.x, placed.z, rotY);
+  playSound('discard');
   // 弃牌坐标改由服务端按 idx 推导 (单一布局源), 客户端不再发送 x/z/rotY
   wsSend({ type: MSG.DISCARD, tileId: obj.id });
   highlightLastDiscard();
@@ -326,6 +330,9 @@ function _assignNearestPositions(everything: any, gridPositions: any, wallPositi
 }
 
 function resetBoard(animate = false, onComplete?: any) {
+  // 牌桌整体重建 (清空手牌/弃牌/副露/牌墙) 会改变大量牌的位姿, 阴影贴图
+  // 自动更新已关闭, 这里必须显式标脏, 否则影子会停在上一局。
+  setShadowDirty();
   // 两次重置可能重叠 (例如胡牌后 4 家几乎同时点"再来一局", 两条 PHASE.DICE 相继
   // 到达)。_resetAnimState 是单槽, 若不先收尾上一次就直接覆盖, 上一次的定时器
   // 仍会触发, 而它的守卫 `if (_resetAnimState && !_resetAnimState.finalized)`

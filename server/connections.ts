@@ -4,10 +4,11 @@
 // 职责:
 //   - WebSocketServer 创建 (permessage-deflate 压缩)
 //   - 连接准入: 总连接数上限 / per-IP 上限 / Origin 校验
+//   - 连接绑定房间: WS URL ?room= 房间码 → Room (无参数 = 默认房间)
 //   - 心跳 (ping/pong, 已入座与 pre-JOIN 连接分别判定超时)
-//   - message 事件: 速率限制 + JSON 解析 + 转发 protocol 层
-//   - close 事件: 重连窗口 / 大厅 30s 清座 / 全员断线兜底
-//   - checkAllDisconnected: 全员断线 30s 后强制重置 phase=WAITING
+//   - message 事件: 速率限制 + JSON 解析 + 转发所绑房间的 protocol 层
+//   - close 事件: 重连窗口 / 大厅 30s 清座 / 游戏中断线 5min 兜底清座 /
+//     全员断线兜底 / 空房间清扫
 // 权威状态 (座位表 / 广播) 经 Room 读写, 不在本模块复制。
 // ------------------------------------------------------------
 import type http from 'node:http';
@@ -25,27 +26,35 @@ import {
   type RateLimiter,
 } from './security.ts';
 import { saveStats } from './stats.ts';
+import { normalizeRoomCode } from './rooms.ts';
 import type { Room } from './room.ts';
 
 const HEARTBEAT_INTERVAL_MS = 15 * 1000;
 const HEARTBEAT_TIMEOUT_MS = 30 * 1000; // 连续 2 次无 pong 视为断线
 
 export interface ConnectionsDeps {
-  room: Room;
+  /** 按房间码取 (或懒创建) 房间; 装配方注入 (见 server.ts / rooms.ts) */
+  getOrCreateRoom(code: string): Room;
+  /** 当前全部房间 */
+  allRooms(): Room[];
+  /** 回收空房间 (注册表删除; 默认房间由注册表侧保证不删) */
+  removeRoom(code: string): void;
 }
 
 export interface Connections {
   wss: WebSocketServer;
   totalConnections(): number;
-  checkAllDisconnected(): void;
+  /** 全员断线兜底检查 (按房间) */
+  checkAllDisconnected(room: Room): void;
   startHeartbeat(): void;
 }
 
 export function setupConnections(httpServer: http.Server, deps: ConnectionsDeps): Connections {
-  const { room } = deps;
-
-  // 全局连接数上限 (防 DoS: 攻击者打开大量 pre-JOIN 连接耗尽内存)
-  const MAX_CONNECTIONS = parseInt(process.env.MAX_CONNECTIONS || '100', 10);
+  // 全局连接数上限 (防 DoS: 攻击者打开大量 pre-JOIN 连接耗尽内存)。
+  // 非数字环境变量会让 parseInt 返回 NaN, `total >= NaN` 恒 false, 上限静默失效;
+  // 解析后必须做有限性校验并回退默认值。
+  const parsedMax = parseInt(process.env.MAX_CONNECTIONS || '100', 10);
+  const MAX_CONNECTIONS = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 100;
   let totalConnections = 0;
   // per-IP 连接数限制 + per-IP 速率聚合 (防单 IP 攻击 + 防重连绕过 per-connection rate limit)
   const ipConnections = new Map<string, number>();
@@ -81,25 +90,26 @@ export function setupConnections(httpServer: http.Server, deps: ConnectionsDeps)
     },
   });
 
-  // 检查全员断线状态, 启动兜底重置定时器
-  let allDisconnectedTimer: NodeJS.Timeout | null = null;
-  function checkAllDisconnected() {
+  // ---- 全员断线兜底 (按房间独立计时) ----
+  const allDisconnectedTimers = new Map<string, NodeJS.Timeout>();
+  function checkAllDisconnected(room: Room) {
     const seats = room.seats;
     const core = room.core;
     const anySeat = seats.some((s) => s !== null);
     const anyConnected = seats.some((s) => s && s.ws);
     // 仅在游戏进行中且无任何连接时启动
     if (core.phase !== PHASE.WAITING && anySeat && !anyConnected) {
-      if (!allDisconnectedTimer) {
+      if (!allDisconnectedTimers.has(room.code)) {
         logger.warn('ws', `全员断线, 启动 ${TIMING.allDisconnectedReset / 1000}s 兜底重置定时器`, {
           phase: core.phase,
+          room: room.code || 'default',
         });
-        allDisconnectedTimer = tick(() => {
-          allDisconnectedTimer = null;
+        const timer = tick(() => {
+          allDisconnectedTimers.delete(room.code);
           const stillAllDisconnected =
             core.phase !== PHASE.WAITING && seats.some((s) => s !== null) && !seats.some((s) => s && s.ws);
           if (stillAllDisconnected) {
-            logger.warn('ws', '全员断线超时, 强制重置服务器状态', { phase: core.phase });
+            logger.warn('ws', '全员断线超时, 强制重置服务器状态', { phase: core.phase, room: room.code || 'default' });
             // 清空所有座位
             for (let i = 0; i < 4; i++) {
               if (seats[i] && seats[i]!.reconnectTimer) {
@@ -115,36 +125,60 @@ export function setupConnections(httpServer: http.Server, deps: ConnectionsDeps)
             room.broadcast({ type: MSG.PHASE, phase: PHASE.WAITING });
           }
         }, TIMING.allDisconnectedReset);
+        allDisconnectedTimers.set(room.code, timer);
       }
-    } else if (allDisconnectedTimer && anyConnected) {
+    } else if (allDisconnectedTimers.has(room.code) && anyConnected) {
       // 有玩家重连, 取消兜底定时器
-      clearTimeout(allDisconnectedTimer);
-      allDisconnectedTimer = null;
-      logger.info('ws', '玩家重连, 取消全员断线兜底定时器');
+      const t = allDisconnectedTimers.get(room.code)!;
+      clearTimeout(t);
+      allDisconnectedTimers.delete(room.code);
+      logger.info('ws', '玩家重连, 取消全员断线兜底定时器', { room: room.code || 'default' });
+    }
+  }
+
+  // ---- 空房间清扫 (多房间回收) ----
+  function sweepEmptyRooms() {
+    for (const room of deps.allRooms()) {
+      if (room.code === '') continue; // 默认房间永驻
+      const hasOccupant = room.seats.some((s) => s !== null);
+      if (hasOccupant) continue;
+      let hasBoundClient = false;
+      for (const ws of wss.clients) {
+        if (ws.room === room) {
+          hasBoundClient = true;
+          break;
+        }
+      }
+      if (!hasBoundClient) {
+        logger.info('ws', '回收空房间', { room: room.code });
+        deps.removeRoom(room.code);
+      }
     }
   }
 
   function startHeartbeat() {
     setInterval(() => {
       const now = Date.now();
-      const seats = room.seats;
-      // 检查所有已入座 seat
-      for (let i = 0; i < 4; i++) {
-        const s = seats[i];
-        if (!s || !s.ws || s.ws.readyState !== s.ws.OPEN) continue;
-        if (s.lastPongAt && now - s.lastPongAt > HEARTBEAT_TIMEOUT_MS) {
-          logger.warn('ws', '心跳超时, 强制断开', { seat: i });
+      // 检查所有房间的已入座 seat
+      for (const room of deps.allRooms()) {
+        const seats = room.seats;
+        for (let i = 0; i < 4; i++) {
+          const s = seats[i];
+          if (!s || !s.ws || s.ws.readyState !== s.ws.OPEN) continue;
+          if (s.lastPongAt && now - s.lastPongAt > HEARTBEAT_TIMEOUT_MS) {
+            logger.warn('ws', '心跳超时, 强制断开', { seat: i, room: room.code || 'default' });
+            try {
+              s.ws.terminate();
+            } catch {
+              /* 忽略 */
+            }
+            continue;
+          }
           try {
-            s.ws.terminate();
+            s.ws.ping();
           } catch {
             /* 忽略 */
           }
-          continue;
-        }
-        try {
-          s.ws.ping();
-        } catch {
-          /* 忽略 */
         }
       }
       // 同时检查 pre-JOIN 连接 (wss.clients 包含所有连接)
@@ -168,6 +202,28 @@ export function setupConnections(httpServer: http.Server, deps: ConnectionsDeps)
         }
       }
     }, HEARTBEAT_INTERVAL_MS);
+    // 空房间清扫挂在心跳定时器之外的独立周期上
+    setInterval(() => sweepEmptyRooms(), TIMING.roomSweep).unref();
+  }
+
+  // ---- 清座: 重连窗口超时后座位仍无人时真正释放 ----
+  // 大厅 (WAITING) 与游戏中 (兜底超时) 共用同一实现, 只有时长不同。
+  function clearSeatIfStillGone(room: Room, seatIdx: number, name: string) {
+    const seats = room.seats;
+    if (seats[seatIdx] && !seats[seatIdx]!.ws) {
+      logger.info('ws', '重连/顶替超时, 清座', { seat: seatIdx, name, room: room.code || 'default' });
+      // 清座前保存累计计分/连庄计数, 同名玩家再入座时可恢复
+      if (seats[seatIdx])
+        saveStats(seats[seatIdx]!.playerId, name, seats[seatIdx]!.score, seats[seatIdx]!.consecutiveDealerWins);
+      seats[seatIdx] = null;
+      room.restartReady.delete(seatIdx);
+      room.broadcast({ type: MSG.PLAYER_LEFT, seat: seatIdx, name });
+      room.broadcastRoom();
+      if (room.core.phase !== PHASE.WAITING && !seats.some((s) => s)) {
+        room.core.phase = PHASE.WAITING;
+      }
+      checkAllDisconnected(room);
+    }
   }
 
   wss.on('connection', (ws, req) => {
@@ -191,6 +247,13 @@ export function setupConnections(httpServer: http.Server, deps: ConnectionsDeps)
       return;
     }
 
+    // 房间绑定: WS URL ?room=CODE (无参数 = 默认房间, 行为与单房间版本一致)
+    // 规范化收敛在 rooms.ts 的 normalizeRoomCode (勿在此内联同规则的正则链)
+    const url = req.url || '/';
+    const roomParam = new URLSearchParams(url.split('?')[1] || '').get('room');
+    const room = deps.getOrCreateRoom(normalizeRoomCode(roomParam));
+    ws.room = room;
+
     totalConnections++;
     ipConnections.set(clientIp, ipCount + 1);
     ws.mySeat = -1;
@@ -204,12 +267,18 @@ export function setupConnections(httpServer: http.Server, deps: ConnectionsDeps)
         room.seats[seat]!.lastPongAt = Date.now();
       }
     });
-    logger.info('ws', '新连接', { ip: clientIp, total: totalConnections });
+    logger.info('ws', '新连接', {
+      ip: clientIp,
+      total: totalConnections,
+      room: room.code || 'default',
+    });
     // 新连接先收到当前房间状态 (供大厅预览)
     room.send(ws, { type: MSG.ROOM_STATE, seats: room.roomSeatList(), phase: room.core.phase });
 
-    // 连接关闭时清理计数 + per-IP rate limiter (防止 Map 无限增长)
+    // 连接关闭: 计数清理 + 座位清理合并为单一 handler ——
+    // 分开写时维护者容易只改一处 (计数器或座位), 留下计数漂移。
     ws.on('close', () => {
+      // --- 连接计数 / per-IP 限流器清理 ---
       totalConnections = Math.max(0, totalConnections - 1);
       const c = ipConnections.get(clientIp) || 0;
       if (c <= 1) {
@@ -217,6 +286,42 @@ export function setupConnections(httpServer: http.Server, deps: ConnectionsDeps)
         ipRateLimiters.delete(clientIp); // 同时清理 per-IP rate limiter
       } else {
         ipConnections.set(clientIp, c - 1);
+      }
+      // --- 座位清理 ---
+      const seat = ws.mySeat;
+      const seats = room.seats;
+      const core = room.core;
+      if (seat !== undefined && seat >= 0 && seats[seat] && seats[seat]!.ws === ws) {
+        const name = seats[seat]!.name;
+        room.restartReady.delete(seat);
+        seats[seat]!.ws = null;
+        seats[seat]!.disconnectedAt = Date.now();
+        // 大厅阶段: 30 秒重连窗口后清座 (历史行为)
+        // 游戏进行中: 座位保留供随时重连, 但不再是无期限 —— 5 分钟兜底清座
+        // (与断线日志宣称的期限对齐), 且断线满一个重连窗口后座位可被其他
+        // 玩家顶替 (见 room.ts takeOverSeat)。必须设定时器: 否则断线且丢失
+        // seatToken 的玩家会永久锁死座位, 房间废到进程重启。
+        const isLobby = core.phase === PHASE.WAITING;
+        const deadlineMs = isLobby ? TIMING.reconnect : TIMING.disconnectSeatTimeout;
+        seats[seat]!.reconnectTimer = tick(() => {
+          clearSeatIfStillGone(room, seat, name);
+        }, deadlineMs);
+        checkAllDisconnected(room);
+        logger.info('ws', '玩家断线, 进入重连窗口', {
+          seat,
+          name,
+          phase: core.phase,
+          room: room.code || 'default',
+          deadlineMs,
+          takeoverAfterMs: isLobby ? null : TIMING.reconnect,
+        });
+        room.broadcast({
+          type: MSG.PLAYER_DISCONNECTED,
+          seat,
+          name,
+          reconnectDeadline: seats[seat]!.disconnectedAt + deadlineMs,
+        });
+        room.broadcastRoom();
       }
     });
 
@@ -244,6 +349,7 @@ export function setupConnections(httpServer: http.Server, deps: ConnectionsDeps)
         return;
       }
       try {
+        // 消息路由到该连接绑定的房间 (每房间独立 protocol 实例)
         room.handleMessage(ws, m);
       } catch (e: unknown) {
         // 单条消息异常不应打断整个连接
@@ -255,59 +361,6 @@ export function setupConnections(httpServer: http.Server, deps: ConnectionsDeps)
 
     ws.on('error', (err) => {
       logger.warn('ws', '连接错误', { seat: ws.mySeat, err: err.message });
-    });
-
-    ws.on('close', () => {
-      const seat = ws.mySeat;
-      const seats = room.seats;
-      const core = room.core;
-      if (seat !== undefined && seat >= 0 && seats[seat] && seats[seat]!.ws === ws) {
-        const name = seats[seat]!.name;
-        room.restartReady.delete(seat);
-        // 期间同名玩家重连可恢复座位, 30 秒后才真正清座
-        seats[seat]!.ws = null;
-        seats[seat]!.disconnectedAt = Date.now();
-        // 游戏进行中 (非 WAITING) 不真正清座, 让玩家随时可以重连
-        // 仅在 WAITING 阶段 (大厅) 才 30 秒清座
-        if (core.phase === PHASE.WAITING) {
-          seats[seat]!.reconnectTimer = tick(() => {
-            if (seats[seat] && !seats[seat]!.ws) {
-              logger.info('ws', '重连超时, 清座 (大厅阶段)', { seat, name });
-              // 清座前保存累计计分/连庄计数, 同名玩家再入座时可恢复
-              if (seats[seat])
-                saveStats(seats[seat]!.playerId, name, seats[seat]!.score, seats[seat]!.consecutiveDealerWins);
-              seats[seat] = null;
-              room.restartReady.delete(seat);
-              room.broadcast({ type: MSG.PLAYER_LEFT, seat, name });
-              room.broadcastRoom();
-              if (core.phase !== PHASE.WAITING && !seats.some((s) => s)) {
-                core.phase = PHASE.WAITING;
-              }
-            }
-          }, TIMING.reconnect);
-        } else {
-          // 游戏进行中: 保留座位, 玩家随时可重连 (无超时)
-          // 全员断线时由 checkAllDisconnected 的 30s 兜底定时器强制重置 phase=WAITING;
-          // 单人卡在死局中 (3 人永久不回) 也由该兜底机制处理
-          logger.info('ws', '玩家断线 (游戏进行中, 保留座位)', { seat, name, phase: core.phase });
-        }
-        // 全员断线兜底 — 游戏进行中所有玩家都断开时, 启动兜底定时器
-        // 超时后强制重置 phase=WAITING + 清空所有座位, 避免服务器永久卡死
-        checkAllDisconnected();
-        logger.info('ws', '玩家断线, 进入重连窗口', {
-          seat,
-          name,
-          phase: core.phase,
-          deadlineMs: core.phase === PHASE.WAITING ? TIMING.reconnect : 5 * 60 * 1000,
-        });
-        room.broadcast({
-          type: MSG.PLAYER_DISCONNECTED,
-          seat,
-          name,
-          reconnectDeadline: core.phase === PHASE.WAITING ? seats[seat]!.disconnectedAt + TIMING.reconnect : 0,
-        });
-        room.broadcastRoom();
-      }
     });
   });
 

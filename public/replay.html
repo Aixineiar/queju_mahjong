@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>雀局 · 战报回放</title>
+    <link rel="stylesheet" href="/src/theme/tokens.css" />
+    <link rel="stylesheet" href="/src/theme/base.css" />
+    <style>
+      body {
+        background: var(--ink-1);
+        color: var(--paper);
+        font-family: var(--font-sans);
+        margin: 0;
+        padding: 24px;
+      }
+      .wrap {
+        max-width: 960px;
+        margin: 0 auto;
+      }
+      h1 {
+        font-family: var(--font-serif);
+        font-size: var(--fs-huge);
+        margin: 0 0 4px;
+      }
+      .sub {
+        color: var(--paper-dim);
+        font-size: var(--fs-sm);
+        margin-bottom: 20px;
+      }
+      .card {
+        background: var(--card-bg);
+        border: var(--card-border);
+        border-radius: var(--card-radius);
+        box-shadow: var(--card-shadow-soft);
+        padding: 16px 18px;
+        margin-bottom: 16px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: var(--fs-sm);
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 7px 10px;
+        border-bottom: 1px solid var(--brass-faint);
+      }
+      th {
+        color: var(--paper-dim);
+        font-weight: 500;
+      }
+      tr.click {
+        cursor: pointer;
+      }
+      tr.click:hover td {
+        background: var(--brass-faint);
+      }
+      .pos {
+        color: var(--pos);
+      }
+      .neg {
+        color: var(--neg);
+      }
+      .badge {
+        display: inline-block;
+        padding: 1px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--brass-line);
+        font-size: var(--fs-xs);
+        color: var(--brass-bright);
+      }
+      .fan-row {
+        display: flex;
+        justify-content: space-between;
+        padding: 3px 0;
+        font-size: var(--fs-sm);
+      }
+      .fan-row .dots {
+        flex: 1;
+        border-bottom: 1px dotted var(--brass-faint);
+        margin: 0 8px;
+      }
+      .hand {
+        font-size: var(--fs-md);
+        letter-spacing: 2px;
+        margin: 4px 0;
+      }
+      .hand .lbl {
+        color: var(--paper-dim);
+        font-size: var(--fs-xs);
+        letter-spacing: 0;
+        margin-right: 6px;
+      }
+      .meld {
+        color: var(--brass-bright);
+      }
+      .back-link {
+        color: var(--brass);
+        cursor: pointer;
+        font-size: var(--fs-sm);
+      }
+      .empty {
+        color: var(--paper-dim);
+        text-align: center;
+        padding: 30px 0;
+      }
+      /* 空态插图 (纯 CSS 印章字), 避免只有一行冷冰冰的文字 */
+      .empty::before {
+        content: '雀';
+        display: block;
+        width: 56px;
+        height: 56px;
+        margin: 0 auto 14px;
+        border: 1px solid var(--brass-line);
+        border-radius: 10px;
+        font-family: var(--font-serif);
+        font-size: 30px;
+        line-height: 56px;
+        color: var(--brass);
+        opacity: 0.7;
+      }
+      /* 分享/导出: 详情页操作条 + 列表行分享图标 */
+      .detail-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .detail-actions .back-link {
+        margin-right: auto;
+      }
+      .act-btn,
+      .share-icon {
+        background: transparent;
+        border: 1px solid var(--brass-line);
+        color: var(--brass-bright);
+        border-radius: 6px;
+        padding: 4px 10px;
+        cursor: pointer;
+        font-size: var(--fs-sm);
+      }
+      .act-btn:hover,
+      .share-icon:hover {
+        background: var(--brass-faint);
+      }
+      .share-icon {
+        padding: 1px 7px;
+        line-height: 1.4;
+      }
+      .toast {
+        position: fixed;
+        left: 50%;
+        bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+        transform: translateX(-50%);
+        background: var(--card-bg-solid);
+        border: var(--card-border);
+        color: var(--paper);
+        padding: 8px 14px;
+        border-radius: 8px;
+        font-size: var(--fs-sm);
+        z-index: 50;
+      }
+      .err {
+        color: var(--cinnabar-bright);
+        font-size: var(--fs-sm);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <h1>雀局 · 战报回放</h1>
+      <p class="sub">每局结算自动落盘的 JSON 战报 — 番型明细 / 各家手牌 / 总分, 用于复盘与计分仲裁</p>
+      <div id="view"><div class="empty">加载中…</div></div>
+    </main>
+    <script type="module" src="/src/replay.ts"></script>
+  </body>
+</html>

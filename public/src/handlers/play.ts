@@ -8,8 +8,18 @@ import { handState } from '../state/hand-state.ts';
 import type { ServerMsg } from './index.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { interactionState } from '../state/interaction-state.ts';
-import { MY_SEAT, DIR_NAME, STAND_TILE_Y, CFG, EMISSIVE, handTrack, discardCell, tileSortKey } from '../constants.ts';
-import { ZH, fmtFill } from '../i18n/zh.ts';
+import {
+  MY_SEAT,
+  DIR_NAME,
+  STAND_TILE_Y,
+  CFG,
+  EMISSIVE,
+  handTrack,
+  discardCell,
+  tileSortKey,
+  tileLabel,
+} from '../constants.ts';
+import { T, fmtFill } from '../i18n/index.ts';
 import {
   createStandTile,
   createStandTileBack,
@@ -18,7 +28,19 @@ import {
   highlightLastDiscard,
   obtainTileObj,
 } from '../board.ts';
-import { toast, updateDiscardBtn, hideClaimBar, showClaimBar, CLAIM_LABEL, autoSortEnabled } from '../ui.ts';
+import {
+  toast,
+  updateDiscardBtn,
+  hideClaimBar,
+  showClaimBar,
+  CLAIM_LABEL,
+  autoSortEnabled,
+  pushLog,
+  pushDiscard,
+  setTenpaiHint,
+  renderPlayers,
+} from '../ui.ts';
+import { playSound } from '../audio.ts';
 import { flyTileTo, flyToFlat, layFlatTile, meldAlong, tossDiscard } from '../animation/tile-anims.ts';
 import { popWallTile, popWallTileBack } from '../scene.ts';
 import { world } from '../physics.ts';
@@ -32,6 +54,12 @@ import {
 } from '../claim-buttons.ts';
 
 function onDiscardBc(m: ServerMsg) {
+  // 任何一次出牌落地都意味着上一轮的自摸选项/认领窗口已失效:
+  // 服务端在超时后直接代打 (不下发撤销消息), 不在这里收起选项条的话,
+  // 玩家会看到一组点了也无效的按钮。
+  hideClaimBar();
+  // 落牌音效: 自己的牌已在 finalizeThrow 播过, 这里只给别家/代打补上
+  if (m.bySeat !== MY_SEAT) playSound('discard');
   // 记录弃牌起点 = AI 手牌末位坐标 (或 MY_SEAT 超时代打的手牌坐标)。
   // 起点必须取自手牌位置: 若直接把牌放到弃牌槽, tossDiscard 的起点等于终点,
   // 动画退化为原地起跳, 看起来像牌"凭空出现"在弃牌槽里。
@@ -51,7 +79,7 @@ function onDiscardBc(m: ServerMsg) {
       if (o.body) world.removeBody(o.body);
       if (interactionState.selected === o) interaction.clearSelect();
       emit(EV.HAND_CHANGED);
-      toast(ZH.toastAutoDiscard, 2200);
+      toast(T.toastAutoDiscard, 2200);
     }
   } else if (handState.oppHands[m.bySeat] && handState.oppHands[m.bySeat].length) {
     const back = handState.oppHands[m.bySeat].pop();
@@ -81,9 +109,18 @@ function onDiscardBc(m: ServerMsg) {
   gameState.lastDiscardBy = m.bySeat;
   tossDiscard(obj, placed.x, placed.z, rotY);
   highlightLastDiscard();
+  // 战况日志: 出牌流 (含超时代打)
+  pushLog(fmtFill(T.logDiscardFmt, { dir: DIR_NAME[m.bySeat], tile: tileLabel(m.tile) }), 'sys');
+  // 右侧"最近弃牌流" (即使之后被碰/杠吃掉也保留在流里)
+  pushDiscard(m.bySeat, m.tile || null);
+  // 自己出牌后, 上一轮听牌提示失效
+  if (m.bySeat === MY_SEAT) setTenpaiHint(null);
+  renderPlayers();
 }
 
 function onDrawBc(m: ServerMsg) {
+  // 摸牌音效 (自己与对家都播, 让"轮转"有听觉反馈)
+  playSound('draw');
   const startPos = m.fromBack ? popWallTileBack() : popWallTile();
   const sp = CFG.tile.w + CFG.spacing.handGap;
   if (m.bySeat === MY_SEAT && m.tile) {
@@ -102,14 +139,14 @@ function onDrawBc(m: ServerMsg) {
       interaction.relayoutHand(true, obj);
       const along = handState.handSlotPos[i];
       flyTileTo(obj, along, tr.rotY, () => {
-        toast(ZH.toastDrawn, 1000);
+        toast(T.toastDrawn, 1000);
       });
     } else {
       const n0 = handState.myHand.length;
       const along = (n0 - (n0 - 1) / 2) * sp;
       handState.myHand.push(obj);
       flyTileTo(obj, along, tr.rotY, () => {
-        toast(ZH.toastDrawn, 1000);
+        toast(T.toastDrawn, 1000);
       });
     }
     updateDiscardBtn();
@@ -123,6 +160,7 @@ function onDrawBc(m: ServerMsg) {
     const tr = handTrack(m.bySeat);
     flyTileTo(obj as any, along as any, tr.rotY, null as any);
   }
+  renderPlayers();
 }
 
 function onClaimOffer(m: ServerMsg) {
@@ -145,18 +183,24 @@ function onSelfOptions(m: ServerMsg) {
   };
   const btns = buildSelfOptionButtons(so);
   const hints = tenpaiHintsSubtitle(so.tenpaiHints);
+  // 左侧自己的玩家行也常驻显示听牌提示
+  setTenpaiHint(hints);
   if (!btns.length) {
     // 无可操作但有听牌提示: 仍展示提示条 (仅一个"继续"按钮)
     if (hints) {
-      showClaimBar([{ label: ZH.claimContinue, cls: 'pass', onClick: () => hideClaimBar() }], hints, 0);
+      showClaimBar([{ label: T.claimContinue, cls: 'pass', onClick: () => hideClaimBar() }], hints, 0);
     }
     return;
   }
-  // deadline=0: 自摸选项无服务器超时, 不显示倒计时也不自动隐藏
-  showClaimBar(btns, hints ? hints + ZH.claimActionableSuffix : ZH.claimActionableOnly, 0);
+  // deadline: 服务端按 turnTimeout 下发的绝对时间戳, 到点后服务端会代打;
+  // 0/缺失时按"无服务器超时"处理 (旧服务端), 不显示倒计时。
+  const deadline = typeof (m as { deadline?: number }).deadline === 'number' ? m.deadline : 0;
+  showClaimBar(btns, hints ? hints + T.claimActionableSuffix : T.claimActionableOnly, deadline);
 }
 
 function onMeldBc(m: ServerMsg) {
+  // 碰/杠: 双音上行提示 (所有人共享同一广播, 播一次即可)
+  playSound('meld');
   const seat = m.seat,
     kind = m.kind,
     tiles = m.tiles || [];
@@ -184,7 +228,9 @@ function onMeldBc(m: ServerMsg) {
       }
     });
     if (g) g.objs.push(obj);
-    toast(fmtFill(ZH.toastAddKongFmt, { dir: DIR_NAME[seat] }), 1400);
+    toast(fmtFill(T.toastAddKongFmt, { dir: DIR_NAME[seat] }), 1400);
+    pushLog(fmtFill(T.logMeldFmt, { dir: DIR_NAME[seat], action: T.claimAddKong }), 'vio');
+    renderPlayers();
     return;
   }
   let claimedObj = null;
@@ -237,6 +283,9 @@ function onMeldBc(m: ServerMsg) {
   }
   handState.meldGroups[seat].push({ meldIdx: m.meldIdx, slot, objs, kind });
   toast(`${DIR_NAME[seat]} ${(CLAIM_LABEL as any)[kind] || ''}`, 1400);
+  // 战况日志: 副露动作
+  pushLog(fmtFill(T.logMeldFmt, { dir: DIR_NAME[seat], action: (CLAIM_LABEL as any)[kind] || kind }), 'vio');
+  renderPlayers();
 }
 
 export { onDiscardBc, onDrawBc, onClaimOffer, onSelfOptions, onMeldBc };

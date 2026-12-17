@@ -14,7 +14,7 @@
 import type { WebSocket } from 'ws';
 import { DICE_ORDER, PHASE, MSG } from '../public/proto/protocol.mjs';
 import { GameCore } from '../lib/game-core.ts';
-import { tick } from './scheduler.ts';
+import { tick, TIMING } from './scheduler.ts';
 import { logger } from './logger.ts';
 import { saveStats, loadStats } from './stats.ts';
 import { sanitizeText, generateSeatToken } from './security.ts';
@@ -24,12 +24,15 @@ import type { Seat, Tile } from './types.ts';
 export interface RoomSeatInfo {
   seat: number;
   name: string | null;
-  ready: boolean;
+  /** 该座位是否有存活 WebSocket 连接 (区别于"已点再来一局") */
+  connected: boolean;
   disconnected: boolean;
   score: number;
 }
 
 export interface Room {
+  /** 房间码 ('' = 默认房间; 多房间模式下非空, 见 server/rooms.ts) */
+  code: string;
   /** 一局状态机 (晚绑定: createRoom() 之后由装配方赋值) */
   core: GameCore;
   /** 座位表: seats[seat] = { ws, name, score, ... } */
@@ -54,12 +57,13 @@ export interface Room {
   handleMessage(ws: WebSocket, m: Record<string, unknown>): void;
 }
 
-export function createRoom(): Room {
+export function createRoom(code = ''): Room {
   const seats: (Seat | null)[] = [null, null, null, null];
   const restartReady = new Set<number>();
   const winBc: { snapshot: object | null } = { snapshot: null };
 
   const room: Room = {
+    code,
     core: null as unknown as GameCore, // 装配方赋值 (见 server.ts)
     seats,
     restartReady,
@@ -95,7 +99,9 @@ export function createRoom(): Room {
       return seats.map((s, i) => ({
         seat: i,
         name: s ? s.name : null,
-        ready: !!(s && s.ws),
+        // 字段语义 = "该座位是否有存活连接" (与 RESTART_PROGRESS.ready 的
+        // "已点再来一局"是两回事, 故更名以免同词异义)
+        connected: !!(s && s.ws),
         disconnected: !!(s && !s.ws && s.disconnectedAt),
         score: s ? s.score : 0, // 累计计分
       }));
@@ -120,66 +126,11 @@ export function createRoom(): Room {
       room.core.resetRoundState(newSession);
     },
 
-    // 包含: 当前阶段、庄家、当前回合、各家骰子、各家手牌张数、自己手牌、各家副露、弃牌堆
+    // 完整重连状态包 (重连/顶替/SYNC 共用)。
+    // 状态全在 GameCore: 委托核心层实现, 与单机引擎 (MSG.SYNC) 共用同一份,
+    // 不再在 room 层维护第二份字段拼装。
     buildReconnectState(seat: number) {
-      const core = room.core;
-      // 完整重连状态包 — 含 lastDiscardId/wallCursor/claim/selfOptions,
-      // 让玩家在任何时候重连都能恢复正常对局
-      // 用权威的 lastDiscard 记录, 不再用 discards.flat().at(-1) —— 后者取到的是
-      // "座位号最大的那家最后弃的牌", 而非时间上最近的一张。
-      const lastDisc = core.lastDiscard;
-      const dealerDice = core.dealer >= 0 ? core.diceResults[core.dealer] : undefined;
-      const isMyTurn = core.currentTurn === seat && core.phase === PHASE.PLAY && !core.gameOver;
-      return {
-        phase: core.phase,
-        dealer: core.dealer,
-        currentTurn: core.currentTurn,
-        gameOver: core.gameOver,
-        // 圈风/局数/本场 (顶栏指示器恢复)
-        ...core.roundMeta(),
-        diceResults: { ...core.diceResults },
-        diceCursor: core.diceCursor,
-        diceOrder: DICE_ORDER,
-        // 各家手牌张数 (不暴露具体牌值, 仅用于布局)
-        handCounts: core.hands.map((h) => h.length),
-        // 自己的暗手牌 (重连后必须看到自己的牌)
-        yourHand: core.hands[seat].map((t) => ({ id: t.id, type: t.type, value: t.value })),
-        // 各家副露 (公开信息, 全部可见)
-        melds: core.melds.map((ms) =>
-          ms.map((md) => ({
-            kind: md.kind,
-            tiles: md.tiles.map((t) => ({ id: t.id, type: t.type, value: t.value })),
-            fromSeat: md.fromSeat,
-          }))
-        ),
-        discards: core.discards.map((arr) => arr.map((t) => ({ id: t.id, type: t.type, value: t.value }))),
-        // 最后弃牌信息 (客户端高亮箭头用)
-        lastDiscardId: lastDisc ? lastDisc.tile.id : null,
-        lastDiscardBy: lastDisc ? lastDisc.seat : -1,
-        // 牌墙游标 (让客户端知道牌墙消耗到哪了)
-        wallCursor: core.dealCursor,
-        wallBackCursor: core.backCursor,
-        wallTotal: core.deck.length,
-        // 骰子信息(让客户端重连时重排 wallTiles, 与服务端 dealCursor 对齐)
-        dealerDiceSum: dealerDice ? dealerDice[0] + dealerDice[1] : null,
-        dealerDiceMin: dealerDice ? Math.min(dealerDice[0], dealerDice[1]) : null,
-        // 认领窗口详情 (让客户端恢复 CLAIM_OFFER 按钮)
-        claimOffer:
-          core.claim && core.claim.offers[seat]
-            ? {
-                tile: core.claim.tile,
-                fromSeat: core.claim.fromSeat,
-                options: core.claim.offers[seat],
-                deadline: core.claim.deadline, // 使用 claim 对象存储的原始 deadline, 避免重连时重置
-              }
-            : null,
-        // 自摸选项 (如果当前轮到自己且未在认领窗口, 重新计算)
-        selfOptions: isMyTurn && !core.claim ? core.computeSelfOptions(seat) : null,
-        // 是否当前轮到自己
-        isMyTurn,
-        // 碰后必须先出牌 (服务器已在 CLAIM 校验, 此字段用于客户端提示)
-        mustDiscardOnly: isMyTurn && core.mustDiscardOnly,
-      };
+      return room.core.buildReconnectState(seat);
     },
 
     // 供测试驱动一局: 直接把牌从牌墙发到某家手里 (与 GameCore.drawForSeat 同一实现)
@@ -327,17 +278,11 @@ export function joinNew(room: Room, ws: WebSocket, want: number, incomingName: s
   }
   // 生成 seatToken (仅首次入座时生成, 重连沿用原 token)
   const newSeatToken = generateSeatToken();
-  // 游戏进行中, 座位不应为空 (清座只在 WAITING 阶段或全员断线兜底后发生,
-  // 超时后 phase 会被重置为 WAITING). 若此处真的进入该分支, 视为状态异常, 拒绝入座.
-  if (core.phase !== PHASE.WAITING && !room.seats[want]) {
-    room.send(ws, { type: MSG.ERROR, msg: '游戏已开始, 不可加入' });
-    logger.warn('game', '游戏进行中检测到空座, 拒绝入座 (状态异常)', {
-      seat: want,
-      name: incomingName,
-      phase: core.phase,
-    });
-    return;
-  }
+  // 游戏进行中补位: 断线超过 disconnectSeatTimeout 后座位被清空, 但该家手牌仍在
+  // core.hands[want] 里。此时允许新玩家直接入座接手这手牌 —— 否则清座后的空位
+  // 在本局剩余时间内永远不可补, 另外三家只能 3 人打完, 那手牌成为死牌。
+  // 接手者拿到完整 RECONNECT_STATE, 与断线重连走同一套恢复路径。
+  const midGameTakeover = core.phase !== PHASE.WAITING && !room.seats[want];
   ws.mySeat = want;
   ws.myName = incomingName;
   // 新占座时若该玩家 (稳定 playerId 优先, 旧客户端退回按名) 有上一次会话的
@@ -355,8 +300,17 @@ export function joinNew(room: Room, ws: WebSocket, want: number, incomingName: s
     score: prevStats ? prevStats.score : 0,
     consecutiveDealerWins: prevStats ? prevStats.consecutiveDealerWins : 0,
   };
-  logger.info('game', '玩家入座', { seat: want, name: incomingName });
+  logger.info('game', midGameTakeover ? '玩家补位入座 (对局进行中)' : '玩家入座', {
+    seat: want,
+    name: incomingName,
+    phase: core.phase,
+  });
   room.send(ws, { type: MSG.WELCOME, yourSeat: want, roomSeats: room.roomSeatList(), seatToken: newSeatToken });
+  if (midGameTakeover) {
+    // 广播该座位重新有主 (客户端据此清掉"断线"标记), 并下发完整状态包
+    room.broadcast({ type: MSG.PLAYER_RECONNECTED, seat: want, name: incomingName });
+    room.send(ws, { type: MSG.RECONNECT_STATE, ...room.buildReconnectState(want) });
+  }
   room.broadcastRoom();
   // 4人满 -> 进入骰子阶段
   if (room.seats.every((s) => s && s.ws) && core.phase === PHASE.WAITING) {
@@ -366,12 +320,14 @@ export function joinNew(room: Room, ws: WebSocket, want: number, incomingName: s
   }
 }
 
-/** JOIN 消息的总入口: 按座位状态分发到三个分支 */
+/** JOIN 消息的总入口: 按座位状态分发到四个分支 */
 export function handleJoin(room: Room, ws: WebSocket, m: Record<string, unknown>) {
   // 必须指定座位 (由游戏页传入), 不再自动分配
   if ((ws.mySeat ?? -1) >= 0) return;
   const want = m.seat as number;
-  if (want == null || want < 0 || want > 3) {
+  // NaN/字符串形式的 seat 会穿透范围校验 (NaN 与任何数比较均为 false),
+  // 落进 seats[NaN] 数组幻影属性。Number.isInteger 一次性堵死所有非整型。
+  if (!Number.isInteger(want) || (want as number) < 0 || (want as number) > 3) {
     room.send(ws, { type: MSG.ERROR, msg: '请选择座位' });
     return;
   }
@@ -382,15 +338,82 @@ export function handleJoin(room: Room, ws: WebSocket, m: Record<string, unknown>
   const incomingPlayerId = typeof m.playerId === 'string' && m.playerId ? sanitizeText(m.playerId, 64) : undefined;
 
   // 分支1: 重连窗口期内同名重连 (座位有 disconnectedAt 标记)
-  if (room.seats[want] && !room.seats[want].ws && room.seats[want].disconnectedAt) {
+  if (room.seats[want] && !room.seats[want]!.ws && room.seats[want]!.disconnectedAt) {
+    // 分支1b: 异名顶替 —— 原玩家断线超过重连窗口后, 允许其他玩家接管座位。
+    // 防幽灵座位锁死: 不设清座/顶替路径时, 断线且丢失 seatToken 的玩家会永久
+    // 占座, 3 名在线玩家永远凑不齐 4 人重开, 房间废到进程重启。
+    if (room.seats[want]!.name !== incomingName) {
+      const absentMs = Date.now() - room.seats[want]!.disconnectedAt!;
+      if (absentMs >= TIMING.reconnect) {
+        return takeOverSeat(room, ws, want, incomingName, incomingPlayerId);
+      }
+      room.send(ws, {
+        type: MSG.ERROR,
+        msg: `该座位原玩家断线, ${Math.ceil((TIMING.reconnect - absentMs) / 1000)} 秒后可顶替, 请稍候或选其他座位`,
+      });
+      return;
+    }
     return joinReconnect(room, ws, want, incomingName, incomingToken, incomingPlayerId);
   }
   // 分支2: 浏览器刷新重连 (旧 ws 还在, 名字相同)
-  if (room.seats[want] && room.seats[want].ws && room.seats[want].name === incomingName) {
+  if (room.seats[want] && room.seats[want]!.ws && room.seats[want]!.name === incomingName) {
     return joinRefresh(room, ws, want, incomingToken, incomingPlayerId);
   }
   // 分支3: 正常占座
   return joinNew(room, ws, want, incomingName, incomingPlayerId);
+}
+
+/**
+ * 顶替断线座位: 新玩家接管原玩家的座位并下发完整
+ * RECONNECT_STATE, 原座位累计计分与连庄计数保留 (对局连续性优先)。
+ * 前置条件: 座位已断线 (无 ws) 且原玩家缺席 >= TIMING.reconnect。
+ * seatToken 轮换后, 原玩家无法用旧 token 重回 —— 若要回来, 走同一顶替路径。
+ */
+export function takeOverSeat(room: Room, ws: WebSocket, want: number, incomingName: string, playerId?: string) {
+  const seat = room.seats[want]!;
+  const prevName = seat.name;
+  // 原玩家计分落盘 (按其 playerId 聚合), 之后座位交给顶替者
+  saveStats(seat.playerId, prevName, seat.score, seat.consecutiveDealerWins);
+  // 顶替者不是原玩家: 座位上的分数/连庄计数必须换回顶替者自己的历史台账。
+  // 保留原玩家的分数会让顶替者白得一笔累计分, 原玩家下次回来反而从 0 开始;
+  // 落盘时这份"混合分"还会记到新 playerId 名下, 计分台账从此失真。
+  const prev = loadStats(playerId, incomingName);
+  seat.score = prev ? prev.score : 0;
+  seat.consecutiveDealerWins = prev ? prev.consecutiveDealerWins : 0;
+  if (seat.reconnectTimer) {
+    clearTimeout(seat.reconnectTimer);
+    seat.reconnectTimer = null;
+  }
+  seat.ws = ws;
+  seat.name = incomingName;
+  seat.playerId = playerId ?? '';
+  seat.seatToken = generateSeatToken();
+  seat.tokenIssuedAt = Date.now();
+  seat.disconnectedAt = null;
+  seat.lastPongAt = Date.now();
+  ws.mySeat = want;
+  ws.myName = incomingName;
+  logger.info('game', '断线座位被顶替', {
+    seat: want,
+    from: prevName,
+    to: incomingName,
+    phase: room.core.phase,
+    score: seat.score,
+  });
+  room.send(ws, { type: MSG.WELCOME, yourSeat: want, roomSeats: room.roomSeatList(), seatToken: seat.seatToken });
+  room.broadcast({ type: MSG.PLAYER_RECONNECTED, seat: want, name: incomingName });
+  room.broadcastRoom();
+  // 游戏进行中 (或已结算) 下发完整状态包, 新玩家即刻接管局面
+  if (room.core.phase !== PHASE.WAITING || room.core.gameOver) {
+    const st = room.buildReconnectState(want);
+    room.send(ws, { type: MSG.RECONNECT_STATE, ...st });
+    if (room.core.gameOver && room.winBc.snapshot) {
+      room.send(ws, room.winBc.snapshot);
+    }
+  }
+  // 与 joinReconnect/joinRefresh 对齐: 顶替成功也视作"有玩家恢复在线",
+  // 取消可能挂着的全员断线兜底定时器
+  room.onSeatResumed?.(want);
 }
 
 // 运行时扩展钩子 (server.ts 装配): 玩家重连成功后取消全员断线兜底定时器

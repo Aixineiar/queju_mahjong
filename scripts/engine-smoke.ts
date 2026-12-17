@@ -3,9 +3,9 @@
  * 单机引擎冒烟测试 — 在 Node 下直接驱动 LocalEngine 走完
  * 骰子 → 发牌 → 若干轮出牌/认领, 校验状态机不变量。
  *
- * 单机引擎此前零自动化覆盖 (它 import '/lib/*.ts' 绝对 URL, Node 无法解析),
- * 而它正是最容易与 server.ts 漂移的一份 fork。本脚本配合
- * scripts/_lib-resolver.mjs 让它可在 Node 下被驱动。
+ * 单机引擎必须保持可在 Node 下被导入 (它 import '/lib/*.ts' 绝对 URL,
+ * Node 本身无法解析), 否则它与 server.ts 的流程实现会悄悄漂移。
+ * 本脚本配合 scripts/_lib-resolver.mjs 完成该目标。
  *
  * 用法: node --import ./scripts/_lib-resolver.mjs scripts/engine-smoke.ts
  */

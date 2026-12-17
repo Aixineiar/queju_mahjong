@@ -2,19 +2,20 @@
 // server/static.ts — HTTP 静态文件服务
 // ============================================================
 // 职责:
-//   1. 提供 public/、vendor/、node_modules/、dist/ 静态文件服务
+//   1. 提供 public/、node_modules/、dist/ 静态文件服务
 //   2. 防路径穿越 (path.relative 检查目录逃逸)
 //   3. CSP nonce 头部 + HSTS (HTTPS 部署时)
-//   4. 开发模式统一三方库来源 (改写 importmap 指向 /node_modules/)
-//   5. 开发模式即时转译 .ts 文件 (esbuild) 让浏览器直接加载
+//   4. 开发模式即时转译 .ts 文件 (esbuild) 让浏览器直接加载
 // 注: 测试发牌 UI (testDealGroup) 不再在服务端剔除 — 已改为运行时由
 // constants.DBG (URL ?dbg=1 或 localStorage mj_dbg=1) 门控, 默认隐藏。
+// 三方库统一走 npm 依赖 (node_modules/), 旧的 vendor/ 离线回退已移除。
 // ------------------------------------------------------------
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { transform } from 'esbuild';
+import { TS_TRANSFORM_OPTS, TS_TRANSPILE_CONTENT_TYPE, TS_TRANSPILE_CACHE_CONTROL } from '../lib/esbuild-opts.mjs';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -26,16 +27,23 @@ const MIME: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.svg': 'image/svg+xml',
+  // 构建产物 tiles-atlas-*.webp (每局必载) 必须按 image/webp 提供:
+  // application/octet-stream 在 nosniff 头下不规范, 个别 CDN/中间件会拒绝缓存
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
 };
 
 // CSP 模板: script-src nonce 占位符由 serveStatic 按请求动态填充。
 // 不使用 'unsafe-inline'; Vite 生产构建产物已将 main.ts 等编译为 dist/assets/*.js 外链。
+// connect-src: 游戏页与其 WebSocket 永远同源同端口 (network.ts 用 location.host),
+// 故生产 (dist) 收紧为 'self'; 开发/测试模式保留 ws:/wss: 以兼容反代/隧道等非同源场景。
 const CSP_TEMPLATE =
   "default-src 'self'; " +
   "script-src 'self' 'nonce-{{NONCE}}'; " +
   "style-src 'self' 'unsafe-inline'; " + // style 仍允许 inline (Three.js canvas 需要), 后续可改 hash
   "img-src 'self' data:; " +
-  "connect-src 'self' ws: wss:; " +
+  'connect-src {{CONNECT_SRC}}; ' +
   "font-src 'self'; " +
   "object-src 'none'; " +
   "base-uri 'self'; " +
@@ -51,29 +59,22 @@ function generateCspNonce(): string {
   return crypto.randomBytes(16).toString('base64');
 }
 
-// 构建 CSP 头部: 替换 nonce 占位符
-function buildCspHeader(nonce: string): string {
-  return CSP_TEMPLATE.replace('{{NONCE}}', nonce);
+// 构建 CSP 头部: 替换 nonce 与 connect-src 占位符
+function buildCspHeader(nonce: string, connectSrc: string): string {
+  return CSP_TEMPLATE.replace('{{NONCE}}', nonce).replace('{{CONNECT_SRC}}', connectSrc);
 }
 
 export interface ServeStaticOptions {
   publicDir: string;
-  vendorDir: string;
   distDir: string;
   nodeModulesDir: string;
   libDir: string;
   testMode: boolean;
   manualTest?: boolean;
-  hasNodeModules: boolean;
 }
 
 // .ts 文件即时转译缓存 (避免每次请求都重新编译)
 const tsTransformCache = new Map<string, { code: string; mtime: number }>();
-
-// __DEV__ 注入: 与 vite.config.mjs 的 define 保持一致。
-// 在 MANUAL_TEST / 开发模式下, main.ts 中的 __DEV__ 需要被替换为 true,
-// 否则浏览器会报 "ReferenceError: __DEV__ is not defined"
-const DEV_DEFINE = `const __DEV__ = true;`;
 
 async function transpileTs(filePath: string, source: Buffer): Promise<string> {
   const stat = fs.statSync(filePath);
@@ -81,16 +82,15 @@ async function transpileTs(filePath: string, source: Buffer): Promise<string> {
   if (cached && cached.mtime === stat.mtimeMs) {
     return cached.code;
   }
-  let code = source.toString('utf8');
-  // 注入 __DEV__ 定义 (仅开发/测试模式注入; 生产模式用 dist/ 中的 Vite 编译产物)
-  if (code.includes('__DEV__')) {
-    code = DEV_DEFINE + '\n' + code;
-  }
+  const code = source.toString('utf8');
+  // 转译参数唯一来源 lib/esbuild-opts.mjs (与 vite.config.mjs 的 dev 中间件共用)。
+  // as const 断言: 展开后的 loader/target/format/sourcemap 需满足 esbuild 的字面量类型
   const result = await transform(code, {
-    loader: 'ts',
-    target: 'es2022',
-    format: 'esm',
-    sourcemap: 'inline',
+    ...TS_TRANSFORM_OPTS,
+    loader: TS_TRANSFORM_OPTS.loader as 'ts',
+    target: TS_TRANSFORM_OPTS.target as 'es2022',
+    format: TS_TRANSFORM_OPTS.format as 'esm',
+    sourcemap: TS_TRANSFORM_OPTS.sourcemap as 'inline',
     sourcefile: filePath,
   });
   tsTransformCache.set(filePath, { code: result.code, mtime: stat.mtimeMs });
@@ -99,7 +99,7 @@ async function transpileTs(filePath: string, source: Buffer): Promise<string> {
 
 // 创建静态文件服务函数
 export function createServeStatic(options: ServeStaticOptions) {
-  const { publicDir, vendorDir, distDir, nodeModulesDir, libDir, hasNodeModules } = options;
+  const { publicDir, distDir, nodeModulesDir, libDir } = options;
   const useDist = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
 
   const handleRequest = async function (req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -128,9 +128,6 @@ export function createServeStatic(options: ServeStaticOptions) {
     } else if (useDist) {
       root = distDir;
       rest = segments;
-    } else if (segments[0] === 'vendor') {
-      root = vendorDir;
-      rest = segments.slice(1);
     } else if (segments[0] === 'node_modules') {
       root = nodeModulesDir;
       rest = segments.slice(1);
@@ -155,11 +152,11 @@ export function createServeStatic(options: ServeStaticOptions) {
         const source = await fs.promises.readFile(filePath);
         const code = await transpileTs(filePath, source);
         const headers: Record<string, string> = {
-          'Content-Type': 'text/javascript; charset=utf-8',
+          'Content-Type': TS_TRANSPILE_CONTENT_TYPE,
           'X-Content-Type-Options': 'nosniff',
           'X-Frame-Options': 'SAMEORIGIN',
           'Referrer-Policy': 'strict-origin-when-cross-origin',
-          'Cache-Control': 'no-cache',
+          'Cache-Control': TS_TRANSPILE_CACHE_CONTROL,
         };
         res.writeHead(200, headers);
         res.end(code);
@@ -182,22 +179,6 @@ export function createServeStatic(options: ServeStaticOptions) {
       const ext = path.extname(filePath).toLowerCase();
       // 测试发牌 UI (testDealGroup) 不再在此剔除 — 已改为运行时由 constants.DBG
       // (URL ?dbg=1 或 localStorage mj_dbg=1) 门控, 默认隐藏, 详见 main.ts 与 game.html。
-      // 开发模式 (npm start) 统一三方库来源, 改写 importmap 指向 /node_modules/
-      if (!useDist && filePath.endsWith('game.html') && hasNodeModules) {
-        data = Buffer.from(
-          data
-            .toString('utf8')
-            .replace(
-              /"three":"\/vendor\/three\/three\.module\.js"/g,
-              '"three":"/node_modules/three/build/three.module.js"'
-            )
-            .replace(
-              /"three\/addons\/":"\/vendor\/three\/addons\/"/g,
-              '"three/addons/":"/node_modules/three/examples/jsm/"'
-            ),
-          'utf8'
-        );
-      }
       const headers: Record<string, string> = {
         'Content-Type': MIME[ext] || 'application/octet-stream',
         'X-Content-Type-Options': 'nosniff',
@@ -213,7 +194,10 @@ export function createServeStatic(options: ServeStaticOptions) {
       // (CSP 要求内联 script 必须携带 nonce; Vite 生产构建已外链 .js, 仅开发模式下 game.html 有内联 script)
       if (ext === '.html') {
         const nonce = generateCspNonce();
-        headers['Content-Security-Policy'] = buildCspHeader(nonce);
+        // 生产 (dist): 页面与 WS 同源, connect-src 收紧为 'self';
+        // 开发/测试: 保留 ws:/wss: 兼容反代/隧道
+        const connectSrc = useDist ? "'self'" : "'self' ws: wss:";
+        headers['Content-Security-Policy'] = buildCspHeader(nonce, connectSrc);
         if (data.includes('<script')) {
           data = Buffer.from(
             data.toString('utf8').replace(/<script(?![^>]*nonce=)/g, `<script nonce="${nonce}"`),
@@ -237,5 +221,3 @@ export function createServeStatic(options: ServeStaticOptions) {
     }
   };
 }
-
-export { MIME, CSP_TEMPLATE, buildCspHeader, generateCspNonce, HSTS_HEADER };

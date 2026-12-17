@@ -1,69 +1,251 @@
 /* ============================================================
-   theme/base.css — 两个页面共用的基础样式
-   ============================================================
-   抽自 game.html / index.html 内联 <style> 中完全相同的那部分规则。
-   此前它们各存一份并已经发生漂移 (典型: .corner 在 game 是 72px/--sp-3,
-   在 lobby 是 60px/--sp-4)。共用一份后, 尺寸差异改为在各自页面里显式覆盖,
-   差异是"刻意的"还是"忘了同步"一眼就能看出来。
-
+   base.css — 两页共用的基础样式 「雅座」
    加载顺序: tokens.css -> base.css -> game.css / lobby.css
-   ------------------------------------------------------------ */
+   内容: 重置 / 原生 dialog / 通用按钮 / 浮卡基元 / toast / loader
+   ============================================================ */
 
-/* ---- 基础重置 ---- */
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
 }
 
-:focus-visible {
-  outline: 2px solid var(--gold);
-  outline-offset: 2px;
-  border-radius: var(--r-sm);
+html,
+body {
+  height: 100%;
 }
 
+body {
+  font-family: var(--font-sans);
+  font-size: var(--fs-md);
+  color: var(--paper);
+  background: var(--ink-0);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input,
+select,
 button {
-  font-family: inherit;
+  font: inherit;
+  color: inherit;
 }
 
-/* ---- 四角装饰 ----
-   尺寸与定位由各页面覆盖: 游戏页是全屏牌桌 (72px), 大厅是居中卡片 (60px)。 */
-.corner {
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--ink-4);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ============ 原生 <dialog>: 焦点陷阱 / Esc / 背景 inert 由浏览器提供 ============ */
+dialog.dialog {
+  /* 全局重置清掉了 UA 的 margin:auto, 这里必须恢复, 否则弹窗贴左上角 */
+  margin: auto;
+  border: none;
+  padding: 0;
+  background: transparent;
+  max-width: min(92vw, 460px);
+  max-height: min(86vh, 640px);
+  overflow: visible;
+}
+
+dialog.dialog::backdrop {
+  background: rgba(10, 7, 5, 0.62);
+  backdrop-filter: blur(3px);
+}
+
+/* ============ 浮卡基元: 漆面 + 黄铜细线 ============ */
+.card {
+  background: var(--card-bg);
+  backdrop-filter: var(--card-blur);
+  -webkit-backdrop-filter: var(--card-blur);
+  border: var(--card-border);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
+}
+
+/* ============ 通用按钮 ============ */
+.btn {
+  appearance: none;
+  border: 1px solid var(--brass-line);
+  background: linear-gradient(180deg, var(--ink-3), var(--ink-2));
+  color: var(--paper);
+  border-radius: var(--card-radius-sm);
+  padding: 8px 18px;
+  font-size: var(--fs-md);
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, var(--ink-4), var(--ink-3));
+  border-color: var(--brass-glow);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* 主按钮: 玉绿 (进入牌桌 / 打出) */
+.btn.primary {
+  background: linear-gradient(180deg, #3f8f68, var(--jade-deep));
+  border-color: rgba(111, 199, 154, 0.45);
+  color: #f4fdf7;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #4aa87a, #2c6e50);
+  border-color: rgba(111, 199, 154, 0.7);
+  box-shadow: 0 0 18px rgba(70, 163, 120, 0.35);
+}
+
+/* 描金按钮 (开始训练 / 知道了) */
+.btn.brass {
+  background: linear-gradient(180deg, #4a3a20, #352a16);
+  border-color: var(--brass-glow);
+  color: var(--brass-bright);
+}
+
+.btn.brass:hover:not(:disabled) {
+  border-color: var(--brass);
+  box-shadow: 0 0 16px var(--brass-faint);
+}
+
+/* 幽灵按钮 (设置弹卡内的小按钮) */
+.btn.ghost {
+  background: transparent;
+  border-color: var(--brass-line);
+  color: var(--paper-dim);
+}
+
+.btn.ghost:hover:not(:disabled) {
+  color: var(--paper);
+  border-color: var(--brass-glow);
+}
+
+/* 开关态 (自动理牌 / 速度) */
+.btn.ghost.on {
+  color: var(--jade-bright);
+  border-color: rgba(111, 199, 154, 0.55);
+  background: rgba(36, 92, 66, 0.28);
+}
+
+/* ============ toast 轻提示 (顶部居中, 不打断操作) ============ */
+.toast {
   position: fixed;
-  width: 72px;
-  height: 72px;
-  border: 1px solid var(--border-strong);
+  top: calc(58px + var(--safe-t));
+  left: 50%;
+  transform: translate(-50%, -12px);
+  z-index: var(--z-toast);
+  max-width: min(80vw, 420px);
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(24, 19, 14, 0.92);
+  border: 1px solid var(--brass-line);
+  box-shadow: var(--card-shadow-soft);
+  font-size: var(--fs-sm);
+  color: var(--paper);
+  text-align: center;
+  opacity: 0;
   pointer-events: none;
-  z-index: var(--z-corner);
-}
-.corner.tl {
-  top: var(--sp-3);
-  left: var(--sp-3);
-  border-right: none;
-  border-bottom: none;
-}
-.corner.tr {
-  top: var(--sp-3);
-  right: var(--sp-3);
-  border-left: none;
-  border-bottom: none;
-}
-.corner.bl {
-  bottom: var(--sp-3);
-  left: var(--sp-3);
-  border-right: none;
-  border-top: none;
-}
-.corner.br {
-  bottom: var(--sp-3);
-  right: var(--sp-3);
-  border-left: none;
-  border-top: none;
+  transition:
+    opacity var(--dur) var(--ease-out),
+    transform var(--dur) var(--ease-out);
 }
 
-/* ---- 通用动画偏好 ---- */
-@media (prefers-reduced-motion: reduce) {
-  button {
-    transition: none;
+.toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ============ loader 遮罩 ============ */
+.loader {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-loader);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-4);
+  background: radial-gradient(ellipse at 50% 42%, #241b12 0%, var(--ink-0) 72%);
+  transition: opacity 0.5s ease;
+}
+
+.loader.hide {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.loader-mark {
+  width: 64px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-serif);
+  font-size: 34px;
+  color: var(--brass-bright);
+  border: 1.5px solid var(--brass-glow);
+  border-radius: 14px;
+  background: var(--ink-1);
+  box-shadow:
+    0 0 24px var(--brass-faint),
+    inset 0 0 18px rgba(0, 0, 0, 0.5);
+  animation: loaderPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes loaderPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 14px var(--brass-faint),
+      inset 0 0 18px rgba(0, 0, 0, 0.5);
   }
+  50% {
+    box-shadow:
+      0 0 32px var(--brass-glow),
+      inset 0 0 18px rgba(0, 0, 0, 0.5);
+  }
+}
+
+.loader p {
+  font-family: var(--font-serif);
+  letter-spacing: 0.5em;
+  text-indent: 0.5em;
+  font-size: var(--fs-md);
+  color: var(--paper-dim);
 }

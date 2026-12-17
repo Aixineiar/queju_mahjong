@@ -62,11 +62,13 @@ export const TEST_SCENARIOS: Record<string, ScenarioConfig> = {
     seat1: ['tong:1×3', 'tong:2×3', 'tong:3×3', 'tong:8×2', 'wan:5×2'],
   },
   kong: {
-    dealer: ['wan:1×3', 'wan:2×3', 'wan:3×3', 'wan:4×2', 'wan:5×1', 'tong:9×1'],
+    // dealer 合计 14 张 (发牌广播序列需要庄 14 闲各 13, 见 game-core.runDealSequence);
+    // 5万只给 1 张会让庄家只有 13 张, 每次发牌都触发「发牌中途牌墙耗尽」守卫
+    dealer: ['wan:1×3', 'wan:2×3', 'wan:3×3', 'wan:4×2', 'wan:5×2', 'tong:9×1'],
     seat1: ['tong:1×3', 'tong:2×3', 'tong:3×3', 'tong:9×3', 'tong:4×1'],
   },
   addkong: {
-    dealer: ['wan:1×3', 'wan:2×3', 'wan:3×3', 'wan:4×2', 'wan:5×1', 'tong:9×1'],
+    dealer: ['wan:1×3', 'wan:2×3', 'wan:3×3', 'wan:4×2', 'wan:5×2', 'tong:9×1'],
     seat1: ['tong:1×3', 'tong:2×3', 'tong:3×3', 'tong:9×2', 'tong:4×1', 'tong:5×1'],
     // 用 wallFront 让 seat1 碰+出牌后下一轮正常摸到 9筒 (从牌墙开头摸)
     wallFront: ['tiao:5×3', 'tong:9×1'],

@@ -60,7 +60,6 @@ export interface Message {
 }
 
 export const DIR_NAME: string[];
-export const SEAT_OF_DIR: Record<string, number>;
 export const DICE_ORDER: number[];
 export const PHASE: {
   WAITING: 'waiting';

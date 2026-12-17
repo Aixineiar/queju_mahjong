@@ -3,6 +3,7 @@
 // ============================================================
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TEST_SCENARIOS } from '../server/test-deck.ts';
 
 // 由于 server.ts 在导入时会启动 HTTP 服务器, 我们用 dynamic import 并捕获导出的纯函数
 const server: any = await import('../server.ts');
@@ -112,15 +113,35 @@ test('buildTestDeck: 不污染模块级 TILE_COUNTS (多次调用结果一致)',
   assert.strictEqual(r1.rest.length, r2.rest.length);
 });
 
+// 表驱动: 遍历全部场景, 锁死「庄 14 闲各 13」契约。
+// 任一场景给庄家少一张 (13 张) 都会让广播序列 (庄14+闲13×3=53 张) 第 53 次
+// 取牌落空, 发牌触发「发牌中途牌墙耗尽」守卫并提前 finishDeal。
+// 该断言保证未来新增/调整场景时契约不再被静默破坏。
+test('buildTestDeck: 全部场景满足庄14闲13×3契约 (表驱动)', () => {
+  for (const scenario of Object.keys(TEST_SCENARIOS)) {
+    const { preHands, rest } = buildTestDeck(scenario);
+    assert.strictEqual(preHands[0].length, 14, `[${scenario}] 庄家应 14 张`);
+    for (const seat of [1, 2, 3]) {
+      assert.strictEqual(preHands[seat].length, 13, `[${scenario}] 闲家${seat}应 13 张`);
+    }
+    const total = preHands.reduce((s: number, h: any) => s + h.length, 0) + rest.length;
+    assert.strictEqual(total, 136, `[${scenario}] 总张数应守恒 136`);
+    // 牌墙 rest 不得为空 (杠后补牌至少要有牌可摸)
+    assert.ok(rest.length > 0, `[${scenario}] rest 不应为空`);
+  }
+});
+
 // ------------------------------------------------------------
 // sanitizeText: XSS 防护
 // ------------------------------------------------------------
 
-test('sanitizeText: 转义 5 个 HTML 关键字符', () => {
-  assert.strictEqual(sanitizeText('<b>x</b>'), '&lt;b&gt;x&lt;/b&gt;');
-  assert.strictEqual(sanitizeText('"q"'), '&quot;q&quot;');
-  assert.strictEqual(sanitizeText("'a'"), '&#39;a&#39;');
-  assert.strictEqual(sanitizeText('a&b'), 'a&amp;b');
+test('sanitizeText: HTML 关键字符保持原样 (存储层不转义, 渲染层 textContent 防注入)', () => {
+  // 「存储即转义」叠加客户端 textContent 渲染会产生双重转义显示失真。
+  // 服务端无 HTML 出口, 存储原文; 注入防护由渲染层 DOM API 承担。
+  assert.strictEqual(sanitizeText('<b>x</b>'), '<b>x</b>');
+  assert.strictEqual(sanitizeText('"q"'), '"q"');
+  assert.strictEqual(sanitizeText("'a'"), "'a'");
+  assert.strictEqual(sanitizeText('a&b'), 'a&b');
 });
 
 test('sanitizeText: 去除控制字符', () => {

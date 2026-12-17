@@ -5,6 +5,7 @@
 // 几何布局函数 (alongToWorld / discardCell / seatFromRotY / tileLabel) 的唯一所有者是 constants.ts。
 import * as THREE from 'three';
 import * as CANNON from './physics.ts';
+import { IS_MOBILE } from './constants.ts';
 
 // 共享 Y 轴单位向量 (避免每次 new THREE.Vector3(0, 1, 0))
 export const _Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -50,8 +51,6 @@ export function makeTileBody<T extends Record<string, unknown>>(
   deps: MakeTileBodyDeps
 ): T & { mesh: THREE.Mesh; body: CANNON.Body } {
   const { HALF_W, HALF_H, HALF_D, matTile, world } = deps;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
   const body = new CANNON.Body({
     mass: 0,
     type: CANNON.Body.KINEMATIC,
@@ -61,6 +60,10 @@ export function makeTileBody<T extends Record<string, unknown>>(
   // 把 mesh 引用存到 body.userData, 主循环 dirty 同步时直接取出, 无需遍历全量手牌
   (body as BodyWithUserData).userData = { _mesh: mesh };
   world.addBody(body);
+  // 牌是桌面上的主角: 必须有接触影并接收彼此/家具的遮挡, 否则写实感差一截。
+  // 移动端不开 (GPU 与带宽都不允许, 与阴影贴图整体关闭保持一致)。
+  mesh.castShadow = !IS_MOBILE;
+  mesh.receiveShadow = !IS_MOBILE;
   mesh.position.copy(body.position);
   mesh.quaternion.copy(body.quaternion);
   return { mesh, body, ...extra };

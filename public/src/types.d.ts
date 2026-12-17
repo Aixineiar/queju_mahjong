@@ -62,53 +62,42 @@ export interface PlayerInfo {
 }
 
 // === UI 元素引用 ===
+// main.ts collectUIElements() 一次性收集; handlers 经 networkRefs.ui 读写。
+// 工具弹卡 (战况/说明/设置) 与设置开关按钮由 main/ui 直接 getElementById,
+// 不在此登记 (避免暴露无人读写的引用)。
 export interface UIRefs {
+  // 3D 画布挂载点 (initScene)
+  app?: HTMLElement;
+  // 顶部状态胶囊
   seatText?: HTMLElement;
-  /** 圈风/局数/本场 指示器 (PHASE / RECONNECT_STATE 消息驱动) */
-  roundText?: HTMLElement;
+  statusText?: HTMLElement;
+  wallCount?: HTMLElement;
+  turnText?: HTMLElement;
+  // 玩家浮卡容器 (renderPlayers 写入, onWelcome 加 .on)
   playersBox?: HTMLElement;
   playersEl?: HTMLElement;
-  statusText?: HTMLElement;
-  loaderText?: HTMLElement;
-  loader?: HTMLElement;
-  turnText?: HTMLElement;
-  discardBtn?: HTMLButtonElement;
-  claimBar?: HTMLElement;
-  claimInfo?: HTMLElement;
-  claimBtns?: HTMLElement;
-  claimSub?: HTMLElement;
-  claimTimer?: any;
+  // 投骰子 / 发牌
   diceCenter?: HTMLElement;
   diceSub?: HTMLElement;
   rollBtn?: HTMLButtonElement;
   dealCenter?: HTMLElement;
   dealBtn?: HTMLButtonElement;
-  sortSuitBtn?: HTMLButtonElement;
-  autoSortBtn?: HTMLButtonElement;
-  speedBtn?: HTMLButtonElement;
-  wallCount?: HTMLElement;
-  // 3D 画布挂载点 (initScene)
-  app?: HTMLElement;
-  // 再来一局浮层 (win.ts)
-  restartFloat?: HTMLElement;
-  restartFloatBtn?: HTMLButtonElement;
-  restartFloatInfo?: HTMLElement;
-  // 出牌倒计时 (ui.ts)
-  countdownWrap?: HTMLElement;
-  countdownText?: HTMLElement;
-  countdownBar?: HTMLElement;
-  // 调试面板 (main.ts, DBG 门控)
-  testDealGroup?: HTMLElement;
-  testDealBtn?: HTMLButtonElement;
-  testScenarioSelect?: HTMLSelectElement;
-  // 设置抽屉 (main.ts)
-  settingsDrawer?: HTMLElement;
-  settingsToggleBtn?: HTMLButtonElement;
+  // 出牌
+  discardBtn?: HTMLButtonElement;
+  // loader
+  loader?: HTMLElement;
+  loaderText?: HTMLElement;
   // 弹窗是原生 <dialog>, 需要 showModal()/close()
   winOverlay?: HTMLDialogElement;
   winTitle?: HTMLElement;
   winInfo?: HTMLElement;
   errorOverlay?: HTMLDialogElement;
-  toast?: HTMLElement;
-  [key: string]: any; // 允许动态属性访问
+  // 再来一局浮卡 (win.ts)
+  restartFloat?: HTMLElement;
+  restartFloatBtn?: HTMLButtonElement;
+  restartFloatInfo?: HTMLElement;
+  // 调试发牌 (main.ts, DBG 门控)
+  testDealGroup?: HTMLElement;
+  testDealBtn?: HTMLButtonElement;
+  testScenarioSelect?: HTMLSelectElement;
 }

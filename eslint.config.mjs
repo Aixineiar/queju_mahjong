@@ -34,6 +34,8 @@ export default [
         // Node.js 内置 (server.js / scripts/*.mjs)
         process: 'readonly',
         console: 'readonly',
+        fetch: 'readonly',
+        AbortSignal: 'readonly',
         setTimeout: 'readonly',
         clearTimeout: 'readonly',
         setInterval: 'readonly',
@@ -203,7 +205,6 @@ export default [
   {
     ignores: [
       'node_modules/**',
-      'vendor/**', // 第三方库不 lint
       '.git/**',
       'dist/**', // Vite 构建产物不 lint
       'public/src/types.d.ts', // 类型声明文件不 lint

@@ -1,41 +1,83 @@
 /* ============================================================
-   theme/tokens.css — 设计令牌 (深木 + 金 主题)
-   ============================================================
-   game.html / index.html 通过 <link rel="stylesheet"> 共享。
-   引入方式与两种运行模式兼容:
-     - Vite dev/build: root=public, /src/theme/tokens.css 会作为
-       HTML 入口的样式依赖被打包 (build 产物为哈希外链)
-     - npm start (server/static.ts): 按扩展名 .css 直接静态服务
-   约定: 界面颜色/字号/间距/圆角一律引用令牌; 透明度衍生色用
-   color-mix() 或 rgba 变体, 禁止散落硬编码。
-   ------------------------------------------------------------ */
-:root {
-  /* ---- 颜色 ---- */
-  --bg: #14100c;
-  --surface: rgba(20, 16, 12, 0.72);
-  --surface-solid: #1c1712;
-  --border: rgba(212, 160, 76, 0.18);
-  --border-strong: rgba(212, 160, 76, 0.45);
-  --gold: #d4a04c;
-  --gold-strong: #ffe9a0;
-  --gold-deep: #8a5e22;
-  --fg: #f4ead8;
-  --fg-muted: #9a8d7d;
-  --fg-dim: #8a7c68;
-  --danger: #c8473a;
-  --danger-text: #ff9a8a;
-  --success: #6fa873;
-  --warn: #e0a832;
+   tokens.css — 设计令牌 「雅座」(茶室暖调)
+   与 3D 场景呼应: 深漆木色 + 宣纸墨字 + 玉绿台呢 + 黄铜描线。
+   全站 UI 只引用这里的令牌, 不出现散落的裸色值。
+   ============================================================ */
 
+:root {
+  /* ---- 漆色基底 (由深到浅) ---- */
+  --ink-0: #120e0a;
+  --ink-1: #1b1510;
+  --ink-2: #251d15;
+  --ink-3: #332819;
+  --ink-4: #453624;
+
+  /* ---- 宣纸墨字 ---- */
+  --paper: #f1e8d4;
+  --paper-dim: #c6b89c;
+  --paper-faint: #93866c;
+
+  /* ---- 玉绿 (台呢) ---- */
+  --jade: #46a378;
+  --jade-bright: #6fc79a;
+  --jade-deep: #245c42;
+
+  /* ---- 黄铜 (镶边/描金) ---- */
+  --brass: #d3ac5e;
+  --brass-bright: #efd28c;
+  --brass-glow: rgba(211, 172, 94, 0.32);
+  --brass-line: rgba(211, 172, 94, 0.26);
+  --brass-faint: rgba(211, 172, 94, 0.12);
+
+  /* ---- 朱砂 (胡牌/警示) ---- */
+  --cinnabar: #c9503a;
+  --cinnabar-bright: #e5754f;
+  --cinnabar-deep: #7e2c1a;
+  /* 主按钮上的文字色 (玉绿底) */
+  --paper-on-jade: #f4fdf7;
+
+  /* ---- 语义色 ---- */
+  --pos: #6fc79a;
+  --neg: #e5754f;
+  --warn: #e0b055;
+  --info: #d3ac5e;
+
+  /* ---- 半透明语义色 (面板状态/花牌色点) ---- */
+  --jade-soft: rgba(111, 199, 154, 0.16);
+  --jade-line: rgba(111, 199, 154, 0.45);
+  --cinnabar-soft: rgba(201, 80, 58, 0.18);
+  --cinnabar-line: rgba(201, 80, 58, 0.5);
+  --brass-soft: rgba(211, 172, 94, 0.14);
+  --paper-veil: rgba(241, 232, 212, 0.06);
+  --shadow-veil: rgba(0, 0, 0, 0.35);
+  --sheet-scrim: rgba(8, 5, 3, 0.62);
+
+  /* 花牌色点 */
+  --suit-wan: #e7c176;
+  --suit-tong: #e5754f;
+  --suit-tiao: #6fc79a;
+  --suit-feng: #c6b89c;
+
+  /* ---- 卡片 (漆面浮卡) ---- */
+  --card-bg: rgba(24, 19, 14, 0.86);
+  --card-bg-solid: #201912;
+  --card-radius: 14px;
+  --card-radius-sm: 10px;
+  --card-border: 1px solid var(--brass-line);
+  --card-shadow: 0 14px 36px rgba(0, 0, 0, 0.5), 0 3px 10px rgba(0, 0, 0, 0.35);
+  --card-shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --card-blur: blur(12px) saturate(1.05);
+
+  /* ---- 字体 ---- */
+  --font-serif: 'Noto Serif SC', 'Source Han Serif SC', 'STSong', 'STZhongsong', 'SimSun', serif;
+  --font-sans: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
   /* ---- 字号 ---- */
-  --fs-hero: 48px; /* 胡牌标题 */
-  --fs-display: 34px; /* 品牌 */
-  --fs-h1: 22px;
-  --fs-h2: 18px; /* 认领/骰子/发牌按钮 */
-  --fs-h3: 16px;
-  --fs-body: 13px;
-  --fs-caption: 11px;
-  --fs-tiny: 10px;
+  --fs-xs: 11px;
+  --fs-sm: 12.5px;
+  --fs-md: 14px;
+  --fs-lg: 16.5px;
+  --fs-xl: 21px;
+  --fs-huge: 30px;
 
   /* ---- 间距 ---- */
   --sp-1: 4px;
@@ -43,33 +85,95 @@
   --sp-3: 12px;
   --sp-4: 16px;
   --sp-5: 24px;
-  --sp-6: 32px;
 
-  /* ---- 圆角 ---- */
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 16px;
+  /* ---- 层级 ---- */
+  --z-hud: 10;
+  --z-dock: 20;
+  --z-pop: 30;
+  --z-dialog: 50;
+  --z-toast: 60;
+  --z-loader: 70;
 
-  /* ---- 阴影 / 模糊 ---- */
-  --shadow-pop: 0 8px 32px rgba(0, 0, 0, 0.5);
-  --blur: 14px;
+  /* ---- 安全区 (移动端) ---- */
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
 
-  /* ---- z-index 层级尺度 ---- */
-  /* 从底到顶: 底景 → 装饰 → HUD → 模态 → 结算遮罩 → 错误/调试。
-     新增浮层必须取现有档位, 不允许插入裸数字 (曾散落 15 个魔法值)。 */
-  --z-bg: 0; /* 底景装饰 (bgGlow) */
-  --z-deco: 1; /* 场景装饰 (vignette / wrap / ipnote) */
-  --z-corner: 2; /* 四角装饰框 (corner) */
-  --z-hint: 9; /* 轻提示 (countdown / hint) */
-  --z-hud: 10; /* 常驻顶栏 (topbar) */
-  --z-side: 11; /* 侧栏面板 (players) */
-  --z-bar: 12; /* 操作条 (claimbar / btnGroup) */
-  --z-center: 20; /* 居中模态 (diceCenter) */
-  --z-center-top: 30; /* 居中模态上层 (dealCenter) */
-  --z-toast: 35; /* toast 浮层 */
-  --z-restart: 40; /* 再来一局浮层 */
-  --z-win: 50; /* 胡牌结算遮罩 */
-  --z-loader: 55; /* 加载遮罩 */
-  --z-error: 60; /* 错误遮罩 (全站最高, 必须可读) */
-  --z-debug: 9999; /* perf 调试浮层 (?perf=1 门控) */
+  /* ---- 动效 ---- */
+  --ease-out: cubic-bezier(0.22, 0.9, 0.3, 1);
+  --dur-fast: 0.16s;
+  --dur: 0.26s;
+
+  /* ---- 布局 ---- */
+  --topbar-h: 52px;
+  --panel-w-left: 248px;
+  --panel-w-right: 288px;
+  --dock-h: 64px;
+
+  /* ---- 焦点环 ---- */
+  --focus-ring: 0 0 0 2px rgba(111, 199, 154, 0.55);
+}
+
+/* ============================================================
+   英文模式字体栈
+   ------------------------------------------------------------
+   中文字体栈 (Noto Serif SC / SimSun) 的拉丁字形偏窄且各家回退不一致,
+   切到英文后 serif 改用 Georgia。页面入口在 applyLocaleI18n 之后设置
+   <html lang="en"> (main.ts / lobby.ts), CSS 据此切换。
+   ============================================================ */
+html[lang='en'] {
+  --font-serif: Georgia, 'Times New Roman', 'Iowan Old Style', serif;
+  --font-sans: 'Segoe UI', -apple-system, 'Helvetica Neue', system-ui, sans-serif;
+}
+
+/* ============================================================
+   高对比模式 (prefers-contrast: more)
+   ------------------------------------------------------------
+   只调令牌, 不改任何组件: 提高前景/背景对比 (正文 ≥ 4.5:1)、加粗描边、
+   放大焦点环。朱砂/玉绿在深色底上原本偏暗, 这里整体提亮以免状态仅靠色相区分。
+   ============================================================ */
+@media (prefers-contrast: more) {
+  :root {
+    --ink-0: #000000;
+    --ink-1: #000000;
+    --ink-2: #0b0906;
+    --ink-3: #1d160e;
+    --ink-4: #3a2c1b;
+
+    --paper: #ffffff;
+    --paper-dim: #f3ecdc;
+    --paper-faint: #cfc2a6;
+
+    --jade: #6fe0ac;
+    --jade-bright: #9af0c6;
+    --jade-deep: #2f7d5b;
+
+    --brass: #f0c775;
+    --brass-bright: #ffe6a8;
+    --brass-line: rgba(255, 230, 168, 0.7);
+    --brass-faint: rgba(255, 230, 168, 0.28);
+
+    --cinnabar: #ff7a5c;
+    --cinnabar-bright: #ff9c7a;
+
+    --pos: #9af0c6;
+    --neg: #ff9c7a;
+    --warn: #ffd27a;
+
+    --card-bg: rgba(0, 0, 0, 0.96);
+    --card-border: 2px solid var(--brass-line);
+    --focus-ring: 0 0 0 3px #ffffff, 0 0 0 6px #000000;
+  }
+}
+
+/* 减动效偏好: 关闭过渡与关键帧 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }

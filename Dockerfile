@@ -3,7 +3,9 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm ci
+# devDependencies 中的 puppeteer 默认 postinstall 下载 ~150MB Chrome,
+# builder 阶段只跑 vite build, 完全不需要浏览器 — 跳过下载省时省带宽
+RUN PUPPETEER_SKIP_DOWNLOAD=1 npm ci
 
 COPY . .
 RUN npm run build

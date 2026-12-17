@@ -20,10 +20,18 @@
 //
 // 注: /proto/ 走相对路径 —— 它在 public/ 内, 无需外部路由。
 // ------------------------------------------------------------
-import { canWin, tenpai, tileKey, type Tile, type WaitTile } from '/lib/mahjong.ts';
+import { canWin, tileKey, type Tile, type Meld as LibMeld } from '/lib/mahjong.ts';
 import type { ClaimResponse } from '/lib/game-flow.ts';
-import { validateDiscard } from '/lib/game-flow.ts';
-import { GameCore, type GameHost, type GameProtocol, type GameTiming, type Meld } from '/lib/game-core.ts';
+import { classifyClaimMsg, takeDiscardTile } from '/lib/claim-flow.ts';
+import { enumerateDiscardWaits, countVisibleTiles } from '/lib/self-options.ts';
+import {
+  GameCore,
+  type GameHost,
+  type GameProtocol,
+  type GameRules,
+  type GameTiming,
+  type Meld,
+} from '/lib/game-core.ts';
 // 相对路径而非 '/proto/protocol.mjs': 根绝对路径在浏览器可用 (由 server/static.ts
 // 从 public/ 提供), 但在 Node 下会解析到文件系统根目录, 让本模块无法被测试导入。
 import { DICE_ORDER, PHASE, MSG } from '../../proto/protocol.mjs';
@@ -41,6 +49,19 @@ const LOCAL_TIMING = {
   aiThinkMax: 1300, // AI 最多思考时间
   aiClaimDelay: 900, // AI 认领决策延迟
   aiRestartDelay: 400, // AI 再来一局准备延迟
+  // —— 与联机服务端对齐的防挂机超时 (必须真实生效: 客户端倒计时显示 60s,
+  //    到点却无事发生属于误导性展示) ——
+  actionTimeout: 60 * 1000, // 出牌超时: 自动摸切打出刚摸的牌
+  diceTimeout: 30 * 1000, // 投骰子超时: 自动代投
+  dealTimeout: 30 * 1000, // 发牌超时: 自动开始发牌
+};
+
+// 单机规则开关: 与联机默认语义一致 (见 lib/game-core.ts GameRules),
+// 保证单机与联机的计分/连庄规则不漂移
+const LOCAL_RULES: GameRules = {
+  selfDrawPay: 'all',
+  dealerContinue: true,
+  drawPenaltyRounding: 'remainder-dealer',
 };
 
 class LocalEngine {
@@ -57,6 +78,10 @@ class LocalEngine {
   private readonly restartReady = new Set<number>();
   private lastWinBcSnapshot: object | null = null;
   private msgSeq = 0;
+  // ----- 本地防挂机定时器 (与联机 autoTimers 对齐) -----
+  private actionTimer: ReturnType<typeof setTimeout> | null = null;
+  private diceTimer: ReturnType<typeof setTimeout> | null = null;
+  private dealTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(yourSeat: number, yourName: string, onMessage: (msg: any) => void) {
     this.humanSeat = yourSeat;
@@ -98,12 +123,15 @@ class LocalEngine {
       dealStep: LOCAL_TIMING.dealStep,
       // 单机没有测试模式, 快慢两档同值
       dealStepFast: LOCAL_TIMING.dealStep,
+      // 自摸选项 deadline 与单机代打超时同源 (客户端倒计时对齐)
+      turnTimeout: LOCAL_TIMING.actionTimeout,
     };
 
     return {
       proto,
       timing,
       testMode: false,
+      rules: LOCAL_RULES,
 
       // --- 座位查询与计分 (单机 4 家恒满) ---
       isOccupied: () => true,
@@ -134,17 +162,20 @@ class LocalEngine {
           this.aiDecideClaim(seat, options, tile, fromSeat);
         }
       },
-      offerSelfOptions: (seat, opts) => {
-        if (seat === this.humanSeat) this.emit({ type: MSG.SELF_OPTIONS, ...opts });
+      offerSelfOptions: (seat, opts, deadline) => {
+        if (seat === this.humanSeat) this.emit({ type: MSG.SELF_OPTIONS, ...opts, deadline: deadline ?? 0 });
       },
+      // AI 不需要听牌提示 (只需 canWin/ckong/addKong): 跳过枚举可省每回合
+      // 数百次递归 canWin, 单机 AI 决策不再卡主线程
+      wantsHints: (seat) => seat === this.humanSeat,
 
-      // --- 定时器: 单机直接 setTimeout, 无自动代打 ---
+      // --- 定时器: 单机本地实现防挂机超时 (仅对人类座位; AI 由钩子自行驱动) ---
       schedule: (fn, ms) => setTimeout(fn, ms) as unknown as number,
       cancel: (handle) => clearTimeout(handle as number),
-      clearAutoTimers: () => this.clearClaimTimer(),
-      scheduleActionTimer: () => {},
-      scheduleDiceTimer: () => {},
-      scheduleDealTimer: () => {},
+      clearAutoTimers: () => this.clearLocalTimers(),
+      scheduleActionTimer: (seat) => this.scheduleHumanActionTimer(seat),
+      scheduleDiceTimer: () => this.scheduleHumanDiceTimer(),
+      scheduleDealTimer: () => this.scheduleHumanDealTimer(),
 
       // --- 日志: 单机静默常规流程, 只留 warn/error 便于排查 ---
       log: (level, tag, msg, meta) => {
@@ -172,7 +203,9 @@ class LocalEngine {
     return this.seatNames.map((name, i) => ({
       seat: i,
       name,
-      ready: true,
+      // 与联机服务端 RoomSeatInfo 同构: 只有 "是否有存活连接", 不再用 ready
+      // (ready 在联机侧表示"已点再来一局", 同形异义, 客户端也不读)
+      connected: true,
       disconnected: false,
       score: this.scores[i],
     }));
@@ -199,6 +232,74 @@ class LocalEngine {
       clearTimeout(claim.timer as number);
       claim.timer = null;
     }
+  }
+
+  // ============ 本地防挂机定时器 (与联机 server/timers.ts 行为对齐) ============
+  // 三个调度器都必须有真实实现: 客户端的 60s 出牌倒计时到点后若无代打,
+  // 玩家离开后单机对局会永久卡住。超时自动代投/代发/摸切代打。
+
+  private clearLocalTimers() {
+    this.clearClaimTimer();
+    if (this.actionTimer) {
+      clearTimeout(this.actionTimer);
+      this.actionTimer = null;
+    }
+    if (this.diceTimer) {
+      clearTimeout(this.diceTimer);
+      this.diceTimer = null;
+    }
+    if (this.dealTimer) {
+      clearTimeout(this.dealTimer);
+      this.dealTimer = null;
+    }
+  }
+
+  /** 出牌超时 (仅人类座位): 摸切打出刚摸的牌, 与联机代打策略一致 */
+  private scheduleHumanActionTimer(seat: number) {
+    if (seat !== this.humanSeat) return; // AI 座位由 onTurnReady 钩子驱动
+    if (this.actionTimer) clearTimeout(this.actionTimer);
+    this.actionTimer = setTimeout(() => {
+      this.actionTimer = null;
+      const c = this.core;
+      if (c.gameOver || c.phase !== PHASE.PLAY || c.currentTurn !== this.humanSeat || c.claim) return;
+      const hand = c.hands[this.humanSeat];
+      if (!hand.length) return;
+      // 摸切: 优先打刚摸进的那张 (刚摸的牌被副露取走时回退到第一张)
+      let idx = hand.findIndex((t) => t.id === c.lastDrawnTileId[this.humanSeat]);
+      if (idx < 0) idx = 0;
+      const tile = hand.splice(idx, 1)[0];
+      c.performDiscard(this.humanSeat, tile, true);
+    }, LOCAL_TIMING.actionTimeout);
+  }
+
+  /** 投骰子超时 (仅人类座位): 自动代投 */
+  private scheduleHumanDiceTimer() {
+    if (this.diceTimer) clearTimeout(this.diceTimer);
+    const c = this.core;
+    if (c.phase !== PHASE.DICE || c.diceCursor >= DICE_ORDER.length) return;
+    const seat = DICE_ORDER[c.diceCursor];
+    if (seat !== this.humanSeat) return; // AI 座位由 maybeAiRollDice 驱动
+    this.diceTimer = setTimeout(() => {
+      this.diceTimer = null;
+      const cc = this.core;
+      if (cc.phase !== PHASE.DICE || cc.diceCursor >= DICE_ORDER.length) return;
+      if (DICE_ORDER[cc.diceCursor] !== this.humanSeat) return;
+      cc.rollDiceFor(this.humanSeat);
+    }, LOCAL_TIMING.diceTimeout);
+  }
+
+  /** 发牌超时 (仅人类庄家): 自动开始发牌 */
+  private scheduleHumanDealTimer() {
+    if (this.dealTimer) clearTimeout(this.dealTimer);
+    const c = this.core;
+    if (c.phase !== PHASE.DEAL || c.dealer !== this.humanSeat) return;
+    this.dealTimer = setTimeout(() => {
+      this.dealTimer = null;
+      const cc = this.core;
+      if (cc.phase !== PHASE.DEAL || cc.dealing) return;
+      if (cc.dealer !== this.humanSeat) return;
+      cc.runDealSequence(cc.dealer, false);
+    }, LOCAL_TIMING.dealTimeout);
   }
 
   // ============ AI: 骰子 / 发牌 ============
@@ -230,10 +331,6 @@ class LocalEngine {
 
   // ============ AI: 摸牌后行动 ============
 
-  private isAiSeat(seat: number): boolean {
-    return seat !== this.humanSeat;
-  }
-
   // AI 在轮到自己出牌后, 选择: 自摸胡 / 暗杠 / 续杠 / 出牌
   private maybeAiActAfterDraw() {
     if (this.core.gameOver || this.core.phase !== PHASE.PLAY) return;
@@ -242,7 +339,8 @@ class LocalEngine {
     const delay = randInt(LOCAL_TIMING.aiThinkMin, LOCAL_TIMING.aiThinkMax);
     setTimeout(() => {
       if (this.core.gameOver || this.core.phase !== PHASE.PLAY || this.core.currentTurn !== seat) return;
-      const opts = this.core.computeSelfOptions(seat);
+      // AI 决策只用 canWin/ckong/addKong, 不需要听牌提示 (省一次全量枚举)
+      const opts = this.core.computeSelfOptions(seat, { wantHints: false });
       // 1) 自摸胡优先
       if (opts.canWin) {
         this.aiSelfWin(seat);
@@ -276,8 +374,10 @@ class LocalEngine {
   private aiDiscard(seat: number) {
     const hand = this.core.hands[seat];
     if (!hand.length) return;
-    // 选择要打出的牌 (AI 策略: 见 aiPickDiscard)
-    const tile = aiPickDiscard(hand, this.core.melds[seat]);
+    // 选择要打出的牌 (AI 策略: 见 aiPickDiscard); 可见牌计数与人类提示同源,
+    // AI 也不会去等一张已经全现的绝张
+    const visible = countVisibleTiles(this.core.discards, this.core.melds);
+    const tile = aiPickDiscard(hand, this.core.melds[seat], visible);
     // 从手牌移除并执行
     const idx = this.core.hands[seat].findIndex((t) => t.id === tile.id);
     if (idx < 0) return;
@@ -368,6 +468,15 @@ class LocalEngine {
       case MSG.RESTART:
         this.handleRestart();
         return;
+      case MSG.SYNC:
+        // 失步恢复 (出牌被拒后客户端经事件总线请求): 与联机 server/protocol.ts
+        // 的 SYNC handler 同语义 —— 重发权威状态包 (+ 胡牌快照)。状态包生成
+        // 收敛在 GameCore.buildReconnectState, 两端同一份实现。
+        this.emit({ type: MSG.RECONNECT_STATE, ...this.core.buildReconnectState(this.humanSeat) });
+        if (this.core.gameOver && this.lastWinBcSnapshot) {
+          this.emit(this.lastWinBcSnapshot);
+        }
+        return;
       default:
         // 未知消息类型: 静默忽略 (TEST_DEAL 单机不支持)
         return;
@@ -391,57 +500,62 @@ class LocalEngine {
   private handleDiscard(m: Record<string, unknown>) {
     if (this.core.phase !== PHASE.PLAY || this.core.gameOver) return;
     const bySeat = this.humanSeat; // 单机: 只有人类发送 DISCARD
-    const tileId = m.tileId as number;
-    const validation = validateDiscard(
+    // 校验 + 取牌 (lib/claim-flow 统一实现, 与联机服务端同一份守卫)
+    const outcome = takeDiscardTile(
       this.core.hands[bySeat],
-      tileId,
+      m.tileId,
       this.core.currentTurn,
       bySeat,
       !!this.core.claim
     );
-    if (!validation.ok) {
-      this.emit({ type: MSG.ERROR, msg: validation.reason! });
+    if (!outcome.ok || !outcome.tile) {
+      // code: 机器可读错误码, 客户端按它做失步恢复/弹窗分级 (与联机协议层同一契约)
+      this.emit({ type: MSG.ERROR, msg: outcome.reason ?? '出牌被拒绝', code: outcome.code });
       return;
     }
-    const idx = this.core.hands[bySeat].findIndex((t) => t.id === tileId);
-    if (idx < 0) {
-      this.emit({ type: MSG.ERROR, msg: '你没有这张牌' });
-      return;
-    }
-    const tile = this.core.hands[bySeat].splice(idx, 1)[0];
-    this.core.performDiscard(bySeat, tile, false);
+    this.core.performDiscard(bySeat, outcome.tile, false);
   }
 
   private handleClaim(m: Record<string, unknown>) {
-    if (this.core.phase !== PHASE.PLAY || this.core.gameOver) return;
     const seat = this.humanSeat;
-    const action = m.action as 'win' | 'kong' | 'pong' | 'ckong' | 'addKong' | 'pass';
-    // A) 弃牌认领窗口
-    if (this.core.claim && this.core.claim.offers[seat]) {
-      if (action === 'pass' || this.core.claim.offers[seat].includes(action)) {
-        const claimAction: 'win' | 'kong' | 'pong' | 'pass' =
-          action === 'win' || action === 'kong' || action === 'pong' || action === 'pass' ? action : 'pass';
-        this.core.claim.responses[seat] = { action: claimAction, value: undefined } as ClaimResponse;
-        const allAnswered = Object.keys(this.core.claim.offers).every((s) => this.core.claim!.responses[+s]);
-        if (allAnswered) this.core.resolveClaims();
+    // 统一守卫与分支选择 (lib/claim-flow): 与联机服务端共用同一份实现,
+    // 消息级校验加固只需改 lib 一处即可同时生效于联机与单机。
+    const d = classifyClaimMsg(
+      {
+        phase: this.core.phase,
+        playPhase: PHASE.PLAY,
+        gameOver: this.core.gameOver,
+        claimActiveForSeat: !!(this.core.claim && this.core.claim.offers[seat]),
+        claimOfferActions: (this.core.claim && this.core.claim.offers[seat]) || [],
+        isMyTurn: seat === this.core.currentTurn,
+        mustDiscardOnly: !!this.core.mustDiscardOnly,
+        claimWindowOpen: !!this.core.claim,
+      },
+      m as { action?: unknown; value?: unknown }
+    );
+    if (d.kind === 'error') {
+      this.emit({ type: MSG.ERROR, msg: d.reason, code: d.code });
+      return;
+    }
+    if (d.kind === 'respond') {
+      if (!this.core.claim) return; // 类型收窄 (classify 保证窗口存在)
+      this.core.claim.responses[seat] = d.response as ClaimResponse;
+      const allAnswered = Object.keys(this.core.claim.offers).every((s) => this.core.claim!.responses[+s]);
+      if (allAnswered) this.core.resolveClaims();
+      return;
+    }
+    if (d.kind === 'self-win') {
+      if (canWin(this.core.hands[seat], this.core.melds[seat].length)) {
+        this.core.doWin(seat, null, -1, true, {
+          isAfterKong: seat === this.core.kongDrawSeat,
+          isLastTile: this.core.isLastTileDrawn(),
+        });
       }
       return;
     }
-    // B) 自己回合的自摸操作 (自摸胡 / 暗杠 / 续杠)
-    if (seat === this.core.currentTurn && !this.core.claim && !this.core.mustDiscardOnly) {
-      if (action === 'win') {
-        if (canWin(this.core.hands[seat], this.core.melds[seat].length)) {
-          this.core.doWin(seat, null, -1, true, {
-            isAfterKong: seat === this.core.kongDrawSeat,
-            isLastTile: this.core.isLastTileDrawn(),
-          });
-        }
-        return;
-      }
-      if (action === 'ckong' || action === 'addKong') {
-        this.core.doKong(seat, action, m.value as Tile);
-        return;
-      }
+    if (d.kind === 'self-kong') {
+      this.core.doKong(seat, d.kongKind, d.value as Tile);
+      return;
     }
   }
 
@@ -469,27 +583,18 @@ class LocalEngine {
  * 3) 否则: 优先打孤立的 1/9 (端牌)
  * 4) 否则: 打 sorted hand 的右端 (最高数值的牌)
  */
-function aiPickDiscard(hand: Tile[], melds: Meld[]): Tile {
-  const meldCount = melds.length;
-  // (1) 听牌优先: 尝试打每张, 看是否入听
-  // 胡牌长度 = 未完成面子数 * 3 + 2 (零副露 14, 每多一个副露减 3)。
-  // 硬编码 14 会让有副露的 AI 永远进不来这条分支, 于是从不主动往听牌方向打。
-  if (hand.length === (4 - meldCount) * 3 + 2) {
-    const candidates: { tile: Tile; waits: WaitTile[] }[] = [];
-    for (let i = 0; i < hand.length; i++) {
-      const tryHand = hand.slice(0, i).concat(hand.slice(i + 1));
-      try {
-        const waits = tenpai(tryHand, meldCount);
-        if (waits.length > 0) candidates.push({ tile: hand[i], waits });
-      } catch {
-        /* skip */
-      }
-    }
-    if (candidates.length > 0) {
-      // 取 waits 数最多的候选 (听牌面越宽越好)
-      candidates.sort((a, b) => b.waits.length - a.waits.length);
-      return candidates[0].tile;
-    }
+function aiPickDiscard(hand: Tile[], melds: Meld[], visibleCounts?: Record<string, number>): Tile {
+  // 空手是调用方 bug (aiDiscard 已有 !hand.length 守卫); 显式抛错好过返回 undefined
+  if (!hand.length) throw new Error('aiPickDiscard: 手牌为空');
+  // (1) 听牌优先: 打某张后可入听则优先。
+  // 与人类提示共用 lib/self-options 的 enumerateDiscardWaits —— 手牌长度按副露数
+  // 派生 (零副露 14 张, 每多一个副露减 3), 硬编码 14 会让有副露的 AI 永远
+  // 进不来这条分支, 于是从不主动往听牌方向打。
+  const candidates = enumerateDiscardWaits(hand, melds as unknown as LibMeld[], { visibleCounts });
+  if (candidates.length > 0) {
+    // 取 waits 数最多的候选 (听牌面越宽越好)
+    candidates.sort((a, b) => b.waits.length - a.waits.length);
+    return candidates[0].tile;
   }
   // (2) 孤立字牌
   const keyCounts: Record<string, number> = {};
@@ -527,4 +632,4 @@ function randInt(min: number, max: number): number {
   return min + Math.floor(Math.random() * (max - min + 1));
 }
 
-export { LocalEngine, AI_NAMES };
+export { LocalEngine, AI_NAMES, aiPickDiscard };

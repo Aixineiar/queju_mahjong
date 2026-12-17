@@ -7,8 +7,8 @@
 // - 单机模式 (?mode=single): 用本地 LocalEngine 替代 WebSocket, 同样经过 handleServer 派发
 // ------------------------------------------------------------
 import { networkRefs } from './state/network-refs.ts';
-import { MSG, DBG, safeDecode } from './constants.ts';
-import { ZH, fmtFill } from './i18n/zh.ts';
+import { MSG, DBG, ROOM_CODE, WS_HOST, safeDecode } from './constants.ts';
+import { T, fmtFill } from './i18n/index.ts';
 import { handleServer } from './handlers/index.ts';
 import { toast } from './ui.ts';
 import { LocalEngine } from './single-player/engine.ts';
@@ -161,7 +161,7 @@ function updateReconnectUI(message: any, retryInSec: any) {
   if (retryInSec !== undefined && retryInSec > 0) {
     let remaining = retryInSec;
     if (networkRefs.ui.loaderText) {
-      networkRefs.ui.loaderText.textContent = fmtFill(ZH.loaderReconnectFmt, { msg: message, sec: remaining });
+      networkRefs.ui.loaderText.textContent = fmtFill(T.loaderReconnectFmt, { msg: message, sec: remaining });
     }
     reconnectCountdownId = setInterval(() => {
       remaining--;
@@ -169,7 +169,7 @@ function updateReconnectUI(message: any, retryInSec: any) {
         clearInterval(reconnectCountdownId);
         reconnectCountdownId = null;
       } else if (networkRefs.ui.loaderText) {
-        networkRefs.ui.loaderText.textContent = fmtFill(ZH.loaderReconnectFmt, { msg: message, sec: remaining });
+        networkRefs.ui.loaderText.textContent = fmtFill(T.loaderReconnectFmt, { msg: message, sec: remaining });
       }
     }, 1000);
   }
@@ -179,19 +179,19 @@ function connect() {
   clearReconnectTimers();
   intentionalClose = false;
   const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-  // Vite dev 模式 (5173) 下直接连 8080 端口的 WebSocket 服务
-  // 生产/test:manual 模式下用同源 (location.host)
-  // 用 typeof (import.meta as any).env 检查, 避免在 Node 服务器转译时报错
-  const isViteDev = typeof import.meta !== 'undefined' && (import.meta as any).env && (import.meta as any).env.DEV;
-  const wsHost = isViteDev ? `${location.hostname}:8080` : location.host;
-  networkRefs.ws = new WebSocket(`${wsProto}://${wsHost}`);
+  // 主机判定 (Vite dev → :8080, 其余同源) 收敛在 constants.WS_HOST
+  networkRefs.ws = new WebSocket(
+    // 房间码经 WS URL query 绑定连接 → 房间 (server/connections.ts 解析);
+    // 无 room 参数 = 默认房间, 与单房间历史行为一致
+    ROOM_CODE ? `${wsProto}://${WS_HOST}/?room=${ROOM_CODE}` : `${wsProto}://${WS_HOST}`
+  );
   networkRefs.ws.onopen = () => {
     retryDelay = 1000;
     intentionalClose = false;
-    if (networkRefs.ui.loaderText) networkRefs.ui.loaderText.textContent = ZH.loaderWaiting;
+    if (networkRefs.ui.loaderText) networkRefs.ui.loaderText.textContent = T.loaderWaiting;
     const params = new URLSearchParams(location.search);
     const seat = parseInt(params.get('seat') ?? '-1', 10);
-    const name = safeDecode(params.get('name'), ZH.defaultPlayerName);
+    const name = safeDecode(params.get('name'), T.defaultPlayerName);
     // 重连时携带 seatToken (从 sessionStorage 读取, 跨标签页由 BroadcastChannel 同步)
     const token = loadSeatToken();
     clientSeq = 0;
@@ -239,12 +239,12 @@ function connect() {
     // 主动关闭 (1000, 'page unload'): 不重连, 避免无谓重连
     // 被动关闭 (1006, 1001, etc.): 启动指数退避重连
     if (intentionalClose || ev.code === 1000) {
-      if (networkRefs.ui.statusText) networkRefs.ui.statusText.textContent = ZH.statusDisconnected;
+      if (networkRefs.ui.statusText) networkRefs.ui.statusText.textContent = T.statusDisconnected;
       return;
     }
     const retryInSec = Math.round(retryDelay / 1000);
-    updateReconnectUI(ZH.statusReconnecting, retryInSec);
-    toast(fmtFill(ZH.toastDisconnectedFmt, { sec: retryInSec }), 3000);
+    updateReconnectUI(T.statusReconnecting, retryInSec);
+    toast(fmtFill(T.toastDisconnectedFmt, { sec: retryInSec }), 3000);
     reconnectTimerId = setTimeout(connect, retryDelay);
     retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY);
   };
@@ -293,7 +293,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && reconnectTimerId) {
     // 页面隐藏: 重连定时器保留但提示用户
     if (networkRefs.ui.loaderText) {
-      networkRefs.ui.loaderText.textContent = ZH.loaderPaused;
+      networkRefs.ui.loaderText.textContent = T.loaderPaused;
     }
   }
 });

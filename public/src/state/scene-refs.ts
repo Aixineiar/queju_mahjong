@@ -8,10 +8,6 @@ import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js
 import type * as CANNON from '../physics.ts';
 import type { WallRecord } from '../wall-positions.ts';
 
-interface TableRefs {
-  feltMat: THREE.MeshStandardMaterial;
-}
-
 interface LightsRefs {
   key: THREE.Light;
   fill: THREE.Light;
@@ -26,7 +22,6 @@ export interface SceneRefs {
   renderer: THREE.WebGLRenderer | null;
   controls: OrbitControls | null;
   seatPivot: THREE.Group | null;
-  table: TableRefs | null;
   lights: LightsRefs | null;
   /** 庄家位标记 (buildSeatMarks 创建, setDealerMark 定位/显隐) */
   dealerMark: THREE.Group | null;
@@ -55,7 +50,6 @@ export const sceneRefs: SceneRefs = {
   renderer: null,
   controls: null,
   seatPivot: null,
-  table: null, // { feltMat }
   lights: null, // { key, fill, rim, spot, amb }
   dealerMark: null,
 

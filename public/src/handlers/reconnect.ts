@@ -1,7 +1,7 @@
 // ============================================================
 // handlers/reconnect.ts — 重连状态恢复
 // ============================================================
-// 处理 RECONNECT_STATE 消息: applyReconnectState (主) + 8 个 restore* 子函数
+// 处理 RECONNECT_STATE 消息: applyReconnectState (主) + restore* 恢复子函数
 import * as THREE from 'three';
 import * as CANNON from '../physics.ts';
 import { gameState } from '../state/game-state.ts';
@@ -21,6 +21,7 @@ import {
   slotAlong,
   alongToWorld,
   discardCell,
+  TURN_TIMEOUT_MS,
 } from '../constants.ts';
 import {
   resetBoard,
@@ -39,10 +40,12 @@ import {
   hideClaimBar,
   showWinOverlay,
   updateRoundIndicator,
+  updateWallMeter,
+  setTenpaiHint,
 } from '../ui.ts';
 import { layFlatTile, meldAlong } from '../animation/tile-anims.ts';
 import { setWallStart, setDealerMark } from '../scene.ts';
-import { ZH, phaseName, fmtFill } from '../i18n/zh.ts';
+import { T, phaseName, fmtFill } from '../i18n/index.ts';
 import { buildWallMesh } from '../wall-ops.ts';
 import * as interaction from '../interaction.ts';
 import { yawQuat, restBody } from '../geo.ts';
@@ -68,7 +71,7 @@ function applyReconnectState(m: ServerMsg) {
   restoreUI(m);
   restoreClaimAndSelfOptions(m); // 恢复认领窗口/自摸选项
   hideLoader();
-  toast(ZH.toastReconnected, 2000);
+  toast(T.toastReconnected, 2000);
 }
 
 // 恢复最后弃牌的高亮 (箭头)
@@ -86,6 +89,9 @@ function restoreLastDiscard(m: any) {
 
 // 恢复认领窗口 (CLAIM_OFFER) 和自摸选项 (SELF_OPTIONS), 与实时路径共用按钮构建
 function restoreClaimAndSelfOptions(m: any) {
+  // 先清掉可能残留的旧选项条: 重连期间服务端可能已经推进过回合
+  hideClaimBar();
+  setTenpaiHint(null);
   if (m.claimOffer) {
     showClaimBar(
       buildClaimOfferButtons(m.claimOffer.options || []),
@@ -96,10 +102,14 @@ function restoreClaimAndSelfOptions(m: any) {
     const so = m.selfOptions;
     const btns = buildSelfOptionButtons(so);
     const hints = tenpaiHintsSubtitle(so.tenpaiHints);
+    setTenpaiHint(hints);
     if (btns.length) {
-      showClaimBar(btns, hints ? hints + ZH.claimActionableSuffix : ZH.claimActionableOnly, 0);
+      // 重连包不携带原始 deadline (服务端计时器从回合开始就在跑), 这里按完整
+      // 回合时长给一个保守倒计时; 服务端一旦代打会立刻下发 DISCARD_BC 收起选项条,
+      // 因此不会出现"计时未到但按钮已被接受"的错觉。
+      showClaimBar(btns, hints ? hints + T.claimActionableSuffix : T.claimActionableOnly, Date.now() + TURN_TIMEOUT_MS);
     } else if (hints) {
-      showClaimBar([{ label: ZH.claimContinue, cls: 'pass', onClick: () => hideClaimBar() }], hints, 0);
+      showClaimBar([{ label: T.claimContinue, cls: 'pass', onClick: () => hideClaimBar() }], hints, 0);
     }
   }
 }
@@ -107,8 +117,8 @@ function restoreClaimAndSelfOptions(m: any) {
 // 重连后根据服务端 wallCursor/wallBackCursor 标记牌墙消耗
 // 服务端 buildReconnectState 返回 wallCursor=dealCursor / wallBackCursor=backCursor,
 // 客户端直接用这两个权威值, 不再自己推算
-// 注: 重连时必须先调用 setWallStart 重排 wallTiles,
-// 否则 wallTiles 是 buildWalls 原始顺序, dealCursor 是重排后的顺序, 不匹配 → 缺牌
+// wallCursor 语义 = "已取数", 与 setWallStart 的 0 起点、服务端 dealCursor 完全对齐
+// (骰子留作牌尾的几张已在 setWallStart 里重排到数组末尾, 不计入已取数)
 function restoreWallConsumption(m: any) {
   // 先用骰子信息重排 wallTiles(与服务端对齐)
   if (m.dealer != null && m.dealerDiceSum != null && m.dealerDiceMin != null && m.dealerDiceSum > 0) {
@@ -116,24 +126,17 @@ function restoreWallConsumption(m: any) {
   }
 
   // 牌墙头消耗(发牌 + 正常摸牌) — 服务端 dealCursor 是重排后的累计取牌数
-  // 注意: 服务端 deck 是线性洗牌数组, dealCursor 从 0++ 不含任何 skipTiles
-  // 客户端的 skipTiles (diceMin*2) 纯粹是视觉表现, 不在服务端 dealCursor 中
   const frontConsumed = m.wallCursor != null ? m.wallCursor : 0;
   // 牌墙尾消耗(杠后摸牌) — 服务端 backCursor 是从 deck.length-1 递减的索引, 转成消耗数
   const backConsumed = m.wallBackCursor != null ? (m.wallTotal != null ? m.wallTotal - 1 - m.wallBackCursor : 0) : 0;
 
-  // 标记前 frontConsumed 张 wallRecords 为 taken: 统一标记后一次性重建
-  // 合并几何, 不逐张移除 mesh
-  // setWallStart 已重排 wallRecords 并跳过了 diceMin*2 张(标记为 taken, wallCursor = diceMin*2)
-  // 服务端 dealCursor 是从 0 开始的累计摸牌数, 额外标记 frontConsumed 张(不减去 alreadySkipped)
-  const alreadySkipped = sceneRefs.wallCursor; // setWallStart 设置的 skipTiles = diceMin*2
-  const extraFront = frontConsumed; // 服务端 dealCursor 不含 skipTiles, 直接累加
-  const skipCount = Math.min(alreadySkipped + extraFront, sceneRefs.wallRecords.length);
-  for (let i = alreadySkipped; i < skipCount; i++) {
+  // 标记前 frontConsumed 张 wallRecords 为 taken: 统一标记后一次性重建合并几何
+  const frontSkip = Math.min(frontConsumed, sceneRefs.wallRecords.length);
+  for (let i = 0; i < frontSkip; i++) {
     const rec = sceneRefs.wallRecords[i];
     if (rec && !rec.taken) rec.taken = true;
   }
-  sceneRefs.wallCursor = skipCount; // = skipTiles + dealCursor (正确)
+  sceneRefs.wallCursor = frontSkip;
 
   // 标记前 backConsumed 张 wallBackRecords 为 taken
   const backSkip = Math.min(backConsumed, sceneRefs.wallBackRecords.length);
@@ -264,6 +267,7 @@ function restoreUI(m: any) {
   if (networkRefs.ui.wallCount && m.wallCursor != null && m.wallBackCursor != null && m.wallTotal != null) {
     const remaining = Math.max(0, m.wallBackCursor - m.wallCursor + 1);
     networkRefs.ui.wallCount.textContent = String(remaining);
+    updateWallMeter(remaining);
   } else if (networkRefs.ui.wallCount) {
     networkRefs.ui.wallCount.textContent = '—';
   }
@@ -272,12 +276,12 @@ function restoreUI(m: any) {
       const curSeat = m.diceOrder[m.diceCursor];
       if (curSeat === MY_SEAT) {
         if (networkRefs.ui.diceCenter) networkRefs.ui.diceCenter.classList.add('show');
-        if (networkRefs.ui.diceSub) networkRefs.ui.diceSub!.textContent = ZH.diceSubYourTurn;
+        if (networkRefs.ui.diceSub) networkRefs.ui.diceSub!.textContent = T.diceSubYourTurn;
         if (networkRefs.ui.rollBtn) networkRefs.ui.rollBtn.disabled = false;
       } else {
         if (networkRefs.ui.diceCenter) networkRefs.ui.diceCenter.classList.remove('show');
         if (networkRefs.ui.diceSub)
-          networkRefs.ui.diceSub!.textContent = fmtFill(ZH.diceSubWaitFmt, { dir: DIR_NAME[curSeat] });
+          networkRefs.ui.diceSub!.textContent = fmtFill(T.diceSubWaitFmt, { dir: DIR_NAME[curSeat] });
       }
     }
   } else if (m.phase === 'deal') {
@@ -289,16 +293,16 @@ function restoreUI(m: any) {
     }
   } else if (m.phase === 'play') {
     if (networkRefs.ui.turnText) {
-      networkRefs.ui.turnText.textContent = DIR_NAME[m.currentTurn] + (m.currentTurn === MY_SEAT ? ZH.turnTagMe : '');
+      networkRefs.ui.turnText.textContent = DIR_NAME[m.currentTurn] + (m.currentTurn === MY_SEAT ? T.turnTagMe : '');
     }
     updateDiscardBtn();
     if (m.isMyTurn) {
-      toast(m.mustDiscardOnly ? ZH.toastPongDiscard : ZH.toastYourTurn, 2000);
+      toast(m.mustDiscardOnly ? T.toastPongDiscard : T.toastYourTurn, 2000);
     }
   }
   if (m.gameOver) {
-    if (networkRefs.ui.winTitle) networkRefs.ui.winTitle.textContent = ZH.winEndedTitle;
-    if (networkRefs.ui.winInfo) networkRefs.ui.winInfo.textContent = ZH.winEndedInfo;
+    if (networkRefs.ui.winTitle) networkRefs.ui.winTitle.textContent = T.winEndedTitle;
+    if (networkRefs.ui.winInfo) networkRefs.ui.winInfo.textContent = T.winEndedInfo;
     showWinOverlay();
   }
 }

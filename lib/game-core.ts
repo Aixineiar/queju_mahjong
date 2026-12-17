@@ -16,9 +16,18 @@
 // public/proto/protocol.mjs —— 后者在浏览器里是 '/proto/protocol.mjs'
 // (由 server/static.ts 提供), 在 Node 下却会被解析成文件系统根路径而失败。
 // ------------------------------------------------------------
-import { tileKey, canWin, calcScore, tenpai, type Tile, type Meld as LibMeld, type WaitTile } from './mahjong.ts';
+import {
+  tileKey,
+  countMap,
+  canWin,
+  calcScore,
+  tenpai,
+  type Tile,
+  type Meld as LibMeld,
+  type WaitTile,
+} from './mahjong.ts';
 import { resolveClaim, calcNextDealer, calcClaimOptions, type SimpleTile, type ClaimResponse } from './game-flow.ts';
-import { computeSelfOptionsPure, type SelfOptions } from './self-options.ts';
+import { computeSelfOptionsPure, countVisibleTiles, type SelfOptions, type SelfOptionsOpts } from './self-options.ts';
 
 // ---------------- 类型 ----------------
 
@@ -67,6 +76,32 @@ export interface GameProtocol {
   DICE_ORDER: number[];
 }
 
+/**
+ * 可配置规则开关 (规则语义参数化, 避免联机/单机两套默认值)。
+ * 服务端由环境变量装配 (见 server.ts loadRules), 单机引擎用默认值,
+ * 两端共用同一默认语义, 避免联机与单机规则漂移。
+ */
+export interface GameRules {
+  /**
+   * 自摸结算语义:
+   *  - 'all'   (默认, 传统规则): 其他三家各付全额 totalFan, 胡牌者收 3×totalFan
+   *  - 'split' : 三家共付 totalFan, 胡牌者收 totalFan (余数按各家均摊补齐, 守恒)
+   */
+  selfDrawPay: 'all' | 'split';
+  /**
+   * 连庄规则:
+   *  - true  (默认): 庄家胡牌或流局连庄, 否则下家做庄 (骰子仅定会话首局庄)
+   *  - false: 每局重新投骰定庄, 连庄加番/本场跨局累计一并停用
+   */
+  dealerContinue: boolean;
+  /**
+   * 流局听牌罚分取整策略:
+   *  - 'remainder-dealer' (默认, 国标惯例): floor 均分, 余数从庄家起顺时针分给听牌者
+   *  - 'round': 四舍五入均分, 差额同样从庄家起顺时针补齐/回收 (仍守恒)
+   */
+  drawPenaltyRounding: 'remainder-dealer' | 'round';
+}
+
 /** 节奏配置。两端节奏不同 (联机 55ms/张, 单机 80ms/张), 由 host 提供 */
 export interface GameTiming {
   diceAnim: number;
@@ -75,6 +110,11 @@ export interface GameTiming {
   dealStep: number;
   /** 测试模式下发牌步进 (server 用 40ms; 单机无测试模式, 与 dealStep 同值) */
   dealStepFast: number;
+  /**
+   * 单回合出牌超时 (ms)。自摸选项的 deadline 由它推导, 客户端据此显示倒计时;
+   * 与 autoTimers 的实际超时同源, 避免"显示还有 40s 但 5s 后就被代打"。
+   */
+  turnTimeout?: number;
 }
 
 /** 一局流程对外部世界的全部依赖。两端各自实现一份适配器 */
@@ -83,6 +123,8 @@ export interface GameHost {
   readonly proto: GameProtocol;
   readonly timing: GameTiming;
   readonly testMode: boolean;
+  /** 可配置规则开关 (未提供时按 GameCore 内默认值处理) */
+  readonly rules?: GameRules;
 
   // --- 座位查询与计分 ---
   isOccupied(seat: number): boolean;
@@ -106,8 +148,17 @@ export interface GameHost {
   sendTileToAll(ownerSeat: number, build: (isOwner: boolean) => object): void;
   /** 认领邀请。服务端发 CLAIM_OFFER 给该座; 单机只邀请人类, 其余交给 AI bot */
   offerClaim(seat: number, tile: Tile, fromSeat: number, options: string[], deadline: number): void;
-  /** 自摸后可操作项。服务端按座位下发; 单机只给人类下发 */
-  offerSelfOptions(seat: number, opts: SelfOptions): void;
+  /**
+   * 自摸后可操作项。服务端按座位下发; 单机只给人类下发。
+   * deadline: 出牌超时的绝对时间戳 (0/未提供 = 无服务器超时)。客户端据此显示
+   * 倒计时, 并在超时代打后随 DISCARD_BC 撤销选项条。
+   */
+  offerSelfOptions(seat: number, opts: SelfOptions, deadline?: number): void;
+  /**
+   * 某座位是否需要听牌提示 (可选)。单机引擎对 AI 返回 false: AI 只用
+   * canWin/ckong/addKong, 枚举听牌面是纯浪费的 CPU (每回合数百次递归 canWin)。
+   */
+  wantsHints?(seat: number): boolean;
 
   // --- 定时器 ---
   schedule(fn: () => void, ms: number): unknown;
@@ -261,6 +312,19 @@ export class GameCore {
    * (庄家连胡加番, 只统计胡牌), 本字段纯展示, 流局也累计。
    */
   honba = 0;
+  /**
+   * 上局结算得出的下局庄家 (连庄/轮庄目标)。
+   * doWin / handleDraw 结算时写入; startDicePhase 的选庄环节优先沿用,
+   * 骰子只在会话首局 (pendingNextDealer 为 null) 真正决定庄家。
+   * 不要在 startDicePhase 里重投骰选庄: 那会覆盖 calcNextDealer 的结果,
+   * README 宣称的连庄/轮庄规则随之失效。
+   */
+  pendingNextDealer: number | null = null;
+
+  /** 规则开关 (host 未提供时用默认语义) */
+  private get rules(): GameRules {
+    return this.host.rules ?? { selfDrawPay: 'all', dealerContinue: true, drawPenaltyRounding: 'remainder-dealer' };
+  }
 
   constructor(host: GameHost) {
     this.host = host;
@@ -285,8 +349,14 @@ export class GameCore {
   }
 
   /** 自摸后可操作项 (自摸胡/暗杠/续杠) + 听牌提示 */
-  computeSelfOptions(seat: number): SelfOptions {
-    return computeSelfOptionsPure(this.hands[seat], this.melds[seat] as unknown as LibMeld[]);
+  computeSelfOptions(seat: number, opts: SelfOptionsOpts = {}): SelfOptions {
+    // 听牌提示必须扣除场上可见牌 (弃牌 + 全部副露), 否则会提示"4 张全现"的绝张。
+    // 调用方显式传 visibleCounts 时以调用方为准 (例如测试注入)。
+    const visibleCounts = opts.visibleCounts ?? countVisibleTiles(this.discards, this.melds);
+    return computeSelfOptionsPure(this.hands[seat], this.melds[seat] as unknown as LibMeld[], {
+      ...opts,
+      visibleCounts,
+    });
   }
 
   /** 该家是否已摸到牌墙最后一张 (海底捞月判定) */
@@ -304,6 +374,71 @@ export class GameCore {
     return { roundWind: WINDS[idx], handNumber: Math.max(1, this.handNumber), honba: this.honba };
   }
 
+  /**
+   * 完整重连/失步恢复状态包 (RECONNECT_STATE 的数据源)。
+   * 读的全部是本核心字段, 因此收敛在 GameCore 而非 server/room.ts ——
+   * 联机 (重连/顶替/SYNC) 与单机 (MSG.SYNC) 共用同一份, 不再各写一份。
+   */
+  buildReconnectState(seat: number): Record<string, unknown> {
+    // 完整重连状态包 — 含 lastDiscardId/wallCursor/claim/selfOptions,
+    // 让玩家在任何时候重连都能恢复正常对局
+    // 用权威的 lastDiscard 记录, 不再用 discards.flat().at(-1) —— 后者取到的是
+    // "座位号最大的那家最后弃的牌", 而非时间上最近的一张。
+    const lastDisc = this.lastDiscard;
+    const dealerDice = this.dealer >= 0 ? this.diceResults[this.dealer] : undefined;
+    const isMyTurn = this.currentTurn === seat && this.phase === this.PHASE.PLAY && !this.gameOver;
+    return {
+      phase: this.phase,
+      dealer: this.dealer,
+      currentTurn: this.currentTurn,
+      gameOver: this.gameOver,
+      // 圈风/局数/本场 (顶栏指示器恢复)
+      ...this.roundMeta(),
+      diceResults: { ...this.diceResults },
+      diceCursor: this.diceCursor,
+      diceOrder: this.DICE_ORDER,
+      // 各家手牌张数 (不暴露具体牌值, 仅用于布局)
+      handCounts: this.hands.map((h) => h.length),
+      // 自己的暗手牌 (重连后必须看到自己的牌)
+      yourHand: this.hands[seat].map((t) => ({ id: t.id, type: t.type, value: t.value })),
+      // 各家副露 (公开信息, 全部可见)
+      melds: this.melds.map((ms) =>
+        ms.map((md) => ({
+          kind: md.kind,
+          tiles: md.tiles.map((t) => ({ id: t.id, type: t.type, value: t.value })),
+          fromSeat: md.fromSeat,
+        }))
+      ),
+      discards: this.discards.map((arr) => arr.map((t) => ({ id: t.id, type: t.type, value: t.value }))),
+      // 最后弃牌信息 (客户端高亮箭头用)
+      lastDiscardId: lastDisc ? lastDisc.tile.id : null,
+      lastDiscardBy: lastDisc ? lastDisc.seat : -1,
+      // 牌墙游标 (让客户端知道牌墙消耗到哪了)
+      wallCursor: this.dealCursor,
+      wallBackCursor: this.backCursor,
+      wallTotal: this.deck.length,
+      // 骰子信息(让客户端重连时重排 wallTiles, 与服务端 dealCursor 对齐)
+      dealerDiceSum: dealerDice ? dealerDice[0] + dealerDice[1] : null,
+      dealerDiceMin: dealerDice ? Math.min(dealerDice[0], dealerDice[1]) : null,
+      // 认领窗口详情 (让客户端恢复 CLAIM_OFFER 按钮)
+      claimOffer:
+        this.claim && this.claim.offers[seat]
+          ? {
+              tile: this.claim.tile,
+              fromSeat: this.claim.fromSeat,
+              options: this.claim.offers[seat],
+              deadline: this.claim.deadline, // 使用 claim 对象存储的原始 deadline, 避免重连时重置
+            }
+          : null,
+      // 自摸选项 (如果当前轮到自己且未在认领窗口, 重新计算)
+      selfOptions: isMyTurn && !this.claim ? this.computeSelfOptions(seat) : null,
+      // 是否当前轮到自己
+      isMyTurn,
+      // 碰后必须先出牌 (服务器已在 CLAIM 校验, 此字段用于客户端提示)
+      mustDiscardOnly: isMyTurn && this.mustDiscardOnly,
+    };
+  }
+
   // ============ 一局生命周期 ============
 
   /**
@@ -314,8 +449,19 @@ export class GameCore {
   resetRoundState(newSession = false): void {
     this.host.clearAutoTimers();
     this.phase = this.PHASE.WAITING;
-    this.honba = 0; // 换庄重来; 连庄的展示计数不跨 reset 保留 (庄会重新掷骰决定)
-    if (newSession) this.handNumber = 0; // 新会话 (4 人到齐/全员断线重置) 才清局数
+    if (newSession) {
+      // 新会话 (4 人到齐/全员断线重置): 圈局计数、本场、庄家全部归零,
+      // 首局庄由骰子决定 (pendingNextDealer 清空)
+      this.honba = 0;
+      this.handNumber = 0;
+      this.pendingNextDealer = null;
+    } else {
+      // 再来一局 (同一会话): 圈局延续; 本场与连庄目标由上局结算结果决定
+      // (doWin/handleDraw 已维护 honba 与 pendingNextDealer), 不能在此清零 ——
+      // 否则顶栏「本场」指示器跨局永远归零, 连庄规则形同虚设。
+      // 规则开关关闭连庄时 (每局投骰定庄), 本场也无从累计, 归零。
+      if (!this.rules.dealerContinue) this.honba = 0;
+    }
     this.dealing = false; // 重开新局时复位发牌锁
     this.deck = buildDeck();
     this.dealCursor = 0;
@@ -355,6 +501,10 @@ export class GameCore {
 
   /** 某家投骰子 (玩家点击与超时自动代投共用) */
   rollDiceFor(seat: number): void {
+    // 幂等守卫: 该座位已投过则忽略。协议层只挡"非当前骰位", 拦不住同一座位
+    // 在 settle 窗口 (diceAnim+500ms) 内重复发送 ROLL_DICE —— nextDice 会被
+    // 调度两次, 下一位玩家被跳过、diceResults 缺项污染选庄。
+    if (this.diceResults[seat]) return;
     const a = 1 + Math.floor(Math.random() * 6);
     const b = 1 + Math.floor(Math.random() * 6);
     this.diceResults[seat] = [a, b];
@@ -368,7 +518,9 @@ export class GameCore {
   nextDice(): void {
     this.diceCursor++;
     if (this.diceCursor >= this.DICE_ORDER.length) {
-      // 全部投完 -> 选庄 (点数最高者为庄, 同点按投掷顺序, 先投者胜)
+      // 选庄: 上局结算已知连庄/轮庄目标时直接沿用 (骰子仅定会话首局庄);
+      // 规则开关关闭连庄 (dealerContinue=false) 时, 每局都按点数最高者定庄。
+      // 不要在每局重投骰选庄: 与 README 的连庄条款及 WIN_BC 的 newDealer 广播矛盾。
       let best = -1;
       let bestSum = -1;
       for (const seat of this.DICE_ORDER) {
@@ -378,7 +530,17 @@ export class GameCore {
           best = seat;
         }
       }
-      this.dealer = best;
+      const byDice = this.rules.dealerContinue ? this.pendingNextDealer : null;
+      const continued = byDice != null && byDice >= 0;
+      this.dealer = continued ? byDice : best;
+      if (continued) {
+        this.host.log('info', 'game', '沿用上局结算庄家 (连庄/轮庄)', {
+          dealer: this.dealer,
+          diceBest: best,
+          honba: this.honba,
+        });
+      }
+      this.pendingNextDealer = null; // 只消费一次, 下局由新的结算结果决定
       this.phase = this.PHASE.DEAL;
       const dealerDice = this.diceResults[this.dealer] || [1, 1];
       const diceSum = dealerDice[0] + dealerDice[1];
@@ -531,9 +693,14 @@ export class GameCore {
   sendSelfOptions(seat: number): void {
     if (this.gameOver) return;
     if (!this.host.isOccupied(seat)) return;
-    const opts = this.computeSelfOptions(seat);
+    const opts = this.computeSelfOptions(seat, { wantHints: this.host.wantsHints ? this.host.wantsHints(seat) : true });
     if (opts.canWin || opts.ckong.length || opts.addKong.length || opts.tenpaiHints) {
-      this.host.offerSelfOptions(seat, opts);
+      // 带上闸门状态: 该家此时若 mustDiscardOnly=true, 协议层会忽略自摸/杠,
+      // 日志里有这个字段才能区分"没选项"与"有选项但被闸门拦下"。
+      this.host.log('debug', 'game', '下发自摸选项', { seat, mustDiscardOnly: this.mustDiscardOnly });
+      // 自摸选项与出牌超时同源: 超时后服务端会代打, 客户端必须知道什么时候撤销
+      const deadline = this.host.timing.turnTimeout ? Date.now() + this.host.timing.turnTimeout : 0;
+      this.host.offerSelfOptions(seat, opts, deadline);
     }
   }
 
@@ -605,18 +772,50 @@ export class GameCore {
     const listeners = tenpaiResults.filter((r, i) => r && this.host.isOccupied(i)).length;
     const nonListeners = tenpaiResults.filter((r, i) => !r && this.host.isOccupied(i)).length;
     if (listeners > 0 && nonListeners > 0) {
-      // 不听者各 -1, 听者各 +(nonListeners/listeners) 番 (取整)
+      // 不听者各 -1, 听者均分罚分总额 (nonListeners×penalty)。
+      // —— 修复: 旧实现 floor 取整吞掉余数 (3 听 1 不听时 reward=floor(1/3)=0),
+      // 罚分总额与奖分总额对不上账。现在余数从庄家起顺时针分给听牌者, 保证
+      // Σ(罚) = Σ(奖) 严格守恒; 'round' 策略同理, 差额由顺位补偿/回收。
       const penalty = 1;
-      const reward = Math.floor((nonListeners * penalty) / listeners);
+      const totalPenalty = nonListeners * penalty;
+      const base =
+        this.rules.drawPenaltyRounding === 'round'
+          ? Math.round(totalPenalty / listeners)
+          : Math.floor(totalPenalty / listeners);
+      let remainder = totalPenalty - base * listeners; // 'round' 下可为负 (顺位回收)
+      // 听牌座位按「庄家 → 顺时针」排序, 余数优先落在庄家 (国标惯例)
+      const orderedTenpai: number[] = [];
+      const startSeat = this.dealer >= 0 ? this.dealer : 0;
+      for (let k = 0; k < 4; k++) {
+        const s = (startSeat + k) % 4;
+        if (tenpaiResults[s] && this.host.isOccupied(s)) orderedTenpai.push(s);
+      }
       for (let i = 0; i < 4; i++) {
         if (!this.host.isOccupied(i)) continue;
-        if (tenpaiResults[i]) this.host.addScore(i, reward);
-        else this.host.addScore(i, -penalty);
+        if (tenpaiResults[i]) {
+          let extra = 0;
+          const idx = orderedTenpai.indexOf(i);
+          if (remainder > 0 && idx >= 0 && idx < remainder) extra = 1;
+          else if (remainder < 0 && idx >= orderedTenpai.length + remainder) extra = -1;
+          this.host.addScore(i, base + extra);
+        } else {
+          this.host.addScore(i, -penalty);
+        }
       }
-      this.host.log('info', 'game', '流局听牌罚分', { listeners, nonListeners, penalty, reward });
+      this.host.log('info', 'game', '流局听牌罚分', {
+        listeners,
+        nonListeners,
+        penalty,
+        base,
+        remainder,
+        rounding: this.rules.drawPenaltyRounding,
+      });
     }
-    // 规则: 流局连庄 (dealer 不变), 本场 +1
-    this.honba += 1;
+    // 规则: 流局连庄 (dealer 不变), 本场 +1。规则开关关闭连庄时本场停用
+    // (GameRules 契约: dealerContinue=false 则"连庄加番/本场一并停用")。
+    // 记录连庄目标, RESTART 后 startDicePhase 直接沿用 (不再被重投骰覆盖)。
+    if (this.rules.dealerContinue) this.honba += 1;
+    this.pendingNextDealer = this.dealer;
     this.host.log('info', 'game', '连庄', { dealer: this.dealer, reason: '流局', honba: this.honba });
     this.broadcast({
       type: this.MSG.WIN_BC,
@@ -692,6 +891,8 @@ export class GameCore {
       if (this.pendingKong && this.pendingKong.kind === 'addKong') {
         const pk = this.pendingKong;
         this.pendingKong = null;
+        // 抢杠胡窗口无人应答 → 续杠成立, 该家补牌后是正常摸打回合
+        this.mustDiscardOnly = false;
         // 把临时放回手牌的牌再取出, 完成 addKong
         const one = this.takeFromHand(pk.seat, (t) => t.type === pk.value.type && t.value === pk.value.value, 1);
         if (one.length === 1) {
@@ -744,7 +945,11 @@ export class GameCore {
       return;
     }
     if (winAction === 'kong') {
-      // 明杠: 移 3 张同牌 + 弃牌 → 副露
+      // 明杠: 移 3 张同牌 + 弃牌 → 副露。
+      // 杠后补牌即进入正常摸打回合, 碰留下的"只打不摸"闸门在此解除 ——
+      // 否则该家的杠上开花/暗杠会被协议层静默忽略。
+      this.mustDiscardOnly = false;
+      this.removeClaimedDiscard(tile, fromSeat);
       const taken = this.takeFromHand(winner, (t) => tileKey(t) === tileKey(tile), 3);
       const tiles = taken.concat([tile]);
       this.melds[winner].push({ kind: 'kong', tiles, fromSeat });
@@ -776,6 +981,7 @@ export class GameCore {
       return;
     }
     if (winAction === 'pong') {
+      this.removeClaimedDiscard(tile, fromSeat);
       const taken = this.takeFromHand(winner, (t) => tileKey(t) === tileKey(tile), 2);
       const tiles = taken.concat([tile]);
       this.melds[winner].push({ kind: 'pong', tiles, fromSeat });
@@ -869,8 +1075,9 @@ export class GameCore {
     let bonusFan = 0; // 连庄加成番数
     let scoreError = false; // 算番异常时标记并按基准 1 番结算, 客户端显式提示
     try {
-      // 连庄加成: 庄家连续胡牌, 第 N+1 次额外 +N 番 (N=consecutiveDealerWins)
-      if (isDealerWin && this.host.isOccupied(seat) && this.host.getDealerWins(seat) > 0) {
+      // 连庄加成: 庄家连续胡牌, 第 N+1 次额外 +N 番 (N=consecutiveDealerWins)。
+      // 仅在连庄规则启用时有意义 —— 每局投骰定庄的配置下, 「庄家连续胡牌」不成立。
+      if (this.rules.dealerContinue && isDealerWin && this.host.isOccupied(seat) && this.host.getDealerWins(seat) > 0) {
         bonusFan = this.host.getDealerWins(seat);
       }
       score = calcScore({
@@ -886,10 +1093,11 @@ export class GameCore {
         isLastTile: !!winCtx.isLastTile,
         isRobKong: !!winCtx.isRobKong,
       });
-      // 累计计分: 胡牌者 +fan, 点炮者 -fan (自摸则其他三家各 -fan)
+      // 累计计分 (零和守恒): 先算各 payer 的支付额, 胡牌者收「实际支付总额」。
+      // 自摸与点炮必须共用同一口径: 若自摸让胡牌者 +N、三家各 −N, 每次自摸
+      // 都会凭空多出 2N, 记分台账静默失真。
       if (score && this.host.isOccupied(seat)) {
         const totalFan = score.fan + bonusFan;
-        this.host.addScore(seat, totalFan);
         if (bonusFan > 0) {
           score.breakdown.push({
             name: '连庄加成',
@@ -898,15 +1106,35 @@ export class GameCore {
           });
           score.fan = totalFan;
         }
+        let income = 0;
         if (!selfDraw && fromSeat >= 0 && this.host.isOccupied(fromSeat)) {
           // 点炮: 点炮者付全部番数
           this.host.addScore(fromSeat, -totalFan);
+          income = totalFan;
         } else if (selfDraw) {
-          // 自摸: 其他三家各付 fan 番
+          // 自摸: 三家按规则语义分摊, 胡牌者收三家实付之和 (守恒)
+          const payers: number[] = [];
           for (let s = 0; s < 4; s++) {
-            if (s !== seat && this.host.isOccupied(s)) this.host.addScore(s, -totalFan);
+            if (s !== seat && this.host.isOccupied(s)) payers.push(s);
+          }
+          if (this.rules.selfDrawPay === 'split' && payers.length > 0) {
+            // 'split': 三家共付 totalFan, 均摊 + 余数按庄家起顺时针补齐
+            const base = Math.floor(totalFan / payers.length);
+            let rem = totalFan - base * payers.length;
+            for (const p of payers) {
+              const pay = base + (rem-- > 0 ? 1 : 0);
+              this.host.addScore(p, -pay);
+              income += pay;
+            }
+          } else {
+            // 'all' (默认, 传统): 三家各付全额
+            for (const p of payers) {
+              this.host.addScore(p, -totalFan);
+              income += totalFan;
+            }
           }
         }
+        this.host.addScore(seat, income);
       }
     } catch (e: unknown) {
       this.host.log('error', 'game', '番数计算失败, 按基准 1 番结算', { err: (e as Error).message });
@@ -918,7 +1146,8 @@ export class GameCore {
     //  展示用的 honba 在此一并维护: 庄家胡牌连庄 +1, 闲家胡牌归零)
     if (isDealerWin && this.host.isOccupied(seat)) {
       this.host.addDealerWin(seat);
-      this.honba += 1;
+      // 本场随连庄规则开关: dealerContinue=false 时停用 (不再累计)
+      if (this.rules.dealerContinue) this.honba += 1;
     } else {
       if (this.host.isOccupied(this.dealer) && this.host.getDealerWins(this.dealer) > 0) {
         this.host.clearDealerWins(this.dealer);
@@ -927,6 +1156,9 @@ export class GameCore {
     }
     const prevDealer = this.dealer;
     this.dealer = calcNextDealer({ winner: seat, isDraw: false, currentDealer: prevDealer });
+    // 记录下局庄家目标: RESTART 后 startDicePhase 直接沿用 (骰子仅定会话首局庄)。
+    // 规则开关关闭连庄时仍照常广播 newDealer 供客户端展示, 但下局选庄不消费它。
+    this.pendingNextDealer = this.dealer;
     if (this.dealer === prevDealer) {
       this.host.log('info', 'game', '连庄', {
         dealer: this.dealer,
@@ -963,6 +1195,10 @@ export class GameCore {
     this.host.broadcastRoom();
     // 胡牌结算后立即保存各家计分, 防止后续清座时丢失
     this.host.persistStats?.();
+    // 阶段回到 WAITING (与流局对齐): 客户端顶栏据此显示"等待"并隐藏出牌行。
+    // 必须放在 WIN_BC/broadcastRoom 之后 —— 先发 PHASE 会让客户端先切"等待"
+    // 再收到结算消息, 阶段 UI 与结算弹层状态会短暂互相覆盖。
+    this.broadcast({ type: this.MSG.PHASE, phase: this.PHASE.WAITING });
     this.host.onRoundEnd?.('win');
   }
 
@@ -971,9 +1207,16 @@ export class GameCore {
   /** 统一处理暗杠 / 续杠: kind 为 'ckong' 或 'addKong', value 是目标牌 */
   doKong(seat: number, kind: string, value: Tile): boolean {
     if (kind === 'ckong') {
+      // 先校验后取牌: takeFromHand 是原地 splice, 失败路径一旦已经取走牌就
+      // 无法回滚 —— 畸形/越权 CLAIM 会让权威手牌静默少 1~3 张, 该家此后
+      // 再也凑不出合法牌型。这里必须先确认"恰好 4 张"再动手。
+      if ((countMap(this.hands[seat])[tileKey(value)] ?? 0) !== 4) return false;
       const taken = this.takeFromHand(seat, (t) => t.type === value.type && t.value === value.value, 4);
       if (taken.length !== 4) return false;
       this.melds[seat].push({ kind: 'ckong', tiles: taken, fromSeat: seat });
+      // 杠后补牌即恢复为正常摸打回合: 碰留下的"只打不摸"闸门必须在这里解除,
+      // 否则该家的自摸胡/暗杠会被 classifyClaimMsg 静默忽略 (杠上开花失效)。
+      this.mustDiscardOnly = false;
       const mIdx = this.melds[seat].length - 1;
       this.broadcast({ type: this.MSG.MELD_BC, seat, kind: 'ckong', tiles: taken, fromSeat: seat, meldIdx: mIdx });
       this.broadcast({
@@ -995,11 +1238,16 @@ export class GameCore {
       return true;
     }
     if (kind === 'addKong') {
+      // 同上: 碰副露与手中那张牌都必须先校验存在, 再取牌
       const md = this.melds[seat].find(
         (x) => x.kind === 'pong' && x.tiles[0].type === value.type && x.tiles[0].value === value.value
       );
+      if (!md || (countMap(this.hands[seat])[tileKey(value)] ?? 0) < 1) return false;
       const one = this.takeFromHand(seat, (t) => t.type === value.type && t.value === value.value, 1);
-      if (!md || one.length !== 1) return false;
+      if (one.length !== 1) return false;
+      // 续杠同样解除碰后闸门 (抢杠胡窗口期间该标志不参与判定,
+      // pendingKong 完成分支会再次复位)
+      this.mustDiscardOnly = false;
 
       // 抢杠胡检查 — 续杠前先检查其他玩家是否能胡这张牌。
       // 若有人能胡, 开认领窗口让其他玩家选择抢杠胡; 无人胡才执行续杠。
@@ -1056,6 +1304,25 @@ export class GameCore {
   }
 
   // ============ 内部工具 ============
+
+  /**
+   * 被认领的弃牌从弃牌堆移除。
+   *
+   * 客户端在 MELD_BC 时会把该牌从本地弃牌堆删掉 (避免同一张牌同时出现在
+   * 弃牌区与副露区); 服务端若保留, 重连/失步恢复下发的 discards 会把它重新
+   * 画回弃牌区 —— "幽灵牌", 且弃牌落点 idx 会把被吃牌计入后产生空洞。
+   * 因此两端必须以服务端这份为唯一口径: 认领成立即从 discards 删除。
+   */
+  private removeClaimedDiscard(tile: Tile, fromSeat: number): void {
+    const arr = this.discards[fromSeat];
+    const idx = arr.findIndex((t) => t.id === tile.id);
+    if (idx >= 0) arr.splice(idx, 1);
+    // lastDiscard 指向的牌已被吃走: 回退到该家上一张 (没有则置空),
+    // 否则重连后高亮箭头会指向一张已经不在弃牌区的牌。
+    if (this.lastDiscard && this.lastDiscard.tile.id === tile.id) {
+      this.lastDiscard = arr.length ? { seat: fromSeat, tile: arr[arr.length - 1] } : null;
+    }
+  }
 
   private broadcast(msg: object): void {
     this.host.broadcast(msg);

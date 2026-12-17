@@ -1,11 +1,11 @@
 // ============================================================
 // server/ws-ext.d.ts — WebSocket 连接的业务字段扩展
 // ============================================================
-// ws 客户端连接上挂载的业务状态。此前声明在 server.ts 内, 拆分后
-// connections / protocol / room 各模块都读写这些字段, 统一移到这里
-// (module augmentation 全局生效, 只声明一处)。
+// ws 客户端连接上挂载的业务状态。connections / protocol / room 各模块都
+// 读写这些字段, 统一在此声明 (module augmentation 全局生效, 只声明一处)。
 // ------------------------------------------------------------
 import type { RateLimiter } from './security.ts';
+import type { Room } from './room.ts';
 
 declare module 'ws' {
   interface WebSocket {
@@ -19,6 +19,8 @@ declare module 'ws' {
     _lastPongAt?: number;
     /** 该连接的 S→C 消息序号 (每条连接独立递增, send() 注入) */
     _outSeq?: number;
+    /** 该连接绑定的房间 (连接建立时按 WS URL ?room= 参数绑定; 无参数 = 默认房间) */
+    room?: Room;
   }
 }
 
