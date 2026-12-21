@@ -48,7 +48,7 @@ function referencedKeys(): Set<string> {
           .join('\n')
           .replace(/\/\*[\s\S]*?\*\//g, '');
     for (const m of text.matchAll(/\b(?:T|ZH|_ZH)\.([A-Za-z_$][\w$]*)/g)) keys.add(m[1]);
-    for (const m of text.matchAll(/data-i18n(?:-ph|-title)?="([^"]+)"/g)) keys.add(m[1]);
+    for (const m of text.matchAll(/data-i18n(?:-ph|-title|-aria)?="([^"]+)"/g)) keys.add(m[1]);
   }
   return keys;
 }

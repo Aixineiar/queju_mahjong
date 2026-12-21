@@ -12,6 +12,8 @@ import type { SelfOptions } from '../lib/self-options.ts';
 
 export interface Harness {
   core: GameCore;
+  /** 组装好的 GameHost (测试可覆写 calcScore 等可选注入点, 如 RULE-08 异常演练) */
+  host: GameHost;
   /** 广播消息 (按发送顺序) */
   broadcasts: Array<Record<string, unknown>>;
   /** 点对点消息: seat → 消息 */
@@ -47,6 +49,7 @@ const TIMING: GameTiming = {
 export function createHarness(): Harness {
   const h: Harness = {
     core: null as unknown as GameCore,
+    host: null as unknown as GameHost,
     broadcasts: [],
     sent: [],
     claimOffers: [],
@@ -105,6 +108,7 @@ export function createHarness(): Harness {
   };
 
   h.core = new GameCore(host);
+  h.host = host;
   return h;
 }
 

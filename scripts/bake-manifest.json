@@ -1,0 +1,597 @@
+{
+  "schema": 1,
+  "generatedBy": "scripts/bake-tile-atlas.py",
+  "asset": "public/assets/tiles-atlas.webp",
+  "width": 2304,
+  "height": 1536,
+  "cols": 9,
+  "rows": 4,
+  "cellWidth": 256,
+  "cellHeight": 384,
+  "format": "WEBP",
+  "encoder": {
+    "library": "Pillow 13.0.0",
+    "quality": 95,
+    "method": 6
+  },
+  "bytes": 329742,
+  "sha256": "247798b4f0ae7ff29d1450dfcf44c08c3280e0f74c16e386a110a212fc5b18b0",
+  "validCells": 34,
+  "blankCells": [
+    34,
+    35
+  ],
+  "cells": [
+    {
+      "index": 0,
+      "type": "wan",
+      "value": 1,
+      "meanLuma": 205.89,
+      "stdDev": 57.13,
+      "minLuma": 39,
+      "maxLuma": 251,
+      "blank": false
+    },
+    {
+      "index": 1,
+      "type": "wan",
+      "value": 2,
+      "meanLuma": 206.78,
+      "stdDev": 56.76,
+      "minLuma": 43,
+      "maxLuma": 251,
+      "blank": false
+    },
+    {
+      "index": 2,
+      "type": "wan",
+      "value": 3,
+      "meanLuma": 204.21,
+      "stdDev": 59.23,
+      "minLuma": 42,
+      "maxLuma": 247,
+      "blank": false
+    },
+    {
+      "index": 3,
+      "type": "wan",
+      "value": 4,
+      "meanLuma": 201.24,
+      "stdDev": 62.01,
+      "minLuma": 42,
+      "maxLuma": 249,
+      "blank": false
+    },
+    {
+      "index": 4,
+      "type": "wan",
+      "value": 5,
+      "meanLuma": 203.36,
+      "stdDev": 60.18,
+      "minLuma": 42,
+      "maxLuma": 248,
+      "blank": false
+    },
+    {
+      "index": 5,
+      "type": "wan",
+      "value": 6,
+      "meanLuma": 207.38,
+      "stdDev": 56.27,
+      "minLuma": 42,
+      "maxLuma": 249,
+      "blank": false
+    },
+    {
+      "index": 6,
+      "type": "wan",
+      "value": 7,
+      "meanLuma": 207.23,
+      "stdDev": 56.6,
+      "minLuma": 43,
+      "maxLuma": 249,
+      "blank": false
+    },
+    {
+      "index": 7,
+      "type": "wan",
+      "value": 8,
+      "meanLuma": 207.44,
+      "stdDev": 55.96,
+      "minLuma": 42,
+      "maxLuma": 250,
+      "blank": false
+    },
+    {
+      "index": 8,
+      "type": "wan",
+      "value": 9,
+      "meanLuma": 206.19,
+      "stdDev": 57.51,
+      "minLuma": 43,
+      "maxLuma": 248,
+      "blank": false
+    },
+    {
+      "index": 9,
+      "type": "tong",
+      "value": 1,
+      "meanLuma": 203.97,
+      "stdDev": 54.08,
+      "minLuma": 54,
+      "maxLuma": 247,
+      "blank": false
+    },
+    {
+      "index": 10,
+      "type": "tong",
+      "value": 2,
+      "meanLuma": 200.67,
+      "stdDev": 58.39,
+      "minLuma": 53,
+      "maxLuma": 248,
+      "blank": false
+    },
+    {
+      "index": 11,
+      "type": "tong",
+      "value": 3,
+      "meanLuma": 207.22,
+      "stdDev": 53.45,
+      "minLuma": 57,
+      "maxLuma": 249,
+      "blank": false
+    },
+    {
+      "index": 12,
+      "type": "tong",
+      "value": 4,
+      "meanLuma": 204.92,
+      "stdDev": 54.75,
+      "minLuma": 56,
+      "maxLuma": 249,
+      "blank": false
+    },
+    {
+      "index": 13,
+      "type": "tong",
+      "value": 5,
+      "meanLuma": 197.95,
+      "stdDev": 59.89,
+      "minLuma": 55,
+      "maxLuma": 249,
+      "blank": false
+    },
+    {
+      "index": 14,
+      "type": "tong",
+      "value": 6,
+      "meanLuma": 197.36,
+      "stdDev": 59.7,
+      "minLuma": 64,
+      "maxLuma": 252,
+      "blank": false
+    },
+    {
+      "index": 15,
+      "type": "tong",
+      "value": 7,
+      "meanLuma": 201.82,
+      "stdDev": 55.96,
+      "minLuma": 66,
+      "maxLuma": 248,
+      "blank": false
+    },
+    {
+      "index": 16,
+      "type": "tong",
+      "value": 8,
+      "meanLuma": 180.13,
+      "stdDev": 72.92,
+      "minLuma": 56,
+      "maxLuma": 250,
+      "blank": false
+    },
+    {
+      "index": 17,
+      "type": "tong",
+      "value": 9,
+      "meanLuma": 192.08,
+      "stdDev": 63.16,
+      "minLuma": 58,
+      "maxLuma": 251,
+      "blank": false
+    },
+    {
+      "index": 18,
+      "type": "tiao",
+      "value": 1,
+      "meanLuma": 207.46,
+      "stdDev": 54.98,
+      "minLuma": 41,
+      "maxLuma": 247,
+      "blank": false
+    },
+    {
+      "index": 19,
+      "type": "tiao",
+      "value": 2,
+      "meanLuma": 221.95,
+      "stdDev": 32.81,
+      "minLuma": 97,
+      "maxLuma": 247,
+      "blank": false
+    },
+    {
+      "index": 20,
+      "type": "tiao",
+      "value": 3,
+      "meanLuma": 217.96,
+      "stdDev": 38.38,
+      "minLuma": 93,
+      "maxLuma": 248,
+      "blank": false
+    },
+    {
+      "index": 21,
+      "type": "tiao",
+      "value": 4,
+      "meanLuma": 213.18,
+      "stdDev": 43.23,
+      "minLuma": 95,
+      "maxLuma": 248,
+      "blank": false
+    },
+    {
+      "index": 22,
+      "type": "tiao",
+      "value": 5,
+      "meanLuma": 207.66,
+      "stdDev": 49.3,
+      "minLuma": 63,
+      "maxLuma": 249,
+      "blank": false
+    },
+    {
+      "index": 23,
+      "type": "tiao",
+      "value": 6,
+      "meanLuma": 204.44,
+      "stdDev": 50.07,
+      "minLuma": 93,
+      "maxLuma": 249,
+      "blank": false
+    },
+    {
+      "index": 24,
+      "type": "tiao",
+      "value": 7,
+      "meanLuma": 210.13,
+      "stdDev": 49.53,
+      "minLuma": 57,
+      "maxLuma": 247,
+      "blank": false
+    },
+    {
+      "index": 25,
+      "type": "tiao",
+      "value": 8,
+      "meanLuma": 205.12,
+      "stdDev": 49.65,
+      "minLuma": 93,
+      "maxLuma": 248,
+      "blank": false
+    },
+    {
+      "index": 26,
+      "type": "tiao",
+      "value": 9,
+      "meanLuma": 204.81,
+      "stdDev": 52.09,
+      "minLuma": 66,
+      "maxLuma": 251,
+      "blank": false
+    },
+    {
+      "index": 27,
+      "type": "feng",
+      "value": "東",
+      "meanLuma": 198.48,
+      "stdDev": 67.64,
+      "minLuma": 40,
+      "maxLuma": 246,
+      "blank": false
+    },
+    {
+      "index": 28,
+      "type": "feng",
+      "value": "南",
+      "meanLuma": 196.21,
+      "stdDev": 69.6,
+      "minLuma": 40,
+      "maxLuma": 249,
+      "blank": false
+    },
+    {
+      "index": 29,
+      "type": "feng",
+      "value": "西",
+      "meanLuma": 199.31,
+      "stdDev": 67.1,
+      "minLuma": 38,
+      "maxLuma": 247,
+      "blank": false
+    },
+    {
+      "index": 30,
+      "type": "feng",
+      "value": "北",
+      "meanLuma": 205.74,
+      "stdDev": 61.49,
+      "minLuma": 40,
+      "maxLuma": 246,
+      "blank": false
+    },
+    {
+      "index": 31,
+      "type": "feng",
+      "value": "中",
+      "meanLuma": 203.34,
+      "stdDev": 57.85,
+      "minLuma": 61,
+      "maxLuma": 249,
+      "blank": false
+    },
+    {
+      "index": 32,
+      "type": "feng",
+      "value": "發",
+      "meanLuma": 214.32,
+      "stdDev": 42.18,
+      "minLuma": 96,
+      "maxLuma": 246,
+      "blank": false
+    },
+    {
+      "index": 33,
+      "type": "feng",
+      "value": "白",
+      "meanLuma": 203.75,
+      "stdDev": 52.3,
+      "minLuma": 86,
+      "maxLuma": 248,
+      "blank": false
+    },
+    {
+      "index": 34,
+      "type": null,
+      "value": null,
+      "meanLuma": 235.0,
+      "stdDev": 0.0,
+      "minLuma": 235,
+      "maxLuma": 235,
+      "blank": true
+    },
+    {
+      "index": 35,
+      "type": null,
+      "value": null,
+      "meanLuma": 235.0,
+      "stdDev": 0.0,
+      "minLuma": 235,
+      "maxLuma": 235,
+      "blank": true
+    }
+  ],
+  "source": {
+    "kind": "derived-from-delivered-atlas",
+    "note": "34 张母版由交付的 public/assets/tiles-atlas.webp 解码派生, 非原始矢量素材; 原始《矢量全套麻将_爱给网_aigei_com.png》不在仓库, 无法从矢量重新烘焙。",
+    "dir": "scripts/assets/tiles-source",
+    "files": [
+      {
+        "index": 0,
+        "file": "00-wan-1.png",
+        "sha256": "05d69fd7a220e41feaf25d09e6ff386ab2e84b5f25455ff5289f57fcad94d902",
+        "bytes": 42588
+      },
+      {
+        "index": 1,
+        "file": "01-wan-2.png",
+        "sha256": "db8510a903bc71643d34759fcd8667e30df44c432e0d2d53ab6fb65c273755a2",
+        "bytes": 41829
+      },
+      {
+        "index": 2,
+        "file": "02-wan-3.png",
+        "sha256": "b465337308dfb5d915b4f98afa81f03837846a3ba8b9df41cff6f93fc3343e2a",
+        "bytes": 43992
+      },
+      {
+        "index": 3,
+        "file": "03-wan-4.png",
+        "sha256": "d32a587455a7538f2a28d68605682881aefcb4f830c8b867eddb972ab7ccac26",
+        "bytes": 46670
+      },
+      {
+        "index": 4,
+        "file": "04-wan-5.png",
+        "sha256": "deba03d4861c7c9096a5ff9c0eb2538e956bf2418e99a6575f5af98c12be5294",
+        "bytes": 45051
+      },
+      {
+        "index": 5,
+        "file": "05-wan-6.png",
+        "sha256": "3359206a6a6d7a13226577c7fc185524d6650029311800a591292d780a8fe838",
+        "bytes": 44996
+      },
+      {
+        "index": 6,
+        "file": "06-wan-7.png",
+        "sha256": "de77f7952ae43eb9e9905745087dd7cb4377fa10653ed812e73db457ef3ec639",
+        "bytes": 42467
+      },
+      {
+        "index": 7,
+        "file": "07-wan-8.png",
+        "sha256": "ff9cfa28cf118f0b840b4f7b1dacf18458222e846c9c2bebbaa99a421cce2fb7",
+        "bytes": 44343
+      },
+      {
+        "index": 8,
+        "file": "08-wan-9.png",
+        "sha256": "01e54607c725c259b8ad5156252817b56836b35b3fbea5b4e914e7a45faaf18b",
+        "bytes": 45335
+      },
+      {
+        "index": 9,
+        "file": "09-tong-1.png",
+        "sha256": "c410fef1aa797ce8d4f7175d56c27d96b8122fc549742022a048eb5ef35898b0",
+        "bytes": 67628
+      },
+      {
+        "index": 10,
+        "file": "10-tong-2.png",
+        "sha256": "9c0042adbd5f58f50cc467ad02f83f58ae4bffed5115cd5d060eb610d8fa631c",
+        "bytes": 46769
+      },
+      {
+        "index": 11,
+        "file": "11-tong-3.png",
+        "sha256": "0af2febaef4596fdb69aff61e6a2ccaa48bcd0cb2b5f275a327ed8d3fae0884a",
+        "bytes": 46285
+      },
+      {
+        "index": 12,
+        "file": "12-tong-4.png",
+        "sha256": "ce4436f7dc1fa51507c9b46782dcc2eed546f599580dfa679920edc9d01a339b",
+        "bytes": 55604
+      },
+      {
+        "index": 13,
+        "file": "13-tong-5.png",
+        "sha256": "8aac354fdb93981a0e9947397e702865055585b80413e96eddaf47325f5d54bf",
+        "bytes": 68448
+      },
+      {
+        "index": 14,
+        "file": "14-tong-6.png",
+        "sha256": "c7034c449c12aa264b5d11c5a840e537f8410573f6925490e34f2a171977ffbb",
+        "bytes": 71134
+      },
+      {
+        "index": 15,
+        "file": "15-tong-7.png",
+        "sha256": "8dbc927f84e77162a17f1f5373d22b7788dec2fe4aff8bc0208f1f4dfd127792",
+        "bytes": 67267
+      },
+      {
+        "index": 16,
+        "file": "16-tong-8.png",
+        "sha256": "9e73422e941a7f6f526a2432ec079e174a53b0f406716128ceef524759df683f",
+        "bytes": 92352
+      },
+      {
+        "index": 17,
+        "file": "17-tong-9.png",
+        "sha256": "8efbdc228587cfdcf50e131c2c735237dfbaf0cbc2bc776f1a404a234a1ecf2b",
+        "bytes": 84100
+      },
+      {
+        "index": 18,
+        "file": "18-tiao-1.png",
+        "sha256": "3ebfc1eb68ba6791add6af149f7300235d4c3d511d25a03d4dbd00df4e2e5ed1",
+        "bytes": 55550
+      },
+      {
+        "index": 19,
+        "file": "19-tiao-2.png",
+        "sha256": "3a33f108eff0637ef64b47b1766a69382eae7828975ee6c61e62bcc42740892b",
+        "bytes": 23322
+      },
+      {
+        "index": 20,
+        "file": "20-tiao-3.png",
+        "sha256": "d14fd1dfb53f02d5461916911b7126e2a67b69e9daa2ea7dee0759c68ef36c01",
+        "bytes": 32052
+      },
+      {
+        "index": 21,
+        "file": "21-tiao-4.png",
+        "sha256": "b70f9c78b0d040cca8231bcf0b33f3fba0b09563ebb4a7e2f54fa11260cd80d6",
+        "bytes": 42309
+      },
+      {
+        "index": 22,
+        "file": "22-tiao-5.png",
+        "sha256": "f8950ee6bc719ec9de76deb62551c02225572d09b8993a5c7f196fdbb2d6137c",
+        "bytes": 50881
+      },
+      {
+        "index": 23,
+        "file": "23-tiao-6.png",
+        "sha256": "cf9f5556ba0cfe7fe6e0912f904dc35aa9ee33ac0517a24eb6c35869febbba82",
+        "bytes": 58990
+      },
+      {
+        "index": 24,
+        "file": "24-tiao-7.png",
+        "sha256": "166b6a519ca71ef2f3d6f4a867fbb3c68501a895370e5bd069f502b04d8a25e4",
+        "bytes": 53103
+      },
+      {
+        "index": 25,
+        "file": "25-tiao-8.png",
+        "sha256": "deed2ff5efd24be186b2f670b72bad17091b091c9e23542cd69ac590f00dc17e",
+        "bytes": 63043
+      },
+      {
+        "index": 26,
+        "file": "26-tiao-9.png",
+        "sha256": "f1736a525976b803f8c09f56d8a858694edd229c7320a962aec0c2db677bf831",
+        "bytes": 65506
+      },
+      {
+        "index": 27,
+        "file": "27-feng-dong.png",
+        "sha256": "29be630d1c7780c67650285bb472755913c520fea8c3401f7fd18a4c95bb8ff5",
+        "bytes": 38404
+      },
+      {
+        "index": 28,
+        "file": "28-feng-nan.png",
+        "sha256": "a1ba4afa7fbb6abb781f928b903da0217f2cc21ec88326392b0299fb8ea7fe30",
+        "bytes": 36844
+      },
+      {
+        "index": 29,
+        "file": "29-feng-xi.png",
+        "sha256": "8723d4552e673fbe8ea6b3b2c98b3c1332f5014825387ce003e06eaf8ecfd02f",
+        "bytes": 33184
+      },
+      {
+        "index": 30,
+        "file": "30-feng-bei.png",
+        "sha256": "4894a299858ecbb559dfa2241785ac06119a6177e8483ce7b3c3680d81a15797",
+        "bytes": 27787
+      },
+      {
+        "index": 31,
+        "file": "31-feng-zhong.png",
+        "sha256": "357b5d61c417be07481ca3c9cfe8e15abb62f8b0be5a9d1719f18195aa77b6cd",
+        "bytes": 27336
+      },
+      {
+        "index": 32,
+        "file": "32-feng-fa.png",
+        "sha256": "ca185b9cebaf8e7fc5a8d16e5ae0c185b9c89845cdfe4afb185c8f34867fe8c6",
+        "bytes": 40251
+      },
+      {
+        "index": 33,
+        "file": "33-feng-bai.png",
+        "sha256": "f92061de2190878973124acf4e39909b5a1c40972a0d35b7fd85a6a1cebaba40",
+        "bytes": 23334
+      }
+    ]
+  }
+}

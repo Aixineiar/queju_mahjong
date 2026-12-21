@@ -10,7 +10,11 @@ import assert from 'node:assert/strict';
 import { CFG, tileSortKey, normalizeRoom, alongToWorld, discardCell, handTrack } from '../public/src/constants.ts';
 import { meldAlong } from '../public/src/animation/tile-anims.ts';
 import { tenpaiHintsSubtitle } from '../public/src/claim-text.ts';
+import { setLocale } from '../public/src/i18n/index.ts';
 import type { Tile, Meld } from '../lib/mahjong.ts';
+
+// UI-09 后 tileLabel 是 locale 感知的: Node 默认 navigator.language=en-US, 这里显式用 zh 断言原中文文案。
+setLocale('zh');
 
 let _id = 0;
 const T = (type: string, value: number | string): Tile => ({ id: _id++, type, value }) as unknown as Tile;
