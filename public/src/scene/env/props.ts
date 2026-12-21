@@ -871,6 +871,11 @@ function buildBonsaiStand(batch: Batch, env: THREE.Group): void {
     batch.add(M.rosewoodDark, g);
   }
   // 紫砂盆 (车削) + 土面
+  // 2026-12-20 第二轮根因: 旧 profile 末尾 [0.37,0.3]→[0.0,0.3] 把盆口封成一张
+  // celadon 圆盖, 而土面 CircleGeometry 在 y=0.27, 被盖在下面 0.03 → 俯看只
+  // 见白瓷顶盖 (用户反馈"盆里是陶瓷白色")。改为真开腔: 盆沿内侧下挖到 y=.24
+  // 的盆底 (内壁收到 r=.30), 土面放在 y=.29 (低于盆沿 .05)、半径 .34 略嵌进
+  // 内壁, 看到的是深色 M.soil (#241a12); 盆沿/外壁仍保持青瓷釉面立体感。
   const pot: Profile = [
     [0.0, 0.0],
     [0.26, 0.0],
@@ -880,13 +885,14 @@ function buildBonsaiStand(batch: Batch, env: THREE.Group): void {
     [0.44, 0.3],
     [0.43, 0.34],
     [0.37, 0.34],
-    [0.37, 0.3],
-    [0.0, 0.3],
+    [0.35, 0.31],
+    [0.3, 0.24],
+    [0.0, 0.24],
   ];
   batch.add(M.celadon, latheGeo(pot, IS_MOBILE ? 14 : 22).translate(0, standY, 0));
-  const soil = new THREE.CircleGeometry(0.37, IS_MOBILE ? 12 : 20);
+  const soil = new THREE.CircleGeometry(0.34, IS_MOBILE ? 12 : 20);
   soil.rotateX(-Math.PI / 2);
-  soil.translate(0, standY + 0.27, 0);
+  soil.translate(0, standY + 0.29, 0);
   batch.add(M.soil, soil);
   batch.pop();
   batch.uvK = 1;
@@ -894,7 +900,7 @@ function buildBonsaiStand(batch: Batch, env: THREE.Group): void {
   // 树: 单独成组 (叶团是 InstancedMesh, 不参与合批)
   // 几面在 standY*PROP_SCALE 处, 树高按真实盆景 500 mm → scale = 500/35/1.35
   const tree = makeBonsaiTree({ scale: (cm(50) / 1.35) * 1.0, seed: 1018, lean: [1, 0, 0.4] });
-  tree.position.set(spot.x, FLOOR_Y + (standY + 0.27) * PROP_SCALE, spot.z);
+  tree.position.set(spot.x, FLOOR_Y + (standY + 0.29) * PROP_SCALE, spot.z);
   tree.rotation.y = spot.ry;
   env.add(tree);
 }

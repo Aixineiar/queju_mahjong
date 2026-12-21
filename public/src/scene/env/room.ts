@@ -14,8 +14,8 @@
 //     group.position = (f.x, FLOOR_Y, f.z), group.rotation.y = f.ry
 //     → 局部 +Z 指向房间内, 局部 +X 沿墙, 局部 y = 相对地板高度 (见 layout.ts);
 //   · 同材质小件走 PartBatch 合并 (一个材质 = 一个 mesh), 房间总 mesh 数 ≈ 30;
-//     移动端 (IS_MOBILE) 降级: 池板分格减半 / 格栅行列减半 / 跳过井口格条 /
-//     地板拼板放大 / 去掉套方纹。
+//     移动端 (IS_MOBILE) 降级: 地板拼板放大 (2.2×/1.6×) / 窗格栅 6×9→3×5 /
+//     跳过套方窗棂 / 墙裙竖枨分格减半 / 跳过井口格条 (实测分支见 room.ts)。
 //
 // 【2026-10 比例重规划】房间按真实尺寸重排: 3780 × 3780 × 2940 mm
 // (ROOM_HALF 54 / WALL_H 84), 墙裙 900 / 踢脚 100 / 窗 850×1300 / 窗台 900 /
@@ -577,7 +577,7 @@ function buildWall(f: WallFrame, parent: THREE.Group): number {
   remapUV(skirt, 0, 1, uvRose[0], uvRose[1]);
   batch.add(skirt, M.rosewood);
 
-  // ---- 3) 墙裙: 下枨 / 上枨 / 竖枨 / 起鼓池板 ----
+  // ---- 3) 墙裙: 下枨 / 上枨 / 竖枨 (起鼓池板已移除, 不做板心) ----
   const railBotY = SKIRTING_H + 1.4; // 踢脚上方 50 mm
   const railTopY = WAINSCOT_H - CHAIR_RAIL_H - 1.5; // 腰线下方 52 mm
   const bottomRail = mouldingX(railProfile(1.3, 0.85, 0.2), span, M.rosewood).geometry;
@@ -590,7 +590,7 @@ function buildWall(f: WallFrame, parent: THREE.Group): number {
   remapUV(topRail, 0, 1, uvRose[0], uvRose[1]);
   batch.add(topRail, M.rosewood);
 
-  // 池板分格: 每格 ≈ 620 mm (真实墙裙分心); 移动端减半
+  // 竖枨分格 (无池板): 每格 ≈ 700 mm (46.7 单位×35≈? 取 span/19); 移动端分格减半
   const bays = Math.max(2, Math.round(span / (IS_MOBILE ? 38 : 19)));
   const bw = span / bays;
   const stileLen = railTopY - railBotY;
@@ -662,7 +662,8 @@ function buildColumns(parent: THREE.Group): number {
 }
 
 // ------------------------------------------------------------
-// 顶棚: 8×8 井口天花 + 4 根主梁 + 简化的檐口 —— 整组注册俯视淡出
+// 顶棚: 井口天花 (桌面 4×4 井口 = 5+5 道格条; 移动端跳过格条) + 4 根主梁 + 单道檐口
+// —— 整组注册俯视淡出
 // ------------------------------------------------------------
 function buildCeiling(env: THREE.Group, beamWood: THREE.Material, cofferWood: THREE.Material): number {
   const group = new THREE.Group();

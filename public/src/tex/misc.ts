@@ -49,55 +49,6 @@ export function texMisc(): any {
     // 灯 / 植物 (alpha 图)
     // ------------------------------------------------------------------
     /**
-     * 体积光柱: 竖向渐变 (上浓下淡) + 横向柔边, 叠 AdditiveBlending 用。
-     * 画布留 alpha 通道 —— 光柱两端要完全透明, 否则会看到硬边矩形。
-     */
-    makeLightShaft(): THREE.CanvasTexture {
-      return this._cached('lightShaft', () => {
-        const W = 256;
-        const H = 256;
-        const { c, ctx } = this._canvas(W, H);
-        ctx.clearRect(0, 0, W, H);
-        // 底色: 暖白, 上浓下淡
-        const g = ctx.createLinearGradient(0, 0, 0, H);
-        g.addColorStop(0, 'rgba(255,232,190,0.55)');
-        g.addColorStop(0.35, 'rgba(255,226,178,0.4)');
-        g.addColorStop(0.75, 'rgba(255,218,164,0.16)');
-        g.addColorStop(1, 'rgba(255,214,158,0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, W, H);
-        // 横向柔边: 左右各压一条透明渐变 (destination-in 把边缘擦掉)
-        ctx.globalCompositeOperation = 'destination-in';
-        const hg = ctx.createLinearGradient(0, 0, W, 0);
-        hg.addColorStop(0, 'rgba(0,0,0,0)');
-        hg.addColorStop(0.16, 'rgba(0,0,0,0.75)');
-        hg.addColorStop(0.5, 'rgba(0,0,0,1)');
-        hg.addColorStop(0.84, 'rgba(0,0,0,0.75)');
-        hg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = hg;
-        ctx.fillRect(0, 0, W, H);
-        // 竖向的尘埃条纹 (让光柱有"空气感", 不是一块均匀的渐变板)
-        ctx.globalCompositeOperation = 'destination-over';
-        for (let i = 0; i < 26; i++) {
-          const x = Math.random() * W;
-          const w = 2 + Math.random() * 12;
-          const vg = ctx.createLinearGradient(0, 0, 0, H);
-          vg.addColorStop(0, `rgba(255,240,210,${0.05 + Math.random() * 0.07})`);
-          vg.addColorStop(1, 'rgba(255,240,210,0)');
-          ctx.fillStyle = vg;
-          ctx.fillRect(x, 0, w, H);
-        }
-        ctx.globalCompositeOperation = 'source-over';
-        const t = new THREE.CanvasTexture(c);
-        t.wrapS = THREE.ClampToEdgeWrapping;
-        t.wrapT = THREE.ClampToEdgeWrapping;
-        t.anisotropy = 8;
-        t.colorSpace = THREE.SRGBColorSpace;
-        return t;
-      });
-    },
-
-    /**
      * 叶团 (alpha 卡片): 透明底 + 一丛叶片剪影, 供 alphaTest=0.42 用。
      * 要点: 叶片要「连成一片」且四周留透明边 —— 单张卡片不能是散点,
      * 否则 instanced 铺开后会出现一张张孤立的树叶贴纸。

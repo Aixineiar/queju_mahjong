@@ -9,6 +9,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Tex } from '../tex.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
+import { requestRender } from './render-clock.ts';
 
 // 相机机位: 球坐标 (距离, 极角, 方位角) → 世界位置
 export function setCam(dist: number, polarDeg: number, aziDeg: number) {
@@ -19,6 +20,7 @@ export function setCam(dist: number, polarDeg: number, aziDeg: number) {
     dist * Math.cos(p),
     dist * Math.sin(p) * Math.sin(a)
   );
+  requestRender();
 }
 
 // 箱体合并器: 同材质的多个 box 合成单条 BufferGeometry (环境/桌身用它压 draw call)

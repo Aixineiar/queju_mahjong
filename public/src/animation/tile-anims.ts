@@ -161,3 +161,70 @@ export function meldAlong(seat: number, slot: number, col: number, prevKinds: st
   }
   return edgeStart - s * (offset + col * sp);
 }
+// ============================================================
+// 副露落位 = 第三轮之前的「桌角外沿」(2026-12-21 第五轮恢复)
+// ------------------------------------------------------------
+// 用户反馈「碰杠的牌别放锅底，就放原来的桌角」：第三轮 meldShelf 的牌河下一行带已退休；
+// meldTargets 唯一目标 = 旧 meldAlong + flatSlot（径向 10.3、各自桌角 10.1 起排、组内 .84）。
+// prevKinds 由每组实际 objs.length 推导：3 张=碰，4 张=明杠/暗杠/补杠/续杠后的组；
+// 加杠 3→4 列时整家重排，后续组自然顺延 .84。弃牌张数不再影响副露落点。
+// 调用方只拿“每家全部副露按组序+列序展开”的目标位姿数组；重排统一走 board.syncMeldLayouts。
+// ============================================================
+export interface MeldTarget {
+  x: number;
+  y: number;
+  z: number;
+  q: THREE.Quaternion;
+}
+
+/** 某家全部副露的目标位姿（展开顺序 = 组序 × 组内列序；与 handState.meldGroups[seat] 的 objs 一一对应）。 */
+export function meldTargets(
+  seat: number,
+  groups: Array<{ objs: unknown[]; kind?: string }>,
+  _discardCount?: number
+): MeldTarget[] {
+  if (!groups.length) return [];
+  // 唯一落点：旧桌角外沿 (meldAlong + flatSlot 原式)。第三参数仅为调用兼容保留，不参与布局。
+  const out: MeldTarget[] = [];
+  const prevKinds: string[] = [];
+  for (let slot = 0; slot < groups.length; slot++) {
+    const g = groups[slot];
+    for (let col = 0; col < g.objs.length; col++) {
+      const s = flatSlot(seat, meldAlong(seat, slot, col, prevKinds));
+      out.push({ x: s.x, y: s.y, z: s.z, q: s.q });
+    }
+    // 3 张=碰；4 张=明杠/暗杠/补杠/续杠（加杠后的 4 列）。旧 meldAlong 只区分 'pong' 与其余(4 列)。
+    prevKinds.push(g.objs.length >= 4 ? 'kong' : 'pong');
+  }
+  return out;
+}
+
+/** 飞向副露目标位姿（与旧 flyToFlat 同参数：460ms 抛物线 + 线性水平 + 1.2× 早完成旋转）。 */
+export function flyToMeldTarget(obj: TileObject, target: MeldTarget, onDone?: () => void): void {
+  const body = obj.body;
+  const sP = body.position.clone();
+  const peak = Math.max(sP.y, STAND_TILE_Y) + CFG.anim.flyToFlatPeakAdd;
+  tweenBody({
+    body,
+    mesh: obj.mesh,
+    eP: { x: target.x, y: target.y, z: target.z },
+    eQ: target.q,
+    dur: CFG.anim.meld,
+    peak,
+    easeFn: (t: number) => t,
+    rotScale: 1.2,
+    onDone: onDone ?? null,
+  });
+}
+
+/** 直接吸附到副露目标位姿（重连 / 无动画的同步用；与 layFlatTile 同收尾）。 */
+export function snapToMeldTarget(obj: TileObject, target: MeldTarget): void {
+  obj.body.type = CANNON.Body.KINEMATIC;
+  obj.body.position.set(target.x, target.y, target.z);
+  (obj.body.quaternion as unknown as THREE.Quaternion).copy(target.q);
+  restBody(obj.body);
+  obj.mesh.position.set(target.x, target.y, target.z);
+  obj.mesh.quaternion.copy(target.q);
+  markDirty(obj.body);
+}
+

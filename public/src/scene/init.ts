@@ -16,15 +16,32 @@ import { setCam } from './shared.ts';
 import { buildTable } from './table.ts';
 import { buildDice } from './dice.ts';
 import { buildSeatMarks } from './marks.ts';
+import { buildRiverGuides } from './river-guides.ts';
 import { buildWalls } from './wall-view.ts';
 import { buildLights } from './lights.ts';
-import { buildEnvironment } from './environment.ts';
-import { setupRenderPipeline } from './env/fx.ts';
+import {
+  setupEnvironmentAtmosphere,
+  setupPlaceholderEnvironmentForWarmup,
+  buildEnvironmentGeometry,
+} from './environment.ts';
+import { setupRenderPipeline, renderPipelineCompileTarget } from './env/fx.ts';
 import { CAMERA } from './env/layout.ts';
+import { beginLinearCompile, takePendingCompiles } from './warmup-compile.ts';
 
 /** 当前相机视角档位: 竖屏手机 / 短屏横屏 / 桌面 */
 type ViewportCamMode = 'mobile' | 'short' | 'desktop';
 let viewportCamMode: ViewportCamMode | null = null;
+
+function startEarlyWarmup(): void {
+  if (IS_MOBILE) return;
+  const renderer = sceneRefs.renderer!;
+  const scene = sceneRefs.scene!;
+  const camera = sceneRefs.camera!;
+  if (!renderer || !scene || !camera) return;
+  // PERF-06: 主体材质在桌/牌墙/灯光构建完成后即开始线性口径并行编译，
+  // 与环境几何构建/后续批次重叠；warmupScene 统一等待全部批次。
+  beginLinearCompile(renderer, scene, camera);
+}
 
 function viewportCamModeNow(): ViewportCamMode {
   if (innerWidth < 768) return 'mobile';
@@ -54,7 +71,7 @@ export function refreshViewportCamera() {
   sceneRefs.controls.update();
 }
 
-export function initScene() {
+export function initScene(opts: { precompile?: boolean } = {}) {
   const t0 = performance.now();
   const app = networkRefs.ui.app as any;
   // 机位按视口选型: 竖屏手机 / 短屏横屏 / 桌面。目标书只规定默认 20/50,
@@ -76,7 +93,12 @@ export function initScene() {
   // 移动端渲染降级 (关闭抗锯齿/限制 pixelRatio, 提升 FPS), 判定统一走 constants.IS_MOBILE
   const isMobile = IS_MOBILE;
   sceneRefs.renderer! = new THREE.WebGLRenderer({
-    antialias: !isMobile, // 移动端关闭抗锯齿 (GPU 开销大)
+    // PERF-06: 桌面实际画面全部经 EffectComposer 的 MSAA HDR RT 渲染再由 OutputPass 输出，
+    // 默认帧缓冲的 antialias 只在直出回退路径生效，保留它只会增加上下文/显存开销与启动时间。
+    // 抗锯齿统一由后期管线 RT 采样 (4×/2×) 提供；移动端本来关闭。
+    antialias: false,
+    // PERF-06 对照实测: high-performance 在 headless/RTX5090 上比省略更稳定 (省略时
+    // 冷启动 initScene 波动达 ~180ms，3 次中有 1 次逼近 2s)；移动端保持 low-power。
     powerPreference: isMobile ? 'low-power' : 'high-performance',
   });
   sceneRefs.renderer!.setSize(innerWidth, innerHeight);
@@ -130,6 +152,19 @@ export function initScene() {
   sceneRefs.seatPivot! = new THREE.Group();
   sceneRefs.scene!.add(sceneRefs.seatPivot);
 
+  // PERF-06: 气氛/IBL 先就位 (scene.environment 影响 PBR 程序变体)，几何构建后移；
+  // 异步启动路径可在灯光就绪后立刻并行编译主体材质，与环境几何构建重叠。
+  const tAtmo = performance.now();
+  if (opts.precompile === false) {
+    // 异步路径先用同 program 口径的占位环境贴图，等主体编译启动后把真实 PMREM 生成
+    // 与 GPU 并行编译重叠，再替换成真实环境贴图（首帧渲染前确保已完成）。
+    setupPlaceholderEnvironmentForWarmup();
+    dlog(`[perf] env/placeholder: ${(performance.now() - tAtmo).toFixed(1)}ms`);
+  } else {
+    setupEnvironmentAtmosphere();
+    dlog(`[perf] env/atmosphere: ${(performance.now() - tAtmo).toFixed(1)}ms`);
+  }
+
   const tTileFactory = performance.now();
   TileFactory.init();
   dlog(`[perf] TileFactory.init: ${(performance.now() - tTileFactory).toFixed(1)}ms`);
@@ -144,6 +179,7 @@ export function initScene() {
 
   const tMarks = performance.now();
   buildSeatMarks();
+  buildRiverGuides(); // 第三轮：河界金线 (仅图样)
   dlog(`[perf] buildSeatMarks: ${(performance.now() - tMarks).toFixed(1)}ms`);
 
   const tWalls = performance.now();
@@ -156,9 +192,20 @@ export function initScene() {
   sceneRefs.lights! = buildLights();
   dlog(`[perf] buildLights: ${(performance.now() - tLights).toFixed(1)}ms`);
 
+  // PERF-06: 灯光已就绪且环境材质不新增灯光 → 现在就按 HDR/线性口径并行编译主体材质，
+  // 与随后的 buildEnvironment 构建重叠；warmupScene 会增量补齐环境新增材质。
+  if (opts.precompile === false) {
+    startEarlyWarmup();
+    // GPU 正在并行编译主体材质期间，同步生成真实 IBL（约 100ms）并替换占位环境贴图；
+    // 同为 CubeUV 306 / height 512 → 已排队程序无需重编译。
+    const tRealPmrem = performance.now();
+    setupEnvironmentAtmosphere();
+    dlog(`[perf] env/atmosphere(overlap): ${(performance.now() - tRealPmrem).toFixed(1)}ms`);
+  }
+
   const tEnv = performance.now();
-  buildEnvironment();
-  dlog(`[perf] buildEnvironment: ${(performance.now() - tEnv).toFixed(1)}ms`);
+  buildEnvironmentGeometry();
+  dlog(`[perf] buildEnvironment(geometry): ${(performance.now() - tEnv).toFixed(1)}ms`);
 
   // 后期管线: 轻量色调/暗角/颗粒 (EffectComposer 接管 renderer.render)。
   // 构造失败会自动降级为直出, 不会中断初始化; 移动端整体跳过。
@@ -172,23 +219,118 @@ export function initScene() {
   // 初始视角斜对牌桌, 与"正北方看牌"矛盾。
   sceneRefs.seatPivot!.rotation.y = 0;
 
-  // Three.js 默认懒编译: 首次 render 时为每个 material 编译 shader + 上传纹理到 GPU,
-  // 一次性触发导致首帧 render=232ms。
-  // 策略: 在 initScene 阶段 (主循环尚未启动, perf 不计帧) 做一次真正的 render(),
-  // 把 shader 编译 + 纹理上传开销移到这里。用户感知为 "loader 多停留 200ms",
-  // 而非 "进游戏后卡一下"。compile() 单独不够 — 它不渲染, 纹理不上传。
-  const tCompile = performance.now();
-  try {
-    sceneRefs.renderer!.compile(sceneRefs.scene, sceneRefs.camera);
-    // 真正渲染一次到屏幕 (触发纹理上传), 但此时主循环未启动, 不会被 perf 计为慢帧
-    sceneRefs.renderer!.render(sceneRefs.scene, sceneRefs.camera);
-  } catch (e: any) {
-    console.warn('[perf] 预渲染失败 (非致命):', e.message);
+  // PERF-06: 默认保持旧的同步预编译行为（兼容外部调用）；main.ts 启动路径传
+  // precompile:false，在首帧绘制后再调用 warmupScene() 做异步并行编译，避免
+  // 长同步 compile+render 阻塞首屏与并发编译等待。
+  if (opts.precompile !== false) {
+    prewarmSceneSync();
   }
-  dlog(`[perf] compile + 预渲染 (shader 编译 + 纹理上传): ${(performance.now() - tCompile).toFixed(1)}ms`);
 
   // 手机旋转/跨断点: 重新套用对应机位 (竖屏大 FOV 后撤 / 短屏压视线)
   window.addEventListener('resize', refreshViewportCamera);
 
   dlog(`[perf] initScene total: ${(performance.now() - t0).toFixed(1)}ms`);
+}
+
+/**
+ * 同步预编译 + 首次真实渲染（旧路径/显式调用 initScene() 默认值）。
+ * compile() 单独不够 — 它不渲染, 纹理不上传；真正 render 一次触发纹理上传。
+ */
+function prewarmSceneSync(): void {
+  const renderer = sceneRefs.renderer!;
+  const scene = sceneRefs.scene!;
+  const camera = sceneRefs.camera!;
+  const tCompile = performance.now();
+  try {
+    renderer.compile(scene, camera);
+    // 真正渲染一次到屏幕 (触发纹理上传), 但此时主循环未启动, 不会被 perf 计为慢帧
+    renderer.render(scene, camera);
+  } catch (e: any) {
+    console.warn('[perf] 预渲染失败 (非致命):', e.message);
+  }
+  dlog(`[perf] compile + 预渲染 (shader 编译 + 纹理上传): ${(performance.now() - tCompile).toFixed(1)}ms`);
+}
+
+/**
+ * PERF-06 异步预热: 使用 Three compileAsync (KHR_parallel_shader_compile 可用时
+ * 驱动并行编译, 主线程可继续绘制 loader/响应), 就绪后再真实渲染首帧触发纹理上传。
+ * 必须在 initScene({precompile:false}) 且页面已完成首绘让出之后调用。
+ */
+export async function warmupScene(): Promise<void> {
+  const earlyPromises = takePendingCompiles();
+  const renderer = sceneRefs.renderer!;
+  const scene = sceneRefs.scene!;
+  const camera = sceneRefs.camera!;
+  if (!renderer || !scene || !camera) return;
+  const tCompile = performance.now();
+  let compileWait = 0;
+  // PERF-06 根因: compileAsync 必须在与首个 composer RenderPass 相同的 target 口径下执行，
+  // 否则会按默认帧缓冲编译成 outputColorSpace=srgb + ACES 变体，首帧仍重新链接全部 PBR 变体并
+  // 在 onFirstUse 的 getProgramInfoLog/getProgramParameter(LINK_STATUS) 串行阻塞数秒。
+  // 用后期管线的真实 HDR RT 作为当前 target (非空 → LinearSRGB + NoToneMapping)；结束后异常安全地恢复。
+  const prevTarget = renderer.getRenderTarget();
+  const compileTarget = renderPipelineCompileTarget();
+  let targetSwitched = false;
+  if (compileTarget && compileTarget !== prevTarget) {
+    renderer.setRenderTarget(compileTarget);
+    targetSwitched = true;
+  }
+  try {
+    try {
+      if (typeof renderer.compileAsync === 'function') {
+        // 主体材质可能在 initScene 末尾已提前编译（与 buildEnvironment 重叠）；这里再做
+        // 一次增量 compileAsync 覆盖环境/后置新增材质，并统一等待全部程序 ready。
+        const secondPromise = renderer.compileAsync(scene, camera);
+        let secondMs = 0;
+        const tasks: Promise<unknown>[] = [
+          secondPromise.then(() => {
+            secondMs = performance.now() - tCompile;
+          }),
+          ...earlyPromises,
+        ];
+        await Promise.all(tasks);
+        compileWait = performance.now() - tCompile;
+        dlog(
+          `[perf] warmup wait breakdown: secondCompile@${secondMs.toFixed(1)}ms / earlierBatches=${earlyPromises.length}`
+        );
+      } else {
+        await Promise.all(earlyPromises);
+        renderer.compile(scene, camera);
+        compileWait = performance.now() - tCompile;
+      }
+    } catch (e: any) {
+      compileWait = performance.now() - tCompile;
+      console.warn('[perf] 异步预编译失败, 回退同步预渲染 (非致命):', e && e.message ? e.message : e);
+    }
+  } finally {
+    if (targetSwitched) {
+      try {
+        renderer.setRenderTarget(prevTarget);
+      } catch (e: any) {
+        console.warn('[perf] 恢复 render target 失败 (非致命):', e && e.message ? e.message : e);
+      }
+    }
+  }
+  const tRender = performance.now();
+  try {
+    // 程序已就绪 (或回退路径) 后真实渲染一次, 触发纹理上传/剩余状态初始化
+    // PERF-06: 预编译完成的程序在 Three onFirstUse 仍会逐个同步 getProgramInfoLog/
+    // getShaderInfoLog/LINK_STATUS 诊断 (ANGLE 下 30+ 次调用实测 ~180ms，且首用新程序
+    // 仍会等待驱动链接)。预渲染是内部预热、不展示给用户；仅在这唯一一次 render 期间
+    // 关闭 shader 错误诊断，结束后无条件恢复，后续运行期新程序/开发调试仍正常校验。
+    // (生产 Three 文档也建议发布时关闭 checkShaderErrors；这里只缩短启动关键路径。)
+    const prevCheckShaderErrors = renderer.debug.checkShaderErrors;
+    renderer.debug.checkShaderErrors = false;
+    try {
+      renderer.render(scene, camera);
+    } finally {
+      renderer.debug.checkShaderErrors = prevCheckShaderErrors;
+    }
+  } catch (e: any) {
+    console.warn('[perf] 预渲染失败 (非致命):', e && e.message ? e.message : e);
+  }
+  const renderMs = performance.now() - tRender;
+  dlog(
+    `[perf] compile + 预渲染 (异步并行编译 + 首帧上传): ${(performance.now() - tCompile).toFixed(1)}ms (compileAsync ${compileWait.toFixed(1)}ms / 首帧 ${renderMs.toFixed(1)}ms)`
+  );
 }

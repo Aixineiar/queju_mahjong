@@ -6,7 +6,7 @@
 // ============================================================
 import * as THREE from 'three';
 
-// 牌面图集: 9×4 单元格, 每格 256×384
+// 牌面图集母版: 9×4 单元格, 每格 256×384 (运行时按格切成独立 mip 贴图, 见 getFaceTexture)
 const ATLAS_COLS = 9;
 const ATLAS_ROWS = 4;
 const TILE_W = 256;
@@ -39,6 +39,100 @@ export function texTile(): any {
   return {
     _atlasTexture: null, // 共享的 atlas CanvasTexture
     _atlasCanvas: null, // atlas 的 canvas(用于 dispose 时释放)
+    // ---- MOD-02/MO-04: 逐格独立牌面贴图 (256×384, 开 mipmap + 各向异性) ----
+    // 旧实现: 整张 2304×1536 atlas 关 mip, three 的 setTextureParameters 在
+    // minFilter 不是 mipmap 过滤时直接跳过 anisotropy 设置 → anisotropy=8 无效。
+    // 现在每个牌面格一张独立 CanvasTexture: LinearMipmapLinear + clamp + anisotropy=16,
+    // 无跨格渗色, 斜视/远景缩小由 mip 正确抗锯齿。
+    _faceTextures: [],
+    _faceCanvases: [],
+    _faceAtlasImage: null,
+    _faceAtlasStatus: 'idle', // idle | loading | ready | fallback
+    _faceAtlasToken: 0,
+
+    /** 尽早启动牌面图集图片加载 (TileFactory.init 调用; 不创建占位大图, 不阻塞首帧) */
+    prepareFaceAtlas() {
+      if (this._faceAtlasStatus !== 'idle') return;
+      if (typeof Image === 'undefined') {
+        this._faceAtlasStatus = 'fallback'; // 非浏览器环境(测试): 仅程序化回退
+        return;
+      }
+      const token = ++this._faceAtlasToken;
+      this._faceAtlasStatus = 'loading';
+      const img = new Image();
+      img.onload = () => {
+        if (this._faceAtlasToken !== token || this._faceAtlasStatus !== 'loading') return;
+        this._faceAtlasImage = img;
+        this._faceAtlasStatus = 'ready';
+        // 图集到达前已经创建的牌面贴图: 同尺寸重绘并重传 (256×384 不变, 只做一次 texSubImage2D)。
+        // 常规流程在首次出牌前图集已 onload, 新贴图直接绘制真图集, 不触发这里。
+        const texs = this._faceTextures as any[];
+        for (let i = 0; i < texs.length; i++) {
+          const t = texs[i];
+          const c = this._faceCanvases[i];
+          if (!t || !c) continue;
+          const kv = this._faceIndexKey(i);
+          this._paintFaceTexture(i, kv.type, kv.value, c);
+          t.needsUpdate = true;
+        }
+      };
+      img.onerror = () => {
+        if (this._faceAtlasToken !== token || this._faceAtlasStatus !== 'loading') return;
+        // 素材加载失败: 已建/后续牌面都保留程序化占位 (与旧行为一致), 不影响游戏
+        this._faceAtlasStatus = 'fallback';
+        console.warn('[tex] 牌面素材图集加载失败, 使用程序化牌面:', ATLAS_IMAGE_URL);
+      };
+      img.src = ATLAS_IMAGE_URL;
+    },
+
+    /** 图集索引 → 牌型/牌值 (程序化回退与按需建图用) */
+    _faceIndexKey(idx: number) {
+      if (idx < 9) return { type: 'wan', value: idx + 1 };
+      if (idx < 18) return { type: 'tong', value: idx - 8 };
+      if (idx < 27) return { type: 'tiao', value: idx - 17 };
+      return { type: 'feng', value: ['東', '南', '西', '北', '中', '發', '白'][idx - 27] };
+    },
+
+    /** 在给定 canvas 上绘制某一牌面格的图像 (真图集优先, 否则程序化占位) */
+    _paintFaceTexture(idx: number, type: any, value: any, c: any) {
+      const ctx: any = c.getContext('2d', { willReadFrequently: true });
+      ctx.clearRect(0, 0, TILE_W, TILE_H);
+      const img = this._faceAtlasImage;
+      if (this._faceAtlasStatus === 'ready' && img) {
+        const col = idx % ATLAS_COLS;
+        const row = Math.floor(idx / ATLAS_COLS);
+        ctx.drawImage(img, col * TILE_W, row * TILE_H, TILE_W, TILE_H, 0, 0, TILE_W, TILE_H);
+      } else {
+        // 图集尚未到达 / 加载失败: 程序化占位 (256×384 同尺寸, 图集到达时同尺寸覆盖)
+        this._paintFaceCell(ctx, type, value, TILE_W, TILE_H, 0, 0);
+      }
+    },
+
+    /**
+     * 获取单张牌面的独立贴图 (256×384)。
+     * 每格独立 source → 各自 mip 链互不渗色; ClampToEdge 防止倒角区越界采样到邻格。
+     */
+    getFaceTexture(type: any, value: any) {
+      const idx = tileKeyToAtlasIndex(type, value);
+      const cached = this._faceTextures[idx];
+      if (cached) return cached;
+      const c = document.createElement('canvas');
+      c.width = TILE_W;
+      c.height = TILE_H;
+      this._faceCanvases[idx] = c;
+      this._paintFaceTexture(idx, type, value, c);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      // three 上传时取 min(anisotropy, capabilities.getMaxAnisotropy()); 开 mip 后真正生效
+      tex.anisotropy = 16;
+      this._faceTextures[idx] = tex;
+      this.prepareFaceAtlas();
+      return tex;
+    },
 
     // 获取共享的 atlas 纹理(懒加载, 首次调用时构建)
     getAtlasTexture() {
@@ -54,18 +148,15 @@ export function texTile(): any {
       for (let v = 1; v <= 9; v++) this._drawFaceToAtlas(ctx, 'tiao', v);
       for (const ch of ['東', '南', '西', '北', '中', '發', '白']) this._drawFaceToAtlas(ctx, 'feng', ch);
       const tex = new THREE.CanvasTexture(c);
-      // 必须关闭 mipmap: 整张 2304×1536 atlas 共用一条 mip 链, 从第 3 级往上相邻
-      // 256×384 单元格的内容就开始互相渗透, 牌面边缘出现邻牌的"鬼影"。
-      // 牌在场景中距离变化不大, 关掉 mip 改用线性过滤的代价可以接受。
-      // tile-factory.ts 里 clone 出的 faceTex 同步了这两个设置 —— 否则每个 clone
-      // 都会各自重建 mip 链, 比不关更糟。
+      // [兼容旧 API] 整张 2304×1536 atlas 若开 mip 会在深层 mip 跨格渗色; 运行时已改走
+      // getFaceTexture() 的 34 张独立 mip 贴图, 这里仅为可能的外部调用保留旧行为。
       tex.generateMipmaps = false;
       tex.minFilter = THREE.LinearFilter;
       tex.anisotropy = 8;
       tex.colorSpace = THREE.SRGBColorSpace;
       this._atlasTexture = tex;
-      // 异步加载高清素材图集, 完成后覆盖占位并刷新纹理
-      // 所有牌面 faceMat 共享同一 atlas source, 只需一次 needsUpdate 即可全部更新
+      // 旧版单张 atlas 仅保留给 getAtlasTexture 兼容调用方 (运行时已改用 getFaceTexture);
+      // 它不参与首屏/出牌路径, 因此保留旧加载逻辑不影响「去双上传」实测结果。
       this._loadAtlasImage(ctx, tex);
       return tex;
     },
@@ -88,30 +179,35 @@ export function texTile(): any {
       img.src = ATLAS_IMAGE_URL;
     },
 
-    // 把一张牌面绘制到 atlas 的对应位置
+    // 把一张牌面绘制到 atlas 的对应位置 (旧的整张图集 API / 程序化绘制入口)
     _drawFaceToAtlas(ctx: any, type: any, value: any) {
       const idx = tileKeyToAtlasIndex(type, value);
       const col = idx % ATLAS_COLS;
       const row = Math.floor(idx / ATLAS_COLS);
       const ox = col * TILE_W;
       const oy = row * TILE_H;
+      this._paintFaceCell(ctx, type, value, TILE_W, TILE_H, ox, oy);
+    },
+
+    // 在 (ox,oy) 处画一格 256×384 的程序化牌面 (背景渐变 + 边框 + 字形/饼/条)
+    _paintFaceCell(ctx: any, type: any, value: any, W: number, H: number, ox: number, oy: number) {
       // 绘制牌面背景 + 内容(程序化占位牌面, 高清图集异步加载后覆盖)
-      const g = ctx.createLinearGradient(ox, oy, ox, oy + TILE_H);
+      const g = ctx.createLinearGradient(ox, oy, ox, oy + H);
       g.addColorStop(0, '#fbf3e0');
       g.addColorStop(0.5, '#f4ead8');
       g.addColorStop(1, '#e8dcc0');
       ctx.fillStyle = g;
-      ctx.fillRect(ox, oy, TILE_W, TILE_H);
+      ctx.fillRect(ox, oy, W, H);
       ctx.strokeStyle = 'rgba(80,60,40,.25)';
       ctx.lineWidth = 4;
-      ctx.strokeRect(ox + 10, oy + 10, TILE_W - 20, TILE_H - 20);
+      ctx.strokeRect(ox + 10, oy + 10, W - 20, H - 20);
       ctx.fillStyle = 'rgba(80,60,40,.08)';
-      ctx.fillRect(ox + 20, oy + 18, TILE_W - 40, 6);
+      ctx.fillRect(ox + 20, oy + 18, W - 40, 6);
       // 子图绘制(传 ox/oy 偏移)
-      if (type === 'wan') this._wan(ctx, value, TILE_W, TILE_H, ox, oy);
-      else if (type === 'tong') this._tong(ctx, value, TILE_W, TILE_H, ox, oy);
-      else if (type === 'tiao') this._tiao(ctx, value, TILE_W, TILE_H, ox, oy);
-      else if (type === 'feng') this._feng(ctx, value, TILE_W, TILE_H, ox, oy);
+      if (type === 'wan') this._wan(ctx, value, W, H, ox, oy);
+      else if (type === 'tong') this._tong(ctx, value, W, H, ox, oy);
+      else if (type === 'tiao') this._tiao(ctx, value, W, H, ox, oy);
+      else if (type === 'feng') this._feng(ctx, value, W, H, ox, oy);
     },
 
     // 获取牌面对应的 UV offset/repeat (用于 faceMat.map)
@@ -354,6 +450,22 @@ export function texTile(): any {
     // + 释放缓存中的所有 CanvasTexture + 共享的 atlas 纹理
     // 在 TileFactory.dispose() 中自动调用
     dispose() {
+      // 逐格独立牌面贴图 (MOD-02/MO-04)
+      this._faceAtlasToken++;
+      this._faceAtlasStatus = 'idle';
+      this._faceAtlasImage = null;
+      const faceTexs = this._faceTextures as any[] | undefined;
+      if (faceTexs) {
+        for (let i = 0; i < faceTexs.length; i++) {
+          if (faceTexs[i]) {
+            faceTexs[i].dispose();
+            faceTexs[i] = null;
+          }
+        }
+        faceTexs.length = 0;
+      }
+      const faceCanvases = this._faceCanvases as any[] | undefined;
+      if (faceCanvases) faceCanvases.length = 0;
       // 释放共享的 atlas 纹理
       if (this._atlasTexture) {
         this._atlasTexture.dispose();

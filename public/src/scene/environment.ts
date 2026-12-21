@@ -37,30 +37,85 @@ function timed<T>(label: string, fn: () => T): T {
   return r;
 }
 
-export function buildEnvironment() {
+/**
+ * 背景天幕 + IBL 环境贴图 + 雾。与几何构建拆开（PERF-06 第二步）：
+ * 气氛/环境贴图必须在材质并行编译前就位（scene.environment 会改变 PBR program 变体），
+ * 而房间/道具几何构建可以随后与 GPU 并行编译重叠。
+ */
+export function setupEnvironmentAtmosphere(): void {
   const scene = sceneRefs.scene!;
-  const t0 = performance.now();
-
-  // 场景重建时先清空俯视淡出注册表, 避免残留指向已释放对象
-  clearOverheadGroups();
 
   // ---- 背景天幕: 房间几何之外的兜底视野 (等距柱状暖褐渐变) ----
   scene.background = Tex.makeBackground();
 
   // ---- IBL 环境光: RoomEnvironment 给材质柔和的漫反射与反射细节 ----
   // 强度 0.55 是"够用但不冲淡明暗"的平衡点: 再高会把阴影洗掉, 再低金属会发黑。
-  const pmrem = new THREE.PMREMGenerator(sceneRefs.renderer!);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = LIGHTS.intensity.environment;
-  pmrem.dispose();
+  // PERF-06: PMREM 首次 fromScene 会新编译约 5 个内置程序，Three onFirstUse 的同步
+  // getProgramInfoLog/getShaderInfoLog 诊断在 ANGLE 下实测额外占 ~90ms；这里只是内置
+  // RoomEnvironment 的环境贴图生成（内部渲染不暴露给用户），生成期间临时关闭错误诊断，
+  // finally 无条件恢复；后续运行期/开发调试不受影响。
+  const renderer = sceneRefs.renderer!;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const prevCheckShaderErrors = renderer.debug.checkShaderErrors;
+  const tPmrem = performance.now();
+  try {
+    renderer.debug.checkShaderErrors = false;
+    // PERF-06: 128 面预滤波 (原 256 面首启同步生成较慢)；PMREM_SIZE*4 与占位环境贴图高度一致。
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04, 0.1, 100, { size: PMREM_SIZE }).texture;
+    scene.environmentIntensity = LIGHTS.intensity.environment;
+  } finally {
+    renderer.debug.checkShaderErrors = prevCheckShaderErrors;
+    pmrem.dispose();
+  }
+  dlog(`[perf]   env/pmrem(IBL): ${(performance.now() - tPmrem).toFixed(1)}ms`);
 
   // ---- 轻雾: 让 3780 mm 见方厅堂的远角自然沉暗, 增加进深 ----
   // 起点 74 单位 (2.6 m) / 终点 200 单位: 相机最远 44, 房间对角 ≈ 152,
   // 远处墙面刚好被雾压暗, 又不会把牌桌 (半径 ~11.5) 染上雾色。
   scene.fog = new THREE.Fog(FOG.color, FOG.near, FOG.far);
+}
+
+/** PERF-06: PMREM 输出尺寸（其中贴图 image.height = PMREM_SIZE * 4，占位与环境贴图共用）。 */
+const PMREM_SIZE = 128;
+
+/**
+ * PERF-06: 在真实 PMREM 生成之前先挂一个同 mapping/image.height 的极小草稿环境贴图，
+ * 让主体材质的线性程序在“有 envMap”口径下提前并行编译；随后真实 PMREM 替换时
+ * program cacheKey 仍为 (CubeUVReflectionMapping=306, height=512)，无需重编译。
+ * 占位贴图绝不用于最终渲染：调用方必须在首帧渲染前执行 setupEnvironmentAtmosphere()。
+ */
+export function setupPlaceholderEnvironmentForWarmup(): void {
+  const scene = sceneRefs.scene!;
+  const data = new Uint8Array([0, 0, 0, 255]);
+  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+  tex.mapping = THREE.CubeUVReflectionMapping;
+  // 只为 getParameters 的 envMapCubeUVHeight 派生与占位渲染安全；随后被真实 PMREM 替换
+  (tex as unknown as { image: { data: Uint8Array; width: number; height: number } }).image = {
+    data,
+    width: 1,
+    height: PMREM_SIZE * 4,
+  };
+  tex.needsUpdate = true;
+  scene.environment = tex;
+  scene.environmentIntensity = LIGHTS.intensity.environment;
+  // fog 也参与材质 program 参数：提前设置与正式 atmosphere 相同的雾，
+  // 否则主体批次会按无雾编译、真实 PMREM 后全部重编译。
+  scene.fog = new THREE.Fog(FOG.color, FOG.near, FOG.far);
+}
+
+/** 房间/字画/家具/光效几何编排（不含气氛贴图）；返回挂到场景的 env 组。 */
+export function buildEnvironmentGeometry(): THREE.Group {
+  const scene = sceneRefs.scene!;
+  const t0 = performance.now();
+
+  // 场景重建时先清空俯视淡出注册表, 避免残留指向已释放对象
+  clearOverheadGroups();
 
   const env = new THREE.Group();
   env.name = 'environment';
+  // 先挂到 scene：增量并行编译只遍历已进入场景的材质；子节点仍按 room→wallArt→props→fx
+  // 顺序加入 env，最终 scene.children / env.children 顺序与原先一致。
+  scene.add(env);
 
   // ---- 按层次构建: 先建筑 → 再墙面装饰 → 再家具道具 → 最后光效 ----
   // 顺序有意义: 透明/加色光效必须最后加, 保证其在透明队列里的排序稳定。
@@ -68,8 +123,6 @@ export function buildEnvironment() {
   timed('wallArt', () => buildWallArt(env));
   timed('props', () => buildProps(env));
   timed('fx', () => buildFx(env));
-
-  scene.add(env);
 
   // 房间尺寸自检 (只在调试模式输出):
   //   · 水平: 拉到最远时相机与墙之间要留余量, 否则会穿出墙外, 看到被背面剔除后的空洞;
@@ -94,4 +147,10 @@ export function buildEnvironment() {
       `(移动端=${IS_MOBILE}, 房间半边长=${ROOM_HALF})`
   );
   return env;
+}
+
+/** 兼容入口：气氛/IBL + 几何一次构建（默认 initScene 同步路径/外部调用保持原语义）。 */
+export function buildEnvironment(): THREE.Group {
+  setupEnvironmentAtmosphere();
+  return buildEnvironmentGeometry();
 }

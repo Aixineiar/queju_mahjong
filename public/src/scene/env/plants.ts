@@ -282,6 +282,11 @@ export function makePottedPlant(o: PottedOpts = {}): THREE.Group {
   const potH = 0.62;
 
   // ---- 陶盆 (车削: 收底 + 外鼓 + 折沿) ----
+  // 2026-12-20 第二轮: 旧 profile 停在内壁 [0.45, potH−0.08] 处, 而 latheGeo 会在
+  // 末尾 r>0 时自动补一个 (0,last.y) 轴心点 —— 等于又在 y=.54 封了一张 celadon
+  // 平盖, 把 y=.52 的土面 CircleGeometry 盖在下面 (俯看只见白瓷盆心, 与盆景同根
+  // 因)。这里显式把内壁下挖到 y=potH−.16=.46 的盆底并补 [0, .46] 轴心点, 土面
+  // y=.52 (.46<.52<.62 盆沿) 半径 .46 略嵌内壁 (该高内壁半径 .4425)。
   if (o.pot !== false) {
     const potProfile: Array<[number, number]> = [
       [0.0, 0.0],
@@ -293,6 +298,8 @@ export function makePottedPlant(o: PottedOpts = {}): THREE.Group {
       [0.53, potH],
       [0.47, potH],
       [0.45, potH - 0.08],
+      [0.42, potH - 0.16],
+      [0.0, potH - 0.16],
     ];
     const potMesh = new THREE.Mesh(latheGeo(potProfile, IS_MOBILE ? 14 : 22), M.celadon);
     potMesh.castShadow = !IS_MOBILE;

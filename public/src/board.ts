@@ -16,6 +16,7 @@ import {
   MY_SEAT,
   MSG,
   STAND_TILE_Y,
+  GROUND_Y,
   HALF_W,
   HALF_H,
   HALF_D,
@@ -25,16 +26,17 @@ import {
   alongToWorld,
   discardCell,
 } from './constants.ts';
-import { tossDiscard } from './animation/tile-anims.ts';
+import { tossDiscard, meldTargets, flyToMeldTarget, snapToMeldTarget } from './animation/tile-anims.ts';
 import { flyToGrid, flyFromGridToWall } from './animation/wall-anims.ts';
-import { _X_AXIS } from './animation/core.ts';
+import { _X_AXIS, tweenBody } from './animation/core.ts';
 import { scheduleAt, cancelTask, type ScheduledTask } from './animation/scheduler.ts';
 import { toast, hideClaimBar, updateDiscardBtn, hideWinOverlay } from './ui.ts';
 import { T } from './i18n/index.ts';
 import { emit, EV } from './events.ts';
 import { send as wsSend } from './network.ts';
-import { makeTileBody, yawQuat } from './geo.ts';
+import { makeTileBody, yawQuat, restBody } from './geo.ts';
 import { setShadowDirty } from './scene/shadow.ts';
+import { requestRender } from './scene/render-clock.ts';
 import { playSound } from './audio.ts';
 import { generateWallPositions, generateWallBackPositions, generateQuadrantGridPositions } from './wall-positions.ts';
 import {
@@ -52,11 +54,15 @@ export { generateWallPositions, generateWallBackPositions, generateQuadrantGridP
 const _TILE_DEPS = { HALF_W, HALF_H, HALF_D, matTile, world };
 
 function createStandTile(type: any, value: any, id: any) {
-  return makeTileBody(TileFactory.create(type, value) as any, { id, type, value } as any, _TILE_DEPS as any);
+  const o = makeTileBody(TileFactory.create(type, value) as any, { id, type, value } as any, _TILE_DEPS as any);
+  requestRender();
+  return o;
 }
 
 function createStandTileBack(id: any) {
-  return makeTileBody(TileFactory.createBack(), { id, type: 'back', value: 0, isOpponent: true }, _TILE_DEPS);
+  const o = makeTileBody(TileFactory.createBack(), { id, type: 'back', value: 0, isOpponent: true }, _TILE_DEPS);
+  requestRender();
+  return o;
 }
 
 // 别人手牌: 按座位分组重排
@@ -74,6 +80,7 @@ function relayoutOpp(seat: number) {
     o.body.quaternion.set(q.x, q.y, q.z, q.w);
     interactionState.dirtyBodies.set(o.body, o.mesh);
   }
+  requestRender();
 }
 
 // ============ 弃牌高亮 ============
@@ -114,13 +121,16 @@ function ensureArrow() {
 function setEmissive(mesh: any, color: any) {
   if (!mesh.material) return;
   const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-  const face = mats[4] || mats[0];
+  // MO-02 重排后材质槽: 明牌 [sideMat, faceMat, backMat] → 牌面在 [1];
+  // 暗牌 [sideMat, backMat] 的 [1] 是共享 backMat, 下面会被跳过。
+  const face = mats[1] || mats[0];
   if (!face || !face.emissive) return;
   // 必须跳过 TileFactory 的共享单例材质: 它们是所有牌共用的, 改 emissive 会让
   // 整面牌墙和所有暗牌一起发光, 而且永远无法还原。典型触发路径是胡牌高亮 —— 它
-  // 会遍历副露 objs, 而暗杠的背面牌材质槽 4 正是共享的 backMat。
+  // 会遍历副露 objs, 而暗杠/暗牌的材质槽 1 正是共享的 backMat (MO-02 重排后)。
   if (face === TileFactory.sideMat || face === TileFactory.backMat) return;
   face.emissive.setHex(color);
+  requestRender();
 }
 
 function highlightLastDiscard() {
@@ -132,12 +142,96 @@ function highlightLastDiscard() {
   }
   const a = ensureArrow();
   a.visible = false;
+  requestRender();
   const tok = ++interactionState.arrowToken;
   if (gameState.lastDiscardObj) {
     setTimeout(() => {
       if (tok === interactionState.arrowToken && gameState.lastDiscardObj) a.visible = true;
+      requestRender();
     }, 480);
   }
+}
+
+// ============ 弃牌河重排 (第三轮「四方归序」) ============
+// 新 discardCell(seat, i, total) 按“实际张数”精确居中：某行有 k 张 → along=(j−(k−1)/2)·.81。
+// 因此每次该家弃牌 +1（新出）或被吃 −1 后，整条河都要按新 total 重新居中：
+// 同一行奇偶变化时整排平移半格（.405 世界 ≈13px@1280×640），原地补间 200ms 不跳。
+// 新出的那一张由调用方传入 exclude，继续走 tossDiscard 的抛物线；这里不再动它。
+// animate=false 用于重连/静默恢复（直接吸附）。幂等：已在目标位则跳过。
+function syncDiscardLayouts(animate = false, seats?: number[], exclude?: any): boolean {
+  const list = seats ?? [0, 1, 2, 3];
+  let changed = false;
+  for (const seat of list) {
+    const arr = handState.discardTiles.filter((d: any) => d.bySeat === seat);
+    const total = arr.length;
+    if (!total) continue;
+    const tr = handTrack(seat);
+    const flat = new THREE.Quaternion().setFromAxisAngle(_X_AXIS, -Math.PI / 2);
+    const q = yawQuat(tr.rotY).multiply(flat);
+    const y = GROUND_Y + HALF_D;
+    for (let j = 0; j < arr.length; j++) {
+      const obj = arr[j].obj;
+      if (!obj || !obj.body || obj === exclude) continue;
+      const cell = discardCell(seat, j, total);
+      const b = obj.body;
+      const moved = Math.abs(b.position.x - cell.x) + Math.abs(b.position.y - y) + Math.abs(b.position.z - cell.z);
+      const dot = Math.abs(b.quaternion.x * q.x + b.quaternion.y * q.y + b.quaternion.z * q.z + b.quaternion.w * q.w);
+      if (moved < 1e-6 && dot > 1 - 1e-9) continue;
+      changed = true;
+      if (animate) {
+        tweenBody({ body: b, mesh: obj.mesh, eP: { x: cell.x, y, z: cell.z }, eQ: q, dur: CFG.anim.rearrange });
+      } else {
+        b.position.set(cell.x, y, cell.z);
+        (b.quaternion as unknown as THREE.Quaternion).copy(q);
+        restBody(b);
+        obj.mesh.position.set(cell.x, y, cell.z);
+        obj.mesh.quaternion.copy(q);
+        interactionState.dirtyBodies.set(b, obj.mesh);
+      }
+    }
+  }
+  if (changed) {
+    setShadowDirty();
+    requestRender();
+  }
+  return changed;
+}
+
+// ============ 副露归位 (2026-12-21 第五轮：恢复旧桌角外沿) ============
+// 所有副露的落点统一由 meldTargets(seat, groups) 决定 → 旧 meldAlong/flatSlot 桌角外沿
+// (径向 10.3，从各自桌角 10.1 起排、组内 .84；inc. 3 张碰 / 4 张明杠暗杠补杠续杠)。
+// 状态推到位后调用 (幂等): 新增副露/加杠 (3→4 列) → 整家按实际列数重排(动画飞 460ms);
+// 重连恢复 → snap (无动画)。弃牌张数不再影响副露落点 (第三轮副露架已退休)。返回是否发生过位移。
+function syncMeldLayouts(animate = false, seats?: number[]): boolean {
+  const list = seats ?? [0, 1, 2, 3];
+  let changed = false;
+  for (const seat of list) {
+    const groups = handState.meldGroups[seat];
+    if (!groups || !groups.length) continue;
+    const targets = meldTargets(seat, groups as any);
+    const objs: any[] = [];
+    for (const g of groups as any[]) for (const o of g.objs) objs.push(o);
+    const n = Math.min(objs.length, targets.length);
+    for (let i = 0; i < n; i++) {
+      const obj = objs[i];
+      if (!obj || !obj.body) continue;
+      const tg = targets[i];
+      const b = obj.body;
+      const moved = Math.abs(b.position.x - tg.x) + Math.abs(b.position.y - tg.y) + Math.abs(b.position.z - tg.z);
+      const dot = Math.abs(
+        b.quaternion.x * tg.q.x + b.quaternion.y * tg.q.y + b.quaternion.z * tg.q.z + b.quaternion.w * tg.q.w
+      );
+      if (moved < 1e-6 && dot > 1 - 1e-9) continue;
+      changed = true;
+      if (animate) flyToMeldTarget(obj, tg);
+      else snapToMeldTarget(obj, tg);
+    }
+  }
+  if (changed) {
+    setShadowDirty();
+    requestRender();
+  }
+  return changed;
 }
 
 // ============ 出牌 (抛牌动画 + 发送 DISCARD) ============
@@ -153,7 +247,8 @@ function finalizeThrow(obj: any) {
   const idx = handState.myHand.indexOf(obj);
   if (idx < 0) return;
   const count = handState.discardTiles.filter((d: any) => d.bySeat === MY_SEAT).length;
-  const placed = discardCell(MY_SEAT, count);
+  // 第三轮「四方归序」：totalAfter=count+1 → 本行按新张数精确居中（既是新牌落点，也让旧牌重新居中）
+  const placed = discardCell(MY_SEAT, count, count + 1);
   const rotY = handTrack(MY_SEAT).rotY;
   handState.myHand.splice(idx, 1);
   // 通知 interaction 重算 slot 与重排
@@ -162,7 +257,11 @@ function finalizeThrow(obj: any) {
   gameState.lastDiscardId = obj.id;
   gameState.lastDiscardBy = MY_SEAT;
   if (obj.mesh.parent !== sceneRefs.seatPivot) sceneRefs.seatPivot!.add(obj.mesh);
+  // 旧牌按新张数重新居中（半格平移动画 200ms）；新牌排他，仍走 tossDiscard 抛物线落位
+  syncDiscardLayouts(true, [MY_SEAT], obj);
   tossDiscard(obj, placed.x, placed.z, rotY);
+  // 副露固定旧桌角外沿，与弃牌数无关；调用仅作幂等同步（通常无位移）。
+  syncMeldLayouts(true, [MY_SEAT]);
   playSound('discard');
   // 弃牌坐标改由服务端按 idx 推导 (单一布局源), 客户端不再发送 x/z/rotY
   wsSend({ type: MSG.DISCARD, tileId: obj.id });
@@ -211,6 +310,7 @@ function obtainTileObj(seat: any, tv: any, isBack: any) {
         back.mesh.position.copy(back.body.position);
         back.mesh.quaternion.copy(back.body.quaternion);
         interactionState.dirtyBodies.set(back.body, back.mesh);
+        requestRender();
         return back;
       }
       return o;
@@ -241,6 +341,7 @@ function obtainTileObj(seat: any, tv: any, isBack: any) {
   // 关键: 立即同步 mesh 到 body 位置
   o.mesh.position.copy(o.body.position);
   o.mesh.quaternion.copy(o.body.quaternion);
+  requestRender();
   return o;
 }
 
@@ -333,6 +434,7 @@ function resetBoard(animate = false, onComplete?: any) {
   // 牌桌整体重建 (清空手牌/弃牌/副露/牌墙) 会改变大量牌的位姿, 阴影贴图
   // 自动更新已关闭, 这里必须显式标脏, 否则影子会停在上一局。
   setShadowDirty();
+  requestRender();
   // 两次重置可能重叠 (例如胡牌后 4 家几乎同时点"再来一局", 两条 PHASE.DICE 相继
   // 到达)。_resetAnimState 是单槽, 若不先收尾上一次就直接覆盖, 上一次的定时器
   // 仍会触发, 而它的守卫 `if (_resetAnimState && !_resetAnimState.finalized)`
@@ -599,6 +701,7 @@ function _finalizeResetAnim() {
 
   gameState.boardAnimEndTime = 0;
   _resetAnimState = null;
+  requestRender();
   if (typeof onComplete === 'function') onComplete();
 }
 
@@ -627,10 +730,8 @@ function disposeMeshMaterials(mesh: THREE.Mesh | { material: unknown }) {
     // 立刻失去材质; 它们的生命周期由 TileFactory 统一管理。
     if (!mat || TileFactory.isShared(mat)) continue;
     // 只 dispose 材质本身, 绝不 dispose 其 map:
-    // 所有 faceMat 的 map 都是 atlas 的 clone, 共享同一个 source。three.js 按
-    // source 引用计数, 若把 clone 全部 dispose 掉, 计数归零会删除 2304×1536
-    // (~14MB) 的 GPU 纹理, 下一局又要重新上传一次 —— 正好抵消掉共享 atlas 的意义,
-    // 表现为每局开始时的明显卡顿。atlas 的生命周期归 Tex 管。
+    // 牌面 map 是 Tex 持有的逐格独立贴图 (MOD-02/MO-04), 生命周期归 Tex 管;
+    // 这里只 dispose 材质本身, 不动纹理。
     if (typeof mat.dispose === 'function') mat.dispose();
   }
 }
@@ -641,7 +742,7 @@ function doResetBoard() {
     if (o.mesh) {
       sceneRefs.seatPivot!.remove(o.mesh);
       disposeMeshMaterials(o.mesh);
-      // geometry 共享于 TileFactory.geo, 不在此 dispose (TileFactory 自身管理生命周期)
+      // geometry 共享于 TileFactory.renderGeo/backGeo, 不在此 dispose (TileFactory 管理生命周期)
     }
     if (o.body) world.removeBody(o.body);
   };
@@ -693,12 +794,15 @@ function doResetBoard() {
   gameState.gameEnded = false;
   hideWinOverlay(); // 取消 4s 自动关闭定时器, 否则"再来一局"会弹到新一局中间
   hideClaimBar();
+  requestRender();
 }
 
 export {
   createStandTile,
   createStandTileBack,
   relayoutOpp,
+  syncDiscardLayouts,
+  syncMeldLayouts,
   ensureArrow,
   setEmissive,
   highlightLastDiscard,

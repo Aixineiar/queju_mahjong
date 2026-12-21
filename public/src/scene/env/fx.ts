@@ -224,12 +224,16 @@ export function updateFx(t: number): void {
 let _composer: EffectComposer | null = null;
 let _gradePass: ShaderPass | null = null;
 /**
- * 后期管线的像素比上限。EffectComposer 需要 2 张全屏 RT + 3 个 pass,
- * 4K/DPR2 下显存与带宽是直出的数倍; 压到 1.5 后在中高端屏上肉眼几乎无差,
- * 但帧时间明显下降。renderer 自身仍按 min(devicePixelRatio,2) 直出。
+ * 后期管线的像素比上限 (MOD-03/MO-03 修复)。EffectComposer 需要 2 张全屏 RT + 3 个 pass,
+ * 旧值 1.5 让 DPR2/1400×900 的内部 RT 变成 2100×1350 (HDR HalfFloat + 4×MSAA)。
+ * 现在内部渲染像素比封顶 1.0: 画布仍按 renderer 的 min(devicePixelRatio,2) 输出高分辨率,
+ * 但 HDR 中间缓冲最多是 CSS 像素尺寸 (DPR2/1400×900 → 1400×900, 像素 −56%)。
+ * 配合 DPR≥1.5 时 MSAA 4×→2×, DPR2 下 RT 采样色/深度占用约为旧值的 2/9 (≤50%)。
  */
-const MAX_PIPELINE_PIXEL_RATIO = 1.5;
+const MAX_PIPELINE_PIXEL_RATIO = 1.0;
 let _pipelinePixelRatio = 1;
+/** 当前 HDR RT 的 MSAA 采样数 (0 表示未启用/不支持) */
+let _pipelineSamples = 0;
 /** 是否真的启用了后期 (移动端 / 构造失败 / 运行期异常回滚 都为 false) */
 let _pipelineOn = false;
 /** 重入保护: composer 内部的 RenderPass 也会调 renderer.render, 必须直出 */
@@ -308,11 +312,16 @@ export function setupRenderPipeline(renderer: THREE.WebGLRenderer, scene: THREE.
     // 与深色桌沿、枨条的交界处最明显)。这里显式给 composer 一个 4x MSAA 的 HDR 目标,
     // 采样数跟随设备上限; WebGL1 上 maxSamples 为 0, 自动退化为原来的行为。
     const maxSamples = (renderer.capabilities as { maxSamples?: number }).maxSamples ?? 4;
+    // MSAA 随 DPR 自适应: 高 DPR 画布本身的超采样已足够抗锯齿, 4×→2× 省一半 MSAA 缓冲;
+    // DPR1 维持 4×, 不改变既有桌面观感。
+    const rendererRatio = renderer.getPixelRatio();
+    const samples = Math.min(rendererRatio >= 1.5 ? 2 : 4, maxSamples);
+    _pipelineSamples = samples;
     const hdrTarget = new THREE.WebGLRenderTarget(size.x, size.y, {
       type: THREE.HalfFloatType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
-      samples: Math.min(4, maxSamples),
+      samples,
     });
     _composer = new EffectComposer(renderer, hdrTarget);
     _composer.setSize(size.x, size.y);
@@ -378,7 +387,41 @@ export function renderPipelinePixelRatio(): number {
   return _pipelineOn ? _pipelinePixelRatio : 0;
 }
 
+/**
+ * PERF-06: 后期管线当前绑定的 HDR 渲染目标 (供 warmupScene 在相同色彩空间/色调映射口径下预编译)。
+ * RenderPass 总是把场景画进非空 render target → 程序变体为 LinearSRGB + NoToneMapping；
+ * 若在默认帧缓冲 (null target) 下调用 renderer.compileAsync，会误编译成 sRGB + ACES 变体，
+ * 导致首个 composer render 全部重新链接并同步阻塞数秒。仅返回真实目标，不创建新 GL 资源。
+ */
+export function renderPipelineCompileTarget(): THREE.WebGLRenderTarget | null {
+  return _pipelineOn && _composer ? _composer.renderTarget1 : null;
+}
+
 /** 后期是否启用 (移动端恒为 false; 供 perf / 调试面板查询) */
 export function renderPipelineEnabled(): boolean {
   return _pipelineOn;
+}
+
+/**
+ * 只读指标 (MOD-03 验收/探针用): 后期管线实际像素比、内部 RT 尺寸与 MSAA 采样数。
+ * 未启用 (移动端/构造失败/已回滚) 时返回 null。
+ */
+export function renderPipelineInfo(): {
+  enabled: boolean;
+  pixelRatio: number;
+  samples: number;
+  rtWidth: number;
+  rtHeight: number;
+  passes: number;
+} | null {
+  if (!_pipelineOn || !_composer) return null;
+  const rt = _composer.readBuffer;
+  return {
+    enabled: true,
+    pixelRatio: _pipelinePixelRatio,
+    samples: _pipelineSamples,
+    rtWidth: rt ? rt.width : 0,
+    rtHeight: rt ? rt.height : 0,
+    passes: _composer.passes.length,
+  };
 }

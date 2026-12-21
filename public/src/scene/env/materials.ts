@@ -15,8 +15,9 @@
 // 贴图本体由 Tex 内部缓存, 这里只用 texVariant 克隆出独立 repeat 的实例,
 // 克隆共享底层 image, 不额外占显存。
 //
-// 注意: 移动端 (IS_MOBILE) 自动关闭法线/粗糙度贴图并降低贴图分辨率,
-// 保证低端 GPU 不掉帧。降级只影响"细节", 不影响颜色与光照结构。
+// 注意 (MOD-04/MO-15 口径修正): 移动端 (IS_MOBILE) 仅关闭法线/粗糙度贴图 (DETAIL=false),
+// 色彩贴图仍按桌面分辨率生成 (贴图分辨率降级尚未实现, 见 MO-14); 降级只影响细节,
+// 不影响颜色与光照结构。
 // ------------------------------------------------------------
 import * as THREE from 'three';
 import { Tex } from '../../tex.ts';
@@ -229,8 +230,6 @@ export interface SceneMaterials {
   celadon: THREE.MeshPhysicalMaterial;
   /** 白瓷 (花瓶/盏托) */
   porcelain: THREE.MeshPhysicalMaterial;
-  /** 玻璃 (骰盘盖) */
-  glass: THREE.MeshPhysicalMaterial;
   /** 黑漆 (屏风/托盘) */
   lacquer: THREE.MeshPhysicalMaterial;
 
@@ -247,8 +246,6 @@ export interface SceneMaterials {
   bark: THREE.MeshStandardMaterial;
   /** 盆土 */
   soil: THREE.MeshStandardMaterial;
-  /** 假体积光柱 (加色混合) */
-  lightShaft: THREE.MeshBasicMaterial;
 }
 
 let _m: SceneMaterials | null = null;
@@ -353,8 +350,7 @@ export function materials(): SceneMaterials {
     })
   );
 
-  // 墙裙池板: **不做浅色板心** —— 枨条之间直接露出墙面 (同一种棕色)。
-  // 用户明确要求去掉这些白色块: 它们在一片深棕木作里是整面墙最亮的地方。
+  // 墙裙不做浅色板心 (起鼓池板已移除): 枨条之间直接露出墙面 (同一种棕色)。
 
   // ---- 墙面 ----
   const plaster = reg(
@@ -463,7 +459,7 @@ export function materials(): SceneMaterials {
   const bronze = reg(metal('#8d6b3f', 0.52, { roughMap: DETAIL ? Tex.makeMetalRough() : null }));
   bronze.emissive = new THREE.Color('#0d0903');
 
-  // ---- 陶瓷/玻璃 ----
+  // ---- 陶瓷/漆器 (玻璃骰盘盖与假体积光柱死材质已移除, 见 MOD-06/MO-15) ----
   const celadon = reg(
     new THREE.MeshPhysicalMaterial({
       map: Tex.makeCeladon(),
@@ -486,24 +482,6 @@ export function materials(): SceneMaterials {
       clearcoat: 0.9,
       clearcoatRoughness: 0.12,
       envMapIntensity: 1.35,
-    })
-  );
-  // 玻璃 (骰盘盖): 极低不透明度 + 无 clearcoat。
-  // 踩过的坑: clearcoat=1 且 side=DoubleSide 时, 玻璃上下两个面各自叠加一层
-  // 强反射, 在桌面主光的正下方会把整个骰盘糊成一块发白的"毛玻璃板",
-  // 骰子完全看不见。改成单面 + 微弱 clearcoat + 低 opacity 后才是"隔着玻璃看骰子"。
-  const glass = reg(
-    new THREE.MeshPhysicalMaterial({
-      color: '#cfe6e4',
-      transparent: true,
-      opacity: 0.1,
-      roughness: 0.02,
-      metalness: 0,
-      clearcoat: 0.35,
-      clearcoatRoughness: 0.02,
-      envMapIntensity: 0.9,
-      side: THREE.FrontSide,
-      depthWrite: false,
     })
   );
   const lacquer = reg(
@@ -555,17 +533,6 @@ export function materials(): SceneMaterials {
   );
   const bark = reg(new THREE.MeshStandardMaterial({ color: '#4a3423', roughness: 0.95, metalness: 0 }));
   const soil = reg(new THREE.MeshStandardMaterial({ color: '#241a12', roughness: 1, metalness: 0 }));
-  const lightShaft = reg(
-    new THREE.MeshBasicMaterial({
-      map: Tex.makeLightShaft(),
-      transparent: true,
-      opacity: 0.5,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    })
-  );
-
   _m = {
     tableWood,
     furnitureWood,
@@ -586,7 +553,6 @@ export function materials(): SceneMaterials {
     bronze,
     celadon,
     porcelain,
-    glass,
     lacquer,
     lanternSkin,
     lanternFrame,
@@ -594,7 +560,6 @@ export function materials(): SceneMaterials {
     leafDark,
     bark,
     soil,
-    lightShaft,
   } satisfies SceneMaterials;
   return _m;
 }

@@ -9,7 +9,7 @@
 //   tex/ceramic.ts  青瓷 / 白瓷
 //   tex/metal.ts    金属粗糙度
 //   tex/art.ts      灰泥 / 宣纸 / 卷轴 / 水墨 / 屏风 / 灯笼 / 天幕 / 井口天花
-//   tex/misc.ts     光晕 / 假接触阴影 / 体积光柱 / 叶团
+//   tex/misc.ts     光晕 / 假接触阴影 / 叶团
 //
 // 兼容性: 调用方依旧 `import { Tex } from './tex.ts'` 并直接 `Tex.makeWood()`;
 // 拆分只移动实现, 不改任何签名。各域方法内部仍通过 `this` 互相调用 ——

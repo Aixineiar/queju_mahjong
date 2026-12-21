@@ -1,10 +1,13 @@
 // ============================================================
 // tile-factory.ts — 牌 mesh 工厂 (正面/牌背)
 // ============================================================
-// 使用 Texture Atlas, 34 种牌面共享 1 个 CanvasTexture。
+// MOD-02/MO-04: 34 种牌面各用 1 张 256×384 独立 CanvasTexture (mipmap + 各向异性 16);
+// 图集仍作为烘焙母版, 运行时按格切出, 不再共享无 mip 的整张图集。
 // 硬性建模约定 (不要改动):
 //   背面 (−Z) = 雀字图标 · 四个侧面 = 纯白 · 正面 (+Z) = 牌面图案
-// 对应 RoundedBoxGeometry 的 6 个 material group: +X, -X, +Y, -Y, +Z, -Z
+// 源 RoundedBoxGeometry 为 6 个 material group (+X,-X,+Y,-Y,+Z,-Z); 渲染用重排几何
+// (MO-02): renderGeo = 3 组 [4 侧面 / +Z 正面 / -Z 牌背], backGeo = 2 组 [4 侧面 / 两面背];
+// 原始 6 组 geo 保留给牌墙重排 (wall-ops) 与平面 UV 测量。
 // ------------------------------------------------------------
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -12,13 +15,14 @@ import { Tex } from './tex.ts';
 import { CFG, IS_MOBILE } from './constants.ts';
 
 interface TileFactoryState {
+  /** 原始 6 组 RoundedBoxGeometry: 牌墙面分重排与牌面平面 UV 测量的数据源 */
   geo: RoundedBoxGeometry | null;
+  /** 明牌渲染几何: 3 组 [4 侧面(sideMat) / +Z 正面(faceMat) / -Z 牌背(backMat)] → 每牌 3 calls */
+  renderGeo: THREE.BufferGeometry | null;
+  /** 暗牌渲染几何: 2 组 [4 侧面(sideMat) / ±Z 双面(backMat)], 与 renderGeo 共享顶点属性 → 每牌 2 calls */
+  backGeo: THREE.BufferGeometry | null;
   sideMat: THREE.MeshStandardMaterial | null;
   backMat: THREE.MeshStandardMaterial | null;
-  /** 6 材质数组, 与 createBack 一致: 4 侧面纯白 + 顶/底雀纹。
-   *  wall-ops.ts 6 分组合并 mesh 复用此数组, 保证牌墙 4 侧面也是纯白 。 */
-  backMats: THREE.Material[] | null;
-  _atlasMat: THREE.CanvasTexture | null;
   init(): void;
   create(type: string, value: number | string): THREE.Mesh;
   createBack(): THREE.Mesh;
@@ -50,6 +54,71 @@ let _faceFlatUV: { u0: number; v0: number } | null = null;
 // 采样边距: 留一点余量, 避免双线性插值越界采到相邻 atlas 单元格 (串色)。
 const UV_SAMPLE_MARGIN = 0.004;
 
+/**
+ * MO-02: 把源几何的 6 个面组按材质重排为 renderGeo(3 组)/backGeo(2 组)。
+ * 顶点数据与法线/UV 原样复制 (仅改变排列与分组), 因此光照/UV/包围体/射线拾取与
+ * 源几何完全等价; 手牌/弃牌每牌 6→3 calls, 对手暗牌/重整飞行牌 2 calls。
+ */
+function buildRenderGeometries(baseGeo: THREE.BufferGeometry): { renderGeo: THREE.BufferGeometry; backGeo: THREE.BufferGeometry } {
+  const pos = baseGeo.getAttribute('position') as THREE.BufferAttribute;
+  const nor = baseGeo.getAttribute('normal') as THREE.BufferAttribute;
+  const uv = baseGeo.getAttribute('uv') as THREE.BufferAttribute;
+  const pa = pos.array as Float32Array;
+  const na = nor.array as Float32Array;
+  const ua = uv.array as Float32Array;
+  const vpt = pos.count;
+  const side: { start: number; count: number }[] = [];
+  const face: { start: number; count: number }[] = [];
+  const back: { start: number; count: number }[] = [];
+  for (const g of baseGeo.groups) {
+    const item = { start: g.start, count: g.count };
+    const mi = g.materialIndex ?? 0;
+    if (mi === 4) face.push(item); // +Z 牌面
+    else if (mi === 5) back.push(item); // -Z 牌背
+    else side.push(item); // 0..3: +X/-X/+Y/-Y 侧面
+  }
+  const sum = (a: { count: number }[]) => a.reduce((s, g) => s + g.count, 0);
+  const sideCount = sum(side);
+  const faceCount = sum(face);
+  const backCount = sum(back);
+  if (sideCount + faceCount + backCount !== vpt || faceCount === 0 || backCount === 0) {
+    throw new Error(`TileFactory: 意外的 RoundedBoxGeometry 分组 (${sideCount}+${faceCount}+${backCount} != ${vpt})`);
+  }
+  // 目标顺序: 全部侧面 → +Z 正面 → -Z 牌背
+  const p = new Float32Array(vpt * 3);
+  const n = new Float32Array(vpt * 3);
+  const t = new Float32Array(vpt * 2);
+  let off = 0;
+  for (const g of [...side, ...face, ...back]) {
+    p.set(pa.subarray(g.start * 3, (g.start + g.count) * 3), off * 3);
+    n.set(na.subarray(g.start * 3, (g.start + g.count) * 3), off * 3);
+    t.set(ua.subarray(g.start * 2, (g.start + g.count) * 2), off * 2);
+    off += g.count;
+  }
+  baseGeo.computeBoundingSphere();
+  baseGeo.computeBoundingBox();
+  const renderGeo = new THREE.BufferGeometry();
+  renderGeo.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  renderGeo.setAttribute('normal', new THREE.BufferAttribute(n, 3));
+  renderGeo.setAttribute('uv', new THREE.BufferAttribute(t, 2));
+  renderGeo.boundingSphere = baseGeo.boundingSphere ? baseGeo.boundingSphere.clone() : null;
+  renderGeo.boundingBox = baseGeo.boundingBox ? baseGeo.boundingBox.clone() : null;
+  renderGeo.addGroup(0, sideCount, 0);
+  renderGeo.addGroup(sideCount, faceCount, 1);
+  renderGeo.addGroup(sideCount + faceCount, backCount, 2);
+  // 暗牌几何: 复用同一组 BufferAttribute (同一份 GPU 顶点缓冲), 只改分组:
+  // 组 0 = 侧面 (sideMat), 组 1 = +Z 与 -Z 两面 (backMat, 正反都显示雀纹牌背)
+  const backGeo = new THREE.BufferGeometry();
+  backGeo.setAttribute('position', renderGeo.getAttribute('position'));
+  backGeo.setAttribute('normal', renderGeo.getAttribute('normal'));
+  backGeo.setAttribute('uv', renderGeo.getAttribute('uv'));
+  backGeo.boundingSphere = renderGeo.boundingSphere ? renderGeo.boundingSphere.clone() : null;
+  backGeo.boundingBox = renderGeo.boundingBox ? renderGeo.boundingBox.clone() : null;
+  backGeo.addGroup(0, sideCount, 0);
+  backGeo.addGroup(sideCount, faceCount + backCount, 1);
+  return { renderGeo, backGeo };
+}
+
 function measureFaceFlatUV(geo: THREE.BufferGeometry): { u0: number; v0: number } {
   const pos = geo.getAttribute('position') as THREE.BufferAttribute;
   const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
@@ -75,12 +144,15 @@ function measureFaceFlatUV(geo: THREE.BufferGeometry): { u0: number; v0: number 
 
 const TileFactory: TileFactoryState = {
   geo: null,
+  renderGeo: null,
+  backGeo: null,
   sideMat: null,
   backMat: null,
-  backMats: null,
-  _atlasMat: null, // 共享的 atlas 纹理(所有 faceMat 复用)
   init() {
     this.geo = new RoundedBoxGeometry(CFG.tile.w, CFG.tile.h, CFG.tile.d, 4, CFG.tile.radius);
+    const { renderGeo, backGeo } = buildRenderGeometries(this.geo);
+    this.renderGeo = renderGeo;
+    this.backGeo = backGeo;
     // 牌四周(顶/底/左/右 4 个侧面)用纯白标准材质:
     // 不再生成 canvas 纹理(省 64×256 像素纹理上传 + GPU 内存),
     // 与现实麻将牌一致: 背面雀纹 / 四周纯白 / 正面牌面
@@ -94,24 +166,18 @@ const TileFactory: TileFactoryState = {
       roughness: FINISH.back.roughness,
       metalness: FINISH.back.metalness,
     });
-    // 6 材质数组 (4 侧面 sideMat + 顶/底 backMat), 与 createBack 一致。
-    // wall-ops.ts 的合并 mesh 复用此数组 — 牌墙 4 侧面也是纯白, 与手牌一致。
-    // 顺序遵循 RoundedBoxGeometry (BoxGeometry) 默认 6 group: +X, -X, +Y, -Y, +Z, -Z
-    this.backMats = [this.sideMat, this.sideMat, this.sideMat, this.sideMat, this.backMat, this.backMat];
-    // 预构建 atlas 纹理(懒加载, 首次 getAtlasTexture 时构建)
-    this._atlasMat = Tex.getAtlasTexture();
+    // MOD-02/MO-04: 牌面改为每格一张 256×384 独立贴图 (mip + 各向异性 16)。
+    // 这里只尽早启动图集图片加载, 不创建旧的整张 2304×1536 占位图集 (去双上传)。
+    Tex.prepareFaceAtlas();
     _faceFlatUV = null; // 几何体可能已变化, 强制重新测量
     _faceMatCache.clear();
   },
   create(type: string, value: number | string) {
-    const atlasTex = this._atlasMat;
-    if (!atlasTex) throw new Error('TileFactory.create called before init()');
-    if (!this.sideMat || !this.backMat || !this.geo) throw new Error('TileFactory.create called before init()');
+    if (!this.sideMat || !this.backMat || !this.geo || !this.renderGeo) throw new Error('TileFactory.create called before init()');
 
     const key = `${type}|${value}`;
     let faceMat = _faceMatCache.get(key);
     if (!faceMat) {
-      const uv = Tex.getFaceUV(type, value);
       if (!_faceFlatUV) _faceFlatUV = measureFaceFlatUV(this.geo as THREE.BufferGeometry);
       const { u0, v0 } = _faceFlatUV;
       // 把单元格内容重映射到平面区:
@@ -121,16 +187,13 @@ const TileFactory: TileFactoryState = {
       const rv = (1 - 2 * UV_SAMPLE_MARGIN) / (2 * v0);
       const ou = UV_SAMPLE_MARGIN - (0.5 - u0) * ru;
       const ov = UV_SAMPLE_MARGIN - (0.5 - v0) * rv;
-      // 用 CanvasTexture.clone() 共享底层图像, 但有独立 offset/repeat
-      // 注: 不设 needsUpdate=true, clone 共享 source, atlas 首次上传后无需重传
-      const faceTex = atlasTex.clone();
-      faceTex.offset.set(uv.offsetX + uv.repeatX * ou, uv.offsetY + uv.repeatY * ov);
-      faceTex.repeat.set(uv.repeatX * ru, uv.repeatY * rv);
-      faceTex.anisotropy = atlasTex.anisotropy;
-      faceTex.colorSpace = atlasTex.colorSpace;
-      // 必须一并关闭 mipmap, 否则会在 atlas 层面重建 mip 链 (见 tex.ts 注释)
-      faceTex.generateMipmaps = false;
-      faceTex.minFilter = atlasTex.minFilter;
+      // MOD-02/MO-04: 逐格独立 CanvasTexture (256×384, mipmap + anisotropy=16 生效)。
+      // 不再 clone 无 mip 的整张 atlas: 单格纹理保证各向异性过滤真正下发 (three 仅在
+      // mipmap 过滤下设置 TEXTURE_MAX_ANISOTROPY_EXT), 且拒绝跨格/深层 mip 渗色。
+      const faceTex = Tex.getFaceTexture(type, value);
+      // 平面区映射: 平面区 face_uv ∈ [0.5-u0, 0.5+u0] → 单格贴图 [margin, 1-margin]
+      faceTex.offset.set(ou, ov);
+      faceTex.repeat.set(ru, rv);
       faceMat = new THREE.MeshPhysicalMaterial({
         map: faceTex,
         roughness: FINISH.face.roughness,
@@ -143,8 +206,9 @@ const TileFactory: TileFactoryState = {
       _faceMatCache.set(key, faceMat);
     }
 
-    const mats = [this.sideMat, this.sideMat, this.sideMat, this.sideMat, faceMat, this.backMat];
-    const mesh = new THREE.Mesh(this.geo, mats);
+    // MO-02: 3 组重排几何 [侧面, 正面, 牌背] → 每牌 3 calls (原 6)
+    const mats = [this.sideMat, faceMat, this.backMat];
+    const mesh = new THREE.Mesh(this.renderGeo, mats);
     // 牌面/牌背都要投影并接收阴影 (移动端关闭, 与 init.ts 的 shadowMap.enabled 一致)
     mesh.castShadow = !IS_MOBILE;
     mesh.receiveShadow = !IS_MOBILE;
@@ -152,9 +216,10 @@ const TileFactory: TileFactoryState = {
     return mesh;
   },
   createBack() {
-    if (!this.sideMat || !this.backMat || !this.geo) throw new Error('TileFactory.createBack called before init()');
-    const mats = [this.sideMat, this.sideMat, this.sideMat, this.sideMat, this.backMat, this.backMat];
-    const mesh = new THREE.Mesh(this.geo, mats);
+    if (!this.sideMat || !this.backMat || !this.geo || !this.backGeo) throw new Error('TileFactory.createBack called before init()');
+    // MO-02: 2 组重排几何 [侧面, 双面雀纹牌背] → 每牌 2 calls (原 6)
+    const mats = [this.sideMat, this.backMat];
+    const mesh = new THREE.Mesh(this.backGeo, mats);
     mesh.castShadow = !IS_MOBILE;
     mesh.receiveShadow = !IS_MOBILE;
     return mesh;
@@ -174,6 +239,15 @@ const TileFactory: TileFactoryState = {
       this.geo.dispose();
       this.geo = null;
     }
+    // 重排渲染几何: backGeo 与 renderGeo 共享 BufferAttribute, three 的 remove 对已释放缓冲为空操作
+    if (this.renderGeo) {
+      this.renderGeo.dispose();
+      this.renderGeo = null;
+    }
+    if (this.backGeo) {
+      this.backGeo.dispose();
+      this.backGeo = null;
+    }
     if (this.sideMat) {
       if (this.sideMat.map) this.sideMat.map.dispose();
       this.sideMat.dispose();
@@ -184,14 +258,9 @@ const TileFactory: TileFactoryState = {
       this.backMat.dispose();
       this.backMat = null;
     }
-    // 牌面缓存材质: 释放材质本身; 其 map 是 atlas 的 clone, 共享 source,
-    // 只 dispose 材质不 dispose 纹理 (纹理生命周期由 Tex 统一管理)
+    // 牌面缓存材质: 只 release 材质本身; 逐格独立贴图的生命周期由 Tex 统一管理
     for (const m of _faceMatCache.values()) m.dispose();
     _faceMatCache.clear();
-    // backMats 是 sideMat/backMat 的引用数组, 不需独立 dispose
-    this.backMats = null;
-    // _atlasMat 不在此 dispose(它是 Tex 持有的), 由 Tex.dispose() 统一释放
-    this._atlasMat = null;
     _faceFlatUV = null;
     // 同时释放 Tex 缓存(含 atlas 纹理)
     Tex.dispose();
@@ -209,4 +278,4 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export { TileFactory };
+export { TileFactory, buildRenderGeometries };
