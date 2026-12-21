@@ -42,11 +42,15 @@ server {
     # HSTS 头部 (与 server/static.ts 的 HSTS_HEADER 配套)
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
 
-    # 静态资源缓存 (Three.js chunk 1.4MB 全靠浏览器缓存)
+    # 静态资源: 缓存/校验/压缩头统一由后端 server/static.ts 下发
+    # - dist/assets/* (Vite 内容哈希) → Cache-Control: public, max-age=31536000, immutable
+    # - HTML / 未带哈希资源 → no-cache + ETag/Last-Modified (可 304)
+    # - 文本资源按 Accept-Encoding 协商 br/gzip + Vary: Accept-Encoding
+    # 这里只反代并按需补 Host, 不再 expires/add_header 覆写 Cache-Control (避免重复/冲突头)。
     location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|webp|woff|woff2)$ {
         proxy_pass http://queju_backend;
-        expires 30d;
-        add_header Cache-Control "public, immutable";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 
     # 健康检查 + metrics + API

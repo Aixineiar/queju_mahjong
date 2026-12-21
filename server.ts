@@ -27,6 +27,7 @@ import {
   GameCore,
   buildDeck,
   playerOrderOf,
+  selfOptionsTimeFields,
   type GameHost,
   type GameProtocol,
   type GameRules,
@@ -143,11 +144,28 @@ function assembleRoom(code: string): Room {
     },
     offerClaim: (seat, tile, fromSeat, options, deadline) => {
       const seatObj = room.seats[seat];
-      if (seatObj) room.send(seatObj.ws, { type: MSG.CLAIM_OFFER, tile, fromSeat, options, deadline });
+      if (seatObj)
+        room.send(seatObj.ws, {
+          type: MSG.CLAIM_OFFER,
+          tile,
+          fromSeat,
+          options,
+          deadline,
+          // 权威剩余毫秒 (发送时刻): 客户端用收到消息时的本地单调时钟 + remainingMs 计时,
+          // 不再用客户端墙钟减服务端绝对 deadline (UI-01 时钟偏移)。
+          remainingMs: Math.max(0, deadline - Date.now()),
+        });
     },
     offerSelfOptions: (seat, opts, deadline) => {
       const seatObj = room.seats[seat];
-      if (seatObj) room.send(seatObj.ws, { type: MSG.SELF_OPTIONS, ...opts, deadline: deadline ?? 0 });
+      if (seatObj) {
+        room.send(seatObj.ws, {
+          type: MSG.SELF_OPTIONS,
+          ...opts,
+          // NEW-002: dl<=0 (无 turnTimeout 的假设配置) 时省略 remainingMs, 只留 deadline:0
+          ...selfOptionsTimeFields(deadline),
+        });
+      }
     },
 
     // --- 定时器 ---

@@ -53,6 +53,19 @@ export interface ProtocolTile {
   value: number | string;
 }
 
+/** 非牌主看到的暗牌占位: 只有背面标记, 不携带可反推牌面的 id/type/value */
+export interface BackTile {
+  isBack: true;
+}
+
+/** 时间字段 (剩余毫秒): CLAIM_OFFER / SELF_OPTIONS / TURN_CHANGE / PHASE(play) / RECONNECT_STATE */
+export interface RemainingTimeFields {
+  /** 发送时刻权威剩余毫秒; 旧 deadline 绝对时间戳仍保留 */
+  remainingMs?: number;
+  turnRemainingMs?: number | null;
+  selfOptionsRemainingMs?: number | null;
+}
+
 /** 通用消息信封 */
 export interface Message {
   type: MsgType;

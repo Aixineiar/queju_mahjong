@@ -39,22 +39,24 @@ export const MSG = {
   // S -> C
   WELCOME: 'welcome', // { yourSeat, roomSeats }
   ROOM_STATE: 'roomState', // { seats:[{seat,name,ready}x4] }
-  PHASE: 'phase', // { phase, ...payload }
+  PHASE: 'phase', // { phase, ...payload }  phase=play 时附 remainingMs (当前出牌 action timer 剩余毫秒)
   DICE_TURN: 'diceTurn', // { seat }    轮到谁投
   DICE_RESULT: 'diceResult', // { seat, values:[a,b], sum } 动画结束后才发
-  DEAL: 'deal', // { tile:{id,type,value}, toSeat, handIdx, faceUp }
+  DEAL: 'deal', // { tile: 牌主 {id,type,value} | 非牌主 {isBack:true} (不得带 id), toSeat, handIdx, faceUp, jump }
   DEAL_END: 'dealEnd', // {}          发牌结束
-  TURN_CHANGE: 'turnChange', // { seat, lastDiscardBy, draw }  轮到谁出; draw=该家是否需摸牌
+  TURN_CHANGE: 'turnChange', // { seat, lastDiscardBy, draw, wallRemaining, remainingMs }  轮到谁出; remainingMs=当前出牌超时剩余
   DISCARD_BC: 'discardBc', // { tileId, bySeat, idx, faceUp, auto, tile }  出牌; idx=落点格序号
-  DRAW_BC: 'drawBc', // { bySeat, handIdx, tile?, fromBack }  摸牌;fromBack=杠后从牌墙尾摸
-  CLAIM_OFFER: 'claimOffer', // { tile, fromSeat, options:['pong'|'kong'|'win'], deadline }
-  SELF_OPTIONS: 'selfOptions', // { canWin, ckong:[{type,value}], addKong:[{type,value}], tenpaiHints }  自摸后可操作 + 听牌提示
+  DRAW_BC: 'drawBc', // { bySeat, handIdx, tile: 牌主 {id,type,value} | 非牌主 {isBack:true}, fromBack }  摸牌
+  CLAIM_OFFER: 'claimOffer', // { tile, fromSeat, options:['pong'|'kong'|'win'], deadline, remainingMs }  remainingMs=发送时剩余毫秒
+  SELF_OPTIONS: 'selfOptions', // { canWin, ckong:[{type,value}], addKong:[{type,value}], tenpaiHints, deadline, remainingMs }
   MELD_BC: 'meldBc', // { seat, kind:'pong'|'kong'|'ckong', tiles:[{id,type,value}], fromSeat, meldIdx, upgrade }
   WIN_BC: 'winBc', // { seat, tile, fromSeat, selfDraw, hands:[[..]x4], melds:[[..]x4] }
   ERROR: 'error', // { msg }
   SEAT_FULL: 'seatFull', // { seat }    选座失败(已被占)
   PLAYER_LEFT: 'playerLeft', // { seat, name }
-  // { phase, dealer, currentTurn, diceResults, handCounts, yourHand, melds, lastDiscard }
+  // { phase, dealer, currentTurn, diceResults, handCounts, yourHand, melds, lastDiscard,
+  //   claimOffer:{..., deadline, remainingMs}|null, turnRemainingMs, selfOptionsRemainingMs }
+  // turnRemainingMs / selfOptionsRemainingMs: 仅轮到该座且回合已就绪时为数, 否则 null
   RECONNECT_STATE: 'reconnectState',
   RESTART_PROGRESS: 'restartProgress',
   // 补全: 之前被引用但未定义的 3 个广播常量, 导致客户端 switch 无对应 case 静默 fall through

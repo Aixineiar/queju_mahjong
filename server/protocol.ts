@@ -124,7 +124,9 @@ export function createProtocol(room: Room, autoTimers: AutoTimers): Protocol {
       const bySeat = ws.mySeat;
       if (bySeat == null || bySeat < 0) return;
       // 校验 + 取牌 (lib/claim-flow 统一实现, 与单机引擎同一份守卫)
-      const outcome = takeDiscardTile(c.hands[bySeat], m.tileId, c.currentTurn, bySeat, !!c.claim);
+      // turnReady: advanceTurn 的延时摸牌窗口内 currentTurn 已指向下一家但尚未摸牌,
+      // 必须拒绝提前 DISCARD (RULE-03)。
+      const outcome = takeDiscardTile(c.hands[bySeat], m.tileId, c.currentTurn, bySeat, !!c.claim, c.turnReady);
       if (!outcome.ok || !outcome.tile) {
         // code: 机器可读错误码, 客户端按它做失步恢复/弹窗分级 (reason 仅展示)
         room.send(ws, { type: MSG.ERROR, msg: outcome.reason ?? '出牌被拒绝', code: outcome.code });
@@ -149,6 +151,7 @@ export function createProtocol(room: Room, autoTimers: AutoTimers): Protocol {
           claimOfferActions: (c.claim && c.claim.offers[seat]) || [],
           isMyTurn: seat === c.currentTurn,
           mustDiscardOnly: !!c.mustDiscardOnly,
+          turnReady: c.turnReady,
           claimWindowOpen: !!c.claim,
         },
         m as { action?: unknown; value?: unknown }
