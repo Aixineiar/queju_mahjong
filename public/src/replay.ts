@@ -79,6 +79,14 @@ function recordUrl(id: string): string {
   return `${location.origin}${location.pathname}#record=${encodeURIComponent(id)}`;
 }
 
+/** U-09: 战报 id 形如 day/file.json, 分段 encodeURIComponent 后再拼进 fetch 路径, 保留 '/'。 */
+function recordApiUrl(id: string): string {
+  const segments = String(id)
+    .split('/')
+    .map((seg) => encodeURIComponent(seg));
+  return `/api/records/${segments.join('/')}`;
+}
+
 /** 复制到剪贴板: 优先 Clipboard API, 非安全上下文 (局域网 http) 回退 execCommand */
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -120,7 +128,7 @@ async function shareRecord(id: string): Promise<void> {
 
 /** 下载该战报的原始 JSON (内容与 /api/records/<id>.json 完全一致) */
 function downloadRecord(id: string): void {
-  fetch('/api/records/' + id)
+  fetch(recordApiUrl(id))
     .then((r) => {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.text();
@@ -184,7 +192,7 @@ function renderList(records: RecordMeta[]): void {
     if (r.reason === 'draw') {
       rowLink.textContent = T.winDraw;
       tr.appendChild(el('td', null, timeText));
-      tr.appendChild(el('td', null, r.room || 'default'));
+      tr.appendChild(el('td', null, r.room || T.replayRoomFallback));
       const resTd = el('td');
       resTd.appendChild(rowLink);
       tr.appendChild(resTd);
@@ -193,7 +201,7 @@ function renderList(records: RecordMeta[]): void {
       const winner = typeof r.winner === 'number' && r.winner >= 0 ? seatLabel(r.winner) : '—';
       rowLink.textContent = fmtFill(T.replayWinBadgeFmt, { seat: winner });
       tr.appendChild(el('td', null, timeText));
-      tr.appendChild(el('td', null, r.room || 'default'));
+      tr.appendChild(el('td', null, r.room || T.replayRoomFallback));
       const resTd = el('td');
       resTd.appendChild(rowLink);
       tr.appendChild(resTd);
@@ -352,7 +360,7 @@ function loadList(): void {
 function openDetail(id: string): void {
   // 深链: 分享出去的链接直接打开同一条战报
   history.replaceState(null, '', recordUrl(id));
-  fetch('/api/records/' + id)
+  fetch(recordApiUrl(id))
     .then((r) => {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
@@ -362,6 +370,16 @@ function openDetail(id: string): void {
       showError(fmtFill(T.replayDetailFailFmt, { err: e.message }));
     });
 }
+
+// U-09: 按当前 hash 路由 — 浏览器前进/后退、列表↔详情切换后重新 openDetail/loadList,
+// 不再需要刷新页面才回到列表。
+function routeByHash(): void {
+  const id = recordIdFromHash();
+  if (id) openDetail(id);
+  else loadList();
+}
+window.addEventListener('hashchange', routeByHash);
+window.addEventListener('popstate', routeByHash);
 
 // 首屏: 有 #record= 深链则直接打开详情, 否则列出全部战报
 const deepLink = recordIdFromHash();

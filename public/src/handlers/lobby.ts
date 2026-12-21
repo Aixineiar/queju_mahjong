@@ -9,6 +9,7 @@ import { networkRefs } from '../state/network-refs.ts';
 import { T, fmtFill, dirLabel } from '../i18n/index.ts';
 import type { ServerMsg } from './index.ts';
 import { toast, showError, handleServerError, renderPlayers, hideLoader, pushLog } from '../ui.ts';
+import { asArray, asSeat } from '../net-guard.ts';
 
 interface RoomSeat {
   name?: string | null;
@@ -24,23 +25,30 @@ function syncSeat(i: number, s: RoomSeat | undefined | null) {
 }
 
 function onWelcome(m: ServerMsg): void {
-  if (networkRefs.ui.seatText) networkRefs.ui.seatText.textContent = dirLabel(m.yourSeat);
+  const yourSeat = asSeat(m.yourSeat);
+  if (yourSeat !== undefined && networkRefs.ui.seatText) {
+    networkRefs.ui.seatText.textContent = dirLabel(yourSeat);
+  }
+  // U-03: 房间席位数组缺失/非数组时按空席兜底, 不取索引抛 TypeError
+  const roomSeats = asArray<RoomSeat>(m.roomSeats);
   for (let i = 0; i < 4; i++) {
-    syncSeat(i, m.roomSeats[i]);
+    syncSeat(i, roomSeats[i]);
   }
   if (networkRefs.ui.playersBox) networkRefs.ui.playersBox.classList.add('on');
   renderPlayers();
   hideLoader();
-  toast(fmtFill(T.toastSeatAtFmt, { dir: dirLabel(m.yourSeat) }), 2000);
-  pushLog(fmtFill(T.toastSeatAtFmt, { dir: dirLabel(m.yourSeat) }), 'acc');
+  toast(fmtFill(T.toastSeatAtFmt, { dir: dirLabel(yourSeat ?? -1) }), 2000);
+  pushLog(fmtFill(T.toastSeatAtFmt, { dir: dirLabel(yourSeat ?? -1) }), 'acc');
 }
 
 function onRoomState(m: ServerMsg): void {
+  // U-03: seats 必须是数组; 非法载荷跳过渲染, 不调用 .every/.索引
+  const seats = asArray<RoomSeat>(m.seats);
   for (let i = 0; i < 4; i++) {
-    syncSeat(i, m.seats[i]);
+    syncSeat(i, seats[i]);
   }
   renderPlayers();
-  if (m.seats.every((s: RoomSeat) => s && s.name && !s.disconnected)) {
+  if (seats.every((s: RoomSeat) => s && s.name && !s.disconnected)) {
     if (networkRefs.ui.loaderText) networkRefs.ui.loaderText.textContent = T.loaderReady;
   }
 }
@@ -56,21 +64,27 @@ function onError(m: ServerMsg): void {
 }
 
 function onPlayerLeft(m: ServerMsg): void {
-  gameState.playerInfo[m.seat].name = '';
+  const seat = asSeat(m.seat);
+  if (seat === undefined) return; // U-03: 座位索引非法, 不越界写 playerInfo
+  gameState.playerInfo[seat].name = '';
   renderPlayers();
   toast(fmtFill(T.toastPlayerLeftFmt, { name: m.name || T.defaultPlayerName }), 2000);
   pushLog(fmtFill(T.toastPlayerLeftFmt, { name: m.name || T.defaultPlayerName }), 'sys');
 }
 
 function onPlayerDisconnected(m: ServerMsg): void {
-  gameState.playerInfo[m.seat].disconnected = true;
+  const seat = asSeat(m.seat);
+  if (seat === undefined) return;
+  gameState.playerInfo[seat].disconnected = true;
   renderPlayers();
   toast(fmtFill(T.toastPlayerDisconnectedFmt, { name: m.name || T.defaultPlayerName }), 3000);
   pushLog(fmtFill(T.toastPlayerDisconnectedFmt, { name: m.name || T.defaultPlayerName }), 'neg');
 }
 
 function onPlayerReconnected(m: ServerMsg): void {
-  gameState.playerInfo[m.seat].disconnected = false;
+  const seat = asSeat(m.seat);
+  if (seat === undefined) return;
+  gameState.playerInfo[seat].disconnected = false;
   renderPlayers();
   toast(fmtFill(T.toastPlayerReconnectedFmt, { name: m.name || T.defaultPlayerName }), 2000);
   pushLog(fmtFill(T.toastPlayerReconnectedFmt, { name: m.name || T.defaultPlayerName }), 'pos');

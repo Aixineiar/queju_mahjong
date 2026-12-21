@@ -166,18 +166,18 @@
       <div class="test-group" id="testDealGroup" hidden>
         <button class="btn ghost small" id="testDealBtn" data-i18n="btnTestDeal" data-i18n-title="tipTestDeal">测试发牌</button>
         <select id="testScenarioSelect" aria-label="测试发牌场景" data-i18n-aria="ariaTestScenario">
-          <option value="default">默认 (各家成套)</option>
-          <option value="manual-pong">manual-pong (庄家碰)</option>
-          <option value="manual-kong">manual-kong (庄家明杠)</option>
-          <option value="manual-ckong">manual-ckong (庄家暗杠)</option>
-          <option value="manual-self-win">manual-self-win (庄家自摸胡)</option>
-          <option value="manual-point-win">manual-point-win (下家点炮庄家胡)</option>
-          <option value="pong">pong (原碰场景)</option>
-          <option value="kong">kong (原明杠场景)</option>
-          <option value="addkong">addkong (原续杠场景)</option>
-          <option value="ckong-win">ckong-win (暗杠后胡)</option>
-          <option value="self-win">self-win (原自摸场景)</option>
-          <option value="seven-pairs">seven-pairs (七对)</option>
+          <option value="default" data-i18n="scnDefault">默认（各家成套）</option>
+          <option value="manual-pong" data-i18n="scnManualPong">manual-pong（庄家碰）</option>
+          <option value="manual-kong" data-i18n="scnManualKong">manual-kong（庄家明杠）</option>
+          <option value="manual-ckong" data-i18n="scnManualCkong">manual-ckong（庄家暗杠）</option>
+          <option value="manual-self-win" data-i18n="scnManualSelfWin">manual-self-win（庄家自摸胡）</option>
+          <option value="manual-point-win" data-i18n="scnManualPointWin">manual-point-win（下家点炮庄家胡）</option>
+          <option value="pong" data-i18n="scnPong">pong（原碰场景）</option>
+          <option value="kong" data-i18n="scnKong">kong（原明杠场景）</option>
+          <option value="addkong" data-i18n="scnAddkong">addkong（原续杠场景）</option>
+          <option value="ckong-win" data-i18n="scnCkongWin">ckong-win（暗杠后胡）</option>
+          <option value="self-win" data-i18n="scnSelfWin">self-win（原自摸场景）</option>
+          <option value="seven-pairs" data-i18n="scnSevenPairs">seven-pairs（七对）</option>
         </select>
       </div>
       <div class="act-sub" id="dealSub" data-i18n="dealSubDealer">你是庄家, 请发牌</div>
@@ -192,7 +192,7 @@
 
     <!-- 出牌行: 倒计时 + 选中回显 + 打出 -->
     <div class="play-row" id="playRow">
-      <div class="countdown" id="countdownWrap" role="timer" aria-hidden="true">
+      <div class="countdown" id="countdownWrap" aria-hidden="true">
         <span id="countdownText"></span>
         <span class="cd-track"><span id="countdownBar"></span></span>
       </div>

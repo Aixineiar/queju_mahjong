@@ -23,12 +23,13 @@ import {
   currentSpeed,
   applySpeed,
   hideErrorOverlay,
+  showError,
   initHud,
 } from './ui.ts';
 import { on, EV } from './events.ts';
 import { frameBegin, section, frameEnd } from './perf.ts';
 import { drainScheduledTasks, offsetScheduledTasks, scheduledTaskCount } from './animation/scheduler.ts';
-import { updateFx, resizeRenderPipeline, renderPipelineInfo } from './scene/env/fx.ts';
+import { updateFx, renderPipelineInfo } from './scene/env/fx.ts';
 import { requestRender, consumeRenderRequest, decideRender } from './scene/render-clock.ts';
 import { LIGHTS } from './scene/env/layout.ts';
 import { setShadowDirty } from './scene/shadow.ts';
@@ -230,7 +231,18 @@ function _markInput(): void {
 }
 // 输入活跃窗只读时间戳 (capture+passive), 不拦截/不改变原生事件;
 // 监听 window 以覆盖手牌点击/拖拽、滚轮、键盘、整理/速度等 DOM 按钮与触屏手势。
-for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'keydown', 'keyup', 'touchstart', 'touchmove', 'touchend']) {
+for (const ev of [
+  'pointerdown',
+  'pointermove',
+  'pointerup',
+  'pointercancel',
+  'wheel',
+  'keydown',
+  'keyup',
+  'touchstart',
+  'touchmove',
+  'touchend',
+]) {
   window.addEventListener(ev, _markInput, { capture: true, passive: true });
 }
 
@@ -380,7 +392,12 @@ function tick() {
     shadowDirty ||
     controlsUpdating ||
     inputActive;
-  const reason = decideRender({ forced, active, sinceLastRenderMs: now - _lastRenderAt, intervalMs: IDLE_RENDER_INTERVAL_MS });
+  const reason = decideRender({
+    forced,
+    active,
+    sinceLastRenderMs: now - _lastRenderAt,
+    intervalMs: IDLE_RENDER_INTERVAL_MS,
+  });
   (window as any).__renderMode = reason;
   if (reason !== 'skip') {
     section('render');
@@ -405,6 +422,20 @@ function tick() {
 const _arrowWP = new THREE.Vector3();
 
 // ============ 启动 ============
+
+// U-11: 3D 初始化失败的可见兜底 — 不隐藏 loader (避免留白桌), 弹错误窗给重试入口 (刷新重跑 boot3d)。
+let _bootFailureShown = false;
+function showBootFailure(): void {
+  if (_bootFailureShown) return;
+  _bootFailureShown = true;
+  showError(T.bootFailTitle, T.bootFailMsg);
+  const btn = $('errorBtn');
+  if (btn) {
+    btn.textContent = T.bootRetryBtn;
+    btn.onclick = () => location.reload();
+  }
+}
+
 function main() {
   if (MY_SEAT < 0 || MY_SEAT > 3) {
     location.href = 'index.html';
@@ -474,6 +505,8 @@ function main() {
     // 预热完成后再启动主循环与网络，避免首帧在入局后才卡顿/等待。
     await warmupScene();
     (sceneRefs as any)._warmupDone = true;
+    // U-11: loader 隐藏与初始化成功挂钩; 失败分支不隐藏加载层, 由 showBootFailure 弹错误窗。
+    hideLoader();
 
     // 启动主循环
     requestAnimationFrame(tick);
@@ -510,19 +543,6 @@ function main() {
     } else {
       connect();
     }
-
-    setTimeout(hideLoader, 3000);
-
-    // resize
-    window.addEventListener('resize', () => {
-      sceneRefs.camera!.aspect = innerWidth / innerHeight;
-      sceneRefs.camera!.updateProjectionMatrix();
-      sceneRefs.renderer!.setSize(innerWidth, innerHeight);
-      // 后期管线若已启用, 需要同步 composer 与色调 shader 的分辨率
-      resizeRenderPipeline(innerWidth, innerHeight);
-      // 尺寸变化立即重绘 (空闲降帧窗口不应让画布短暂拉伸/清空)
-      requestRender();
-    });
   };
   // rAF 回调在首帧绘制前执行；回调里再排 setTimeout(0) 宏任务，确保至少一次绘制机会
   // 先呈现 loader/HUD，再进入重量级场景构建与着色器预热。
@@ -530,6 +550,7 @@ function main() {
     setTimeout(() => {
       void boot3d().catch((err) => {
         console.error('[boot] 3D 初始化失败:', err);
+        showBootFailure();
       });
     }, 0);
   });

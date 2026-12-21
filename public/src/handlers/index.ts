@@ -17,13 +17,14 @@ import * as diceDeal from './dice-deal.ts';
 import * as play from './play.ts';
 import * as win from './win.ts';
 import { applyReconnectState } from './reconnect.ts';
+import { send } from '../network.ts';
 
 // 服务器消息统一信封: type 字段是 string, 其他字段由各 handler 自行 narrow。
 // 各 handler 接收 ServerMsg, 内部访问字段时断言到具体类型 —
 // 协议层边界的合理折衷: 服务端消息字段是动态的, 编译期无法完全静态化
 export type ServerMsg = Record<string, any> & { type: string; seq?: number };
 
-function handleServer(m: ServerMsg): void {
+function dispatch(m: ServerMsg): void {
   switch (m.type) {
     // === 大厅/玩家状态 ===
     case MSG.WELCOME:
@@ -103,6 +104,21 @@ function handleServer(m: ServerMsg): void {
       // 记录未知消息类型, 防止协议变更时静默 fall through
       console.warn('[handlers] 未知消息类型:', m.type, m);
       break;
+  }
+}
+
+function handleServer(m: ServerMsg): void {
+  // U-05: 分发层统一 try/catch — 单个 handler 抛错不再中断本条派发与后续广播;
+  // 记录消息 type/seq 与错误, 并请求服务端重发权威状态 (SYNC → RECONNECT_STATE) 恢复失步。
+  try {
+    dispatch(m);
+  } catch (err) {
+    console.error('[handlers] 消息处理异常', { type: m?.type, seq: m?.seq, err });
+    try {
+      send({ type: MSG.SYNC });
+    } catch {
+      /* 网络不可用时不重复抛错 */
+    }
   }
 }
 

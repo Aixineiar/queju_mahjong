@@ -15,6 +15,7 @@ import { interactionState } from '../state/interaction-state.ts';
 import { networkRefs } from '../state/network-refs.ts';
 import { MSG, MY_SEAT, STAND_TILE_Y, CFG, EMISSIVE, handTrack, alongToWorld, tileLabel } from '../constants.ts';
 import { T, fmtFill, dirLabel, fanName } from '../i18n/index.ts';
+import { resolveRestartProgress } from '../net-guard.ts';
 import { renderWinReport } from '../feedback-ui.ts';
 import { createStandTile, setEmissive } from '../board.ts';
 import {
@@ -221,22 +222,22 @@ function showRestartFloat(): void {
 }
 
 function onRestartProgress(m: ServerMsg): void {
-  const readyCount = m.ready.length;
-  const total = m.total;
+  // U-04: ready 缺失/非数组按空席兜底, total 非有限数按 0; 不出现 undefined / NaN 比较
+  const progress = resolveRestartProgress(m, MY_SEAT);
   const info = networkRefs.ui.restartFloatInfo;
   if (info) {
-    info.textContent = `${T.restartProgressPrefix} ${readyCount}/${total}`;
+    info.textContent = `${T.restartProgressPrefix} ${progress.ready.length}/${progress.total}`;
   }
   // 如果自己也准备了, 禁用按钮
-  if (m.ready.includes(MY_SEAT)) {
+  if (progress.includesMine) {
     const btn = networkRefs.ui.restartFloatBtn ?? null;
     if (btn) {
       btn.disabled = true;
       btn.textContent = T.btnReady;
     }
   }
-  // 全员准备后隐藏浮动按钮
-  if (readyCount >= total) {
+  // 全员准备后隐藏浮动按钮 (total 为 0 时不编造进度, 不自动隐藏)
+  if (progress.total > 0 && progress.ready.length >= progress.total) {
     const restartFloat = networkRefs.ui.restartFloat;
     if (restartFloat) restartFloat.classList.remove('show');
   }

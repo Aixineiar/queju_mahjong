@@ -247,12 +247,17 @@ function syncTurnTimer() {
     stopTurnTimer();
     return;
   }
-  if (gameState.currentTurn !== _lastTurnSeat) {
+  // U-07: 回合计时锚点唯一由 syncTurnClock 按服务端 remainingMs 建立; 本函数只按当前座位重绘,
+  // 不再在座位变化时重置满回合时长覆盖锚点 (避免把对手剩余回合漂移成满 60s)。
+  // 尚无锚点 (旧协议未发剩余 / 已停表) 时不编造 60s, 保持隐藏。
+  if (_turnEndAtMono === 0) {
     stopTurnTimer();
-    _lastTurnSeat = gameState.currentTurn;
-    _turnEndAtMono = performance.now() + TURN_TIMEOUT_MS;
-    _turnTimer = setInterval(updateTurnTime, 500);
+    return;
   }
+  if (gameState.currentTurn !== _lastTurnSeat) {
+    _lastTurnSeat = gameState.currentTurn;
+  }
+  if (!_turnTimer) _turnTimer = setInterval(updateTurnTime, 500);
   updateTurnTime();
 }
 
@@ -667,6 +672,11 @@ function isClaimBarOpen(): boolean {
   return !!$('claimBar')?.classList.contains('show');
 }
 
+/** 限时认领条存活中 (非 hintOnly 提示条): 供选牌/弹卡监听器让键。 */
+function claimBarActive(): boolean {
+  return claimBarUrgent && isClaimBarOpen();
+}
+
 /** 限时操作条的 live 播报 (独立 assertive region; 只在出现/到点时更新, 不逐秒打断读屏) */
 function announceClaim(text: string): void {
   const live = $('claimLive');
@@ -894,6 +904,8 @@ function startTurnCountdown(remainingMs?: number | null) {
   const endAtMono = performance.now() + duration;
   let lastTickSec = -1;
   wrap.classList.add('show');
+  // U-13: 显示态才挂 role=timer; 隐藏态移出无障碍树 (见 stopTurnCountdown)
+  wrap.setAttribute('role', 'timer');
   wrap.setAttribute('aria-hidden', 'false');
   syncPlayRow();
   const update = () => {
@@ -923,6 +935,8 @@ function stopTurnCountdown() {
   if (wrap) {
     wrap.classList.remove('show', 'low');
     wrap.setAttribute('aria-hidden', 'true');
+    // U-13: 隐藏态移除 role, 避免与 aria-hidden=true 语义矛盾
+    wrap.removeAttribute('role');
   }
 }
 
@@ -1117,15 +1131,33 @@ function setRightTab(tab: 'status' | 'stats') {
   if (tp) {
     tp.classList.toggle('active', !isStats);
     tp.setAttribute('aria-selected', String(!isStats));
+    tp.tabIndex = !isStats ? 0 : -1; // U-12: roving tabindex, 仅当前 Tab 进 Tab 序
   }
   if (ts) {
     ts.classList.toggle('active', isStats);
     ts.setAttribute('aria-selected', String(isStats));
+    ts.tabIndex = isStats ? 0 : -1;
   }
   if (sp) sp.hidden = isStats;
   if (st) st.hidden = !isStats;
   if (isStats) startStatsTimer();
   else stopStatsTimer();
+}
+
+/**
+ * U-12: Tab 方向键 roving — 左右(上下)方向键在同级 Tab 间移动选择与焦点,
+ * 非当前 Tab 移出 Tab 序。dir = 1 向右/下, -1 向左/上。
+ */
+function roveTabGroup(buttons: HTMLElement[], current: HTMLElement, dir: 1 | -1): void {
+  if (buttons.length < 2) return;
+  const idx = buttons.indexOf(current);
+  const next = buttons[(idx + dir + buttons.length) % buttons.length];
+  for (const b of buttons) b.tabIndex = b === next ? 0 : -1;
+  try {
+    next.focus({ preventScroll: true });
+  } catch {
+    /* ignore */
+  }
 }
 
 type SheetSide = 'left' | 'right' | 'log';
@@ -1158,6 +1190,7 @@ function closeSheet(restoreFocus = true) {
   for (const b of document.querySelectorAll<HTMLElement>('#sheetTabs button')) {
     b.classList.remove('active');
     b.setAttribute('aria-selected', 'false');
+    b.tabIndex = -1;
   }
   syncSheetPanelState(null);
   if (wasOpen && restoreFocus) {
@@ -1196,6 +1229,7 @@ function openSheet(side: SheetSide, trigger?: HTMLElement | null) {
   if (btn) {
     btn.classList.add('active');
     btn.setAttribute('aria-selected', 'true');
+    btn.tabIndex = 0; // U-12: roving tabindex
   }
   // 打开时把焦点送进面板 (首个可聚焦控件; 无则聚焦面板容器本身)。
   const panel = $(SHEET_PANEL[side]);
@@ -1259,10 +1293,40 @@ export function initHud(): void {
   $('tabStats')?.addEventListener('click', () => setRightTab('stats'));
   setRightTab('status');
 
-  for (const b of document.querySelectorAll<HTMLElement>('#sheetTabs button')) {
+  // U-12: 场况/统计 Tab 方向键 roving (ArrowLeft/Right/Up/Down 移动选择与焦点)
+  const rightTabs = [$('tabStatus'), $('tabStats')].filter((b): b is HTMLElement => !!b);
+  for (const b of rightTabs) {
+    b.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      const dir =
+        e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+      if (!dir) return;
+      e.preventDefault();
+      roveTabGroup(rightTabs, b, dir);
+      const next = rightTabs[(rightTabs.indexOf(b) + dir + rightTabs.length) % rightTabs.length];
+      next.click();
+    });
+  }
+
+  const sheetButtons = Array.from(document.querySelectorAll<HTMLElement>('#sheetTabs button'));
+  for (const b of sheetButtons) {
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-selected', 'false');
+    b.tabIndex = -1;
     b.addEventListener('click', () => openSheet(b.dataset.sheet as SheetSide, b));
+  }
+  // U-12: 移动 sheet 三个 Tab 方向键 roving
+  for (const b of sheetButtons) {
+    b.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      const dir =
+        e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+      if (!dir) return;
+      e.preventDefault();
+      roveTabGroup(sheetButtons, b, dir);
+      const next = sheetButtons[(sheetButtons.indexOf(b) + dir + sheetButtons.length) % sheetButtons.length];
+      next.click();
+    });
   }
   const bd = $('sheetBackdrop');
   bd?.addEventListener('click', () => closeSheet(true));
@@ -1297,7 +1361,11 @@ export function initHud(): void {
   }
   document.addEventListener('click', () => closeAllPops());
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeAllPops();
+    // U-08: 已被认领条/选牌等更内层监听器 preventDefault 的 Esc 不重复响应;
+    // 限时认领条存活期间 Esc 归认领条处理, 不连带收起帮助/设置弹卡。
+    if (e.defaultPrevented || e.key !== 'Escape') return;
+    if (claimBarActive()) return;
+    closeAllPops();
   });
 
   // 键盘快捷键: H 帮助, M 静音 (不抢输入框/弹窗)
@@ -1305,7 +1373,7 @@ export function initHud(): void {
     if (e.defaultPrevented || e.repeat || isTypingTarget(e.target)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (document.querySelector('dialog[open]')) return;
-    if (claimBarUrgent && isClaimBarOpen()) return;
+    if (claimBarActive()) return;
     const k = e.key.toLowerCase();
     if (k === 'h') {
       togglePop('help');
@@ -1369,6 +1437,8 @@ export {
   CLAIM_LABEL,
   syncTurnClock,
   handleClaimShortcut,
+  isClaimBarOpen,
+  claimBarActive,
   hideLoader,
   startTurnCountdown,
   stopTurnCountdown,

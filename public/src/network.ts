@@ -10,8 +10,16 @@ import { networkRefs } from './state/network-refs.ts';
 import { MSG, DBG, ROOM_CODE, WS_HOST, safeDecode } from './constants.ts';
 import { T, fmtFill } from './i18n/index.ts';
 import { handleServer } from './handlers/index.ts';
+import type { ServerMsg } from './handlers/index.ts';
 import { toast } from './ui.ts';
 import type { LocalEngine } from './single-player/engine.ts';
+import {
+  parseServerMessage,
+  classifySeq,
+  createPendingSend,
+  enqueuePendingSend,
+  drainPendingSend,
+} from './net-guard.ts';
 
 let retryDelay = 1000; // 初始 1s
 const MAX_RETRY_DELAY = 30000; // 上限 30s
@@ -65,6 +73,10 @@ try {
 // 消息序列号: 检测服务端广播丢消息
 let clientSeq = 0; // C→S 消息序列号
 let lastServerSeq = -1; // S→C 期望的下一个序列号 (-1 表示尚未建立)
+
+// U-02: 断线/重连窗口内待补发消息队列。连接 OPEN 后按 seq 顺序补发;
+// 队列纯数据操作在 net-guard.ts, 本模块只持有状态。
+let pendingSend = createPendingSend();
 
 // BroadcastChannel 跨标签页同步 token (老浏览器不支持时退化为仅本标签页内存)
 let tokenChannel: BroadcastChannel | null = null;
@@ -250,40 +262,68 @@ function connect() {
     const joinMsg: any = { type: MSG.JOIN, seat, name, seq: ++clientSeq, playerId: getPlayerId() };
     if (token) joinMsg.seatToken = token;
     (networkRefs.ws as any).send(JSON.stringify(joinMsg));
+    // U-02: 重连成功后按顺序补发断线窗口内积压的动作 (出牌/认领/再来一局)
+    if (pendingSend.messages.length) {
+      const { messages, queue } = drainPendingSend(pendingSend);
+      pendingSend = queue;
+      for (const msg of messages) {
+        try {
+          (networkRefs.ws as any).send(JSON.stringify(msg));
+        } catch {
+          /* 单条发送失败丢弃, 不阻断其余补发 */
+        }
+      }
+    }
   };
   networkRefs.ws.onmessage = (ev: any) => {
-    const m = JSON.parse(ev.data);
-    // 检测 S→C 消息序列号跳号 — 中间消息丢失时本地状态已不完整,
-    // 主动断开触发重连流程, 通过 RECONNECT_STATE 恢复完整局面
-    if (typeof m.seq === 'number' && m.seq >= 0) {
-      if (lastServerSeq >= 0 && m.seq !== lastServerSeq + 1 && m.seq > lastServerSeq) {
-        console.warn('[network] 检测到消息序列号跳号, 主动重连恢复状态', {
-          expected: lastServerSeq + 1,
-          received: m.seq,
-          gap: m.seq - lastServerSeq - 1,
-        });
-        lastServerSeq = m.seq;
-        // 先处理本条消息再断开, 避免丢失当前帧; onclose 会走指数退避重连
+    // U-01: 原始帧解析走纯函数守卫, 非字符串/非法 JSON/非对象都明确返回失败, 不抛异常
+    const parsed = parseServerMessage(ev.data);
+    if (!parsed.ok || !parsed.msg) {
+      console.warn('[network] 收到无法解析的帧, 按失步断开重连', { reason: parsed.reason });
+      // 坏帧后本地状态可能已错位: 主动断开走退避重连, 由 RECONNECT_STATE 恢复权威局面
+      if (networkRefs.ws && networkRefs.ws.readyState === 1) {
         try {
-          handleServer(m);
-        } finally {
-          if (networkRefs.ws && networkRefs.ws.readyState === 1) {
-            try {
-              networkRefs.ws.close();
-            } catch {
-              /* 已关闭 */
-            }
+          networkRefs.ws.close();
+        } catch {
+          /* 已关闭 */
+        }
+      }
+      return;
+    }
+    const m = parsed.msg;
+    // U-06: 序号分类 — 重复/回退识别为去重丢弃; 跳号主动断开重连; 协议未带 seq 不做重放检测
+    const verdict = classifySeq(lastServerSeq, m.seq);
+    if (verdict === 'duplicate' || verdict === 'stale') {
+      console.warn('[network] 重复/回退序号消息, 去重丢弃', { verdict, seq: m.seq });
+      return;
+    }
+    if (verdict === 'gap') {
+      console.warn('[network] 检测到消息序列号跳号, 主动重连恢复状态', {
+        expected: lastServerSeq + 1,
+        received: m.seq,
+        gap: (m.seq as number) - lastServerSeq - 1,
+      });
+      lastServerSeq = m.seq as number;
+      // 先处理本条消息再断开, 避免丢失当前帧; onclose 会走指数退避重连
+      try {
+        handleServer(m as ServerMsg);
+      } finally {
+        if (networkRefs.ws && networkRefs.ws.readyState === 1) {
+          try {
+            networkRefs.ws.close();
+          } catch {
+            /* 已关闭 */
           }
         }
-        return;
       }
-      lastServerSeq = m.seq;
+      return;
     }
+    if (verdict !== 'none') lastServerSeq = m.seq as number;
     // 拦截 WELCOME 消息, 保存服务端返回的 seatToken
     if (m.type === MSG.WELCOME && m.seatToken) {
       saveSeatToken(m.seatToken);
     }
-    handleServer(m);
+    handleServer(m as ServerMsg);
   };
   networkRefs.ws.onclose = (ev: any) => {
     // 区分主动关闭 (page unload) 与被动关闭 (网络断开)
@@ -316,11 +356,16 @@ function send(obj: any) {
     singlePlayerEngine.send({ ...obj, seq: ++clientSeq });
     return;
   }
+  // 所有 C→S 消息都加 seq, 服务端可选校验
+  const msgWithSeq = { ...obj, seq: ++clientSeq };
   if (networkRefs.ws && networkRefs.ws.readyState === 1) {
-    // 所有 C→S 消息都加 seq, 服务端可选校验
-    const msgWithSeq = { ...obj, seq: ++clientSeq };
     (networkRefs.ws as any).send(JSON.stringify(msgWithSeq));
+    return;
   }
+  // U-02: 连接非 OPEN (CONNECTING/CLOSING/CLOSED/断线倒计时窗口) 时入队,
+  // 重连成功后按 seq 补发; 同时给出可见提示, 避免动作被静默吞掉。
+  pendingSend = enqueuePendingSend(pendingSend, msgWithSeq);
+  toast(T.netQueuedOffline, 2200);
 }
 
 // PLAYER_DISCONNECTED / PLAYER_RECONNECTED 的处理在 handlers/lobby.ts;

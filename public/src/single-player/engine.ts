@@ -33,9 +33,14 @@ import {
 // 相对路径而非 '/proto/protocol.mjs': 根绝对路径在浏览器可用 (由 server/static.ts
 // 从 public/ 提供), 但在 Node 下会解析到文件系统根目录, 让本模块无法被测试导入。
 import { DICE_ORDER, PHASE, MSG } from '../../proto/protocol.mjs';
+import { T } from '../i18n/index.ts';
 
-// AI 名字 (座位 1/2/3, 人类固定座位 0)
-const AI_NAMES = ['西风居士', '北辰道长', '东岭先生'];
+// AI 名字字典键 (座位 1/2/3, 人类固定座位 0); 文案在构造时按当前 locale 取,
+// 不在模块加载期做快照 (切换 locale 后新对局即使用新文案)。
+const AI_NAMES = ['engineAi1', 'engineAi2', 'engineAi3'] as const;
+function aiName(i: number): string {
+  return T[AI_NAMES[i] ?? 'engineAi1'] ?? T.engineAi1;
+}
 
 // 本地节奏 (毫秒): 比联机略慢, 给玩家观察时间
 const LOCAL_TIMING = {
@@ -88,7 +93,7 @@ class LocalEngine {
     // 构造 4 家座位: 人类在 yourSeat, 其余 3 个 AI 占位
     let aiIdx = 0;
     for (let i = 0; i < 4; i++) {
-      this.seatNames[i] = i === yourSeat ? yourName : AI_NAMES[aiIdx++];
+      this.seatNames[i] = i === yourSeat ? yourName : aiName(aiIdx++);
     }
 
     this.core = new GameCore(this.makeHost());
@@ -466,7 +471,7 @@ class LocalEngine {
       this.handleMessage(m);
     } catch (e: unknown) {
       console.error('[single-player] 消息处理异常', { type: m.type, err: (e as Error).message });
-      this.emit({ type: MSG.ERROR, msg: '本地引擎内部错误' });
+      this.emit({ type: MSG.ERROR, msg: T.engineInternalError });
     }
   }
 
@@ -533,7 +538,7 @@ class LocalEngine {
     );
     if (!outcome.ok || !outcome.tile) {
       // code: 机器可读错误码, 客户端按它做失步恢复/弹窗分级 (与联机协议层同一契约)
-      this.emit({ type: MSG.ERROR, msg: outcome.reason ?? '出牌被拒绝', code: outcome.code });
+      this.emit({ type: MSG.ERROR, msg: outcome.reason ?? T.discardRejected, code: outcome.code });
       return;
     }
     this.core.performDiscard(bySeat, outcome.tile, false);

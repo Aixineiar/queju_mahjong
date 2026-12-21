@@ -138,6 +138,10 @@
         color: var(--brass);
         opacity: 0.7;
       }
+      /* U-10: 空态印章字按 html lang 切换, 英文 locale 下不再显示中文 */
+      html[lang='en'] .empty::before {
+        content: 'MJ';
+      }
       /* 分享/导出: 详情页操作条 + 列表行分享图标 */
       .detail-actions {
         display: flex;

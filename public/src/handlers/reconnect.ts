@@ -62,6 +62,7 @@ import {
   claimOfferSubtitle,
 } from '../claim-buttons.ts';
 import { filterReconnectSelfOptions } from '../claim-text.ts';
+import { asSeat } from '../net-guard.ts';
 
 // 完整重连状态恢复, 主函数仅是调用序列
 function applyReconnectState(m: ServerMsg) {
@@ -167,11 +168,16 @@ function restoreWallConsumption(m: any) {
 // 子函数 1: 恢复 phase / dealer / currentTurn / gameEnded
 function restorePhase(m: any) {
   gameState.phase = m.phase;
-  gameState.dealerSeat = m.dealer;
-  gameState.currentTurn = m.currentTurn;
+  // U-03: 庄家/当前座位索引守卫, 非法值不越界写状态
+  const dealer = asSeat(m.dealer);
+  const currentTurn = asSeat(m.currentTurn);
+  if (dealer !== undefined) {
+    gameState.dealerSeat = dealer;
+    gameState.myDealer = dealer === MY_SEAT;
+    setDealerMark(dealer); // 桌面庄家位标记
+  }
+  if (currentTurn !== undefined) gameState.currentTurn = currentTurn;
   gameState.gameEnded = !!m.gameOver;
-  gameState.myDealer = m.dealer === MY_SEAT;
-  setDealerMark(m.dealer); // 桌面庄家位标记
   // 注意: 不调 setPhaseUI, 它会关掉所有 UI, 我们手动恢复
   if (networkRefs.ui.statusText) {
     networkRefs.ui.statusText.textContent = phaseName(m.phase);
@@ -182,7 +188,9 @@ function restorePhase(m: any) {
 function restoreDice(m: any) {
   if (!m.diceResults) return;
   for (const seatStr of Object.keys(m.diceResults)) {
-    const seat = +seatStr;
+    // U-03: 字符串键转座位号, 非 0..3 的 NaN/越界键跳过, 不越界写 playerInfo
+    const seat = asSeat(Number(seatStr));
+    if (seat === undefined) continue;
     gameState.playerInfo[seat].dice = m.diceResults[seat];
   }
   renderPlayers();
@@ -228,6 +236,7 @@ function restoreOppHands(m: any) {
     const cnt = m.handCounts[s] || 0;
     const tr = handTrack(s);
     const q = yawQuat(tr.rotY);
+    const opp = (handState.oppHands[s] ??= []);
     for (let i = 0; i < cnt; i++) {
       const obj = createStandTileBack(++handState.myIdCounter);
       sceneRefs.seatPivot!.add(obj.mesh);
@@ -238,7 +247,7 @@ function restoreOppHands(m: any) {
       obj.body.type = CANNON.Body.KINEMATIC;
       restBody(obj.body);
       interactionState.dirtyBodies.set(obj.body, obj.mesh);
-      handState.oppHands[s].push(obj);
+      opp.push(obj);
     }
   }
 }
@@ -248,9 +257,10 @@ function restoreMelds(m: any) {
   if (!m.melds) return;
   for (let s = 0; s < 4; s++) {
     const seatMelds = m.melds[s] || [];
+    const groups = (handState.meldGroups[s] ??= []);
     seatMelds.forEach((md: any, slot: any) => {
       const objs: any[] = [];
-      const prevKinds = handState.meldGroups[s].map((g: any) => g.kind);
+      const prevKinds = groups.map((g: any) => g.kind);
       md.tiles.forEach((tv: any, col: any) => {
         const isBack = md.kind === 'ckong' && (col === 0 || col === 3);
         const obj = obtainTileObj(s, tv, isBack);
@@ -258,7 +268,7 @@ function restoreMelds(m: any) {
         layFlatTile(obj, s, meldAlong(s, slot, col, prevKinds));
         objs.push(obj);
       });
-      handState.meldGroups[s].push({ meldIdx: slot, slot, objs, kind: md.kind });
+      groups.push({ meldIdx: slot, slot, objs, kind: md.kind });
     });
   }
 }
@@ -300,7 +310,9 @@ function restoreUI(m: any) {
   }
   if (m.phase === 'dice') {
     if (m.diceCursor !== undefined && m.diceOrder) {
-      const curSeat = m.diceOrder[m.diceCursor];
+      // U-03: 座位索引守卫, 非法当前骰子座位跳过 UI 恢复
+      const curSeat = asSeat(m.diceOrder[m.diceCursor]);
+      if (curSeat === undefined) return;
       if (curSeat === MY_SEAT) {
         if (networkRefs.ui.diceCenter) networkRefs.ui.diceCenter.classList.add('show');
         if (networkRefs.ui.diceSub) networkRefs.ui.diceSub!.textContent = T.diceSubYourTurn;
@@ -324,8 +336,9 @@ function restoreUI(m: any) {
     const turnRemaining = reconnectTurnRemaining(m);
     stopTurnCountdown();
     syncTurnClock(turnRemaining ?? null);
-    if (networkRefs.ui.turnText) {
-      networkRefs.ui.turnText.textContent = dirLabel(m.currentTurn) + (m.currentTurn === MY_SEAT ? T.turnTagMe : '');
+    const turn = asSeat(m.currentTurn);
+    if (turn !== undefined && networkRefs.ui.turnText) {
+      networkRefs.ui.turnText.textContent = dirLabel(turn) + (turn === MY_SEAT ? T.turnTagMe : '');
     }
     updateDiscardBtn();
     if (m.isMyTurn) {

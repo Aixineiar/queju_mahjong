@@ -107,6 +107,9 @@ class FakeElement {
   getAttribute(name: string): string | null {
     return this.attrs.has(name) ? this.attrs.get(name)! : null;
   }
+  removeAttribute(name: string): void {
+    this.attrs.delete(name);
+  }
   addEventListener(type: string, fn: (e: any) => void): void {
     (this.listeners[type] ??= []).push(fn);
   }

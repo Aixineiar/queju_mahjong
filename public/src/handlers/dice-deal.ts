@@ -49,6 +49,7 @@ import { flyTileTo } from '../animation/tile-anims.ts';
 import { world } from '../physics.ts';
 import * as interaction from '../interaction.ts';
 import { playSound } from '../audio.ts';
+import { asSeat, asInteger } from '../net-guard.ts';
 
 function onPhase(m: ServerMsg) {
   setPhaseUI(m.phase);
@@ -115,15 +116,17 @@ function onPhase(m: ServerMsg) {
       toast(fmtFill(T.toastDealerWaitFmt, { dir: dirLabel(m.dealer) }), 2000);
     }
   } else if (m.phase === PHASE.PLAY) {
-    gameState.currentTurn = m.turn;
+    const turn = asSeat(m.turn);
+    if (turn === undefined) return; // U-03: 非法座位不越界写状态
+    gameState.currentTurn = turn;
     // 玩家行倒计时用服务端 remainingMs 锚定 (缺失时 syncTurnClock 退回满回合时长)
     syncTurnClock(m.remainingMs);
     if (networkRefs.ui.turnText) {
-      networkRefs.ui.turnText.textContent = dirLabel(m.turn) + (m.turn === MY_SEAT ? T.turnTagMe : '');
+      networkRefs.ui.turnText.textContent = dirLabel(turn) + (turn === MY_SEAT ? T.turnTagMe : '');
     }
     updateDiscardBtn();
     pushLog(T.logPhasePlay, 'acc');
-    if (m.turn === MY_SEAT) {
+    if (turn === MY_SEAT) {
       toast(T.toastYourTurn, 1500);
       startTurnCountdown(m.remainingMs);
     } else {
@@ -142,7 +145,9 @@ function _showDiceTurnUIForMe() {
 
 function onDiceTurn(m: ServerMsg) {
   if (!networkRefs.ui.diceCenter || !networkRefs.ui.diceSub || !networkRefs.ui.rollBtn) return;
-  if (m.seat === MY_SEAT) {
+  const seat = asSeat(m.seat);
+  if (seat === undefined) return; // U-03: 非法座位跳过
+  if (seat === MY_SEAT) {
     if (gameState.boardAnimEndTime && Date.now() < gameState.boardAnimEndTime) {
       gameState.pendingDiceTurnForMe = true;
       // 仍然更新副文本, 让玩家知道轮到自己了
@@ -153,7 +158,7 @@ function onDiceTurn(m: ServerMsg) {
     _showDiceTurnUIForMe();
   } else {
     networkRefs.ui.diceCenter.classList.remove('show');
-    networkRefs.ui.diceSub!.textContent = fmtFill(T.diceSubWaitFmt, { dir: dirLabel(m.seat) });
+    networkRefs.ui.diceSub!.textContent = fmtFill(T.diceSubWaitFmt, { dir: dirLabel(seat) });
   }
 }
 
@@ -172,7 +177,10 @@ function onDiceResult(m: ServerMsg) {
 }
 
 function onDeal(m: ServerMsg) {
-  const toSeat = m.toSeat;
+  // U-03: 座位与手牌索引守卫, 非法载荷跳过本条发牌
+  const toSeat = asSeat(m.toSeat);
+  const handIdx = asInteger(m.handIdx, 0, 13);
+  if (toSeat === undefined || handIdx === undefined) return;
   const isMine = toSeat === MY_SEAT;
   // 重整牌墙的飞牌动画还在进行时立即同步完成,
   // 否则 wallTiles 顺序错乱, 发牌会从错误位置飞出
@@ -193,19 +201,20 @@ function onDeal(m: ServerMsg) {
   const startPos = m.jump ? popWallTileJumpDeal() : popWallTile();
   const tr = handTrack(toSeat);
   const total = seatTotal(toSeat, gameState.dealerSeat);
-  const along = slotAlong(m.handIdx, total);
+  const along = slotAlong(handIdx, total);
   if (isMine) {
     const id = m.tile.id ?? ++handState.myIdCounter;
     const obj = createStandTile(m.tile.type, m.tile.value, id);
     sceneRefs.seatPivot!.add(obj.mesh);
     obj.body.position.set(startPos.x, startPos.y, startPos.z);
-    handState.myHand[m.handIdx] = obj;
+    handState.myHand[handIdx] = obj;
     flyTileTo(obj as never, along as never, tr.rotY, undefined);
   } else {
     const obj = createStandTileBack(++handState.myIdCounter);
     sceneRefs.seatPivot!.add(obj.mesh);
     obj.body.position.set(startPos.x, startPos.y, startPos.z);
-    handState.oppHands[toSeat][m.handIdx] = obj;
+    const opp = (handState.oppHands[toSeat] ??= []);
+    opp[handIdx] = obj;
     flyTileTo(obj as never, along as never, tr.rotY, undefined);
   }
 }
@@ -231,7 +240,9 @@ function onDealEnd(_m?: ServerMsg) {
 }
 
 function onTurnChange(m: ServerMsg) {
-  gameState.currentTurn = m.seat;
+  const seat = asSeat(m.seat);
+  if (seat === undefined) return; // U-03: 非法座位跳过本条回合切换
+  gameState.currentTurn = seat;
   gameState.lastDiscardBy = m.lastDiscardBy;
   // TURN_CHANGE 带服务端剩余毫秒; 同一座位续杠/补牌也会重置, 所以每次都重锚。
   syncTurnClock(m.remainingMs);
@@ -241,13 +252,13 @@ function onTurnChange(m: ServerMsg) {
     updateWallMeter((m as any).wallRemaining);
   }
   if (networkRefs.ui.turnText) {
-    networkRefs.ui.turnText.textContent = dirLabel(m.seat) + (m.seat === MY_SEAT ? T.turnTagMe : '');
+    networkRefs.ui.turnText.textContent = dirLabel(seat) + (seat === MY_SEAT ? T.turnTagMe : '');
   }
   hideClaimBar();
   updateDiscardBtn();
   renderPlayers();
   highlightLastDiscard();
-  if (m.seat === MY_SEAT) {
+  if (seat === MY_SEAT) {
     toast(T.toastYourTurn, 1200);
     startTurnCountdown(m.remainingMs);
   } else {
@@ -257,9 +268,11 @@ function onTurnChange(m: ServerMsg) {
 
 // 这样玩家看到完整的翻滚+落定动画后, 点数才出现 (toast + 玩家列表)
 function showDiceResultText(values: any, seat: any, sum: any) {
-  gameState.playerInfo[seat].dice = values;
+  const validSeat = asSeat(seat);
+  if (validSeat === undefined) return; // U-03: 非法座位不越界写 playerInfo
+  gameState.playerInfo[validSeat].dice = values;
   renderPlayers();
-  if (seat === MY_SEAT) {
+  if (validSeat === MY_SEAT) {
     toast(fmtFill(T.toastDiceRolledFmt, { sum, a: values[0], b: values[1] }), 2200);
   }
 }

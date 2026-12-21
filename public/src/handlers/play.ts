@@ -45,20 +45,24 @@ import {
   claimOfferSubtitle,
 } from '../claim-buttons.ts';
 import { showMeldCallout } from '../feedback-ui.ts';
+import { asSeat, asArray, hasMeldGroup } from '../net-guard.ts';
 
 function onDiscardBc(m: ServerMsg) {
   // 任何一次出牌落地都意味着上一轮的自摸选项/认领窗口已失效:
   // 服务端在超时后直接代打 (不下发撤销消息), 不在这里收起选项条的话,
   // 玩家会看到一组点了也无效的按钮。
   hideClaimBar();
+  // U-03: 座位索引守卫 — 非法座位不越界取 oppHands/playerInfo, 本条消息跳过
+  const seat = asSeat(m.bySeat);
+  if (seat === undefined) return;
   // 落牌音效: 自己的牌已在 finalizeThrow 播过, 这里只给别家/代打补上
-  if (m.bySeat !== MY_SEAT) playSound('discard');
+  if (seat !== MY_SEAT) playSound('discard');
   // 记录弃牌起点 = AI 手牌末位坐标 (或 MY_SEAT 超时代打的手牌坐标)。
   // 起点必须取自手牌位置: 若直接把牌放到弃牌槽, tossDiscard 的起点等于终点,
   // 动画退化为原地起跳, 看起来像牌"凭空出现"在弃牌槽里。
   let startX: number | null = null;
   let startZ: number | null = null;
-  if (m.bySeat === MY_SEAT) {
+  if (seat === MY_SEAT) {
     // 自己的弃牌: 本地已处理 (主动打出) 则跳过;
     // 服务器超时自动代打时本地手牌还持有这张牌, 需要同步移除
     if (handState.discardTiles.some((d: any) => d.id === m.tileId)) return;
@@ -74,23 +78,26 @@ function onDiscardBc(m: ServerMsg) {
       emit(EV.HAND_CHANGED);
       toast(T.toastAutoDiscard, 2200);
     }
-  } else if (handState.oppHands[m.bySeat] && handState.oppHands[m.bySeat].length) {
-    const back = handState.oppHands[m.bySeat].pop();
-    // 记录 AI 手牌末位坐标作为新 obj 的动画起点
-    startX = back!.mesh.position.x;
-    startZ = back!.mesh.position.z;
-    sceneRefs.seatPivot!.remove(back!.mesh);
-    if (back!.body) world.removeBody(back!.body);
-    relayoutOpp(m.bySeat);
+  } else {
+    const opp = (handState.oppHands[seat] ??= []);
+    if (opp.length) {
+      const back = opp.pop();
+      // 记录 AI 手牌末位坐标作为新 obj 的动画起点
+      startX = back!.mesh.position.x;
+      startZ = back!.mesh.position.z;
+      sceneRefs.seatPivot!.remove(back!.mesh);
+      if (back!.body) world.removeBody(back!.body);
+      relayoutOpp(seat);
+    }
   }
   // 弃牌落点改由客户端按服务端下发的 idx 计算 (单一布局源 discardCell),
   // 兼容旧版本无 idx 字段时按当前弃牌数兜底
-  const countBefore = handState.discardTiles.filter((d: any) => d.bySeat === m.bySeat).length;
+  const countBefore = handState.discardTiles.filter((d: any) => d.bySeat === seat).length;
   const idx = typeof m.idx === 'number' ? m.idx : countBefore;
   // 第三轮「四方归序」：totalAfter=该家落牌后的实际张数 → 按实际张数精确居中
   const totalAfter = Math.max(countBefore + 1, idx + 1);
-  const placed = discardCell(m.bySeat, idx, totalAfter);
-  const tr = handTrack(m.bySeat);
+  const placed = discardCell(seat, idx, totalAfter);
+  const tr = handTrack(seat);
   const rotY = tr.rotY;
   const tv = m.tile || { type: 'feng', value: '白' };
   const id = m.tileId ?? ++handState.myIdCounter;
@@ -99,30 +106,33 @@ function onDiscardBc(m: ServerMsg) {
   // 起点: 优先用记录的手牌末位坐标, 兑底用弃牌槽 (原行为)
   obj.body.position.set(startX ?? placed.x, STAND_TILE_Y, startZ ?? placed.z);
   obj.body.quaternion.set(0, 0, 0, 1);
-  handState.discardTiles.push({ id: m.tileId, obj, bySeat: m.bySeat });
+  handState.discardTiles.push({ id: m.tileId, obj, bySeat: seat });
   gameState.lastDiscardId = m.tileId;
-  gameState.lastDiscardBy = m.bySeat;
+  gameState.lastDiscardBy = seat;
   // 旧牌按新张数重新居中（半格平移动画 200ms）；新牌排他，走 tossDiscard 抛物线
-  syncDiscardLayouts(true, [m.bySeat], obj);
+  syncDiscardLayouts(true, [seat], obj);
   tossDiscard(obj, placed.x, placed.z, rotY);
   // 副露固定旧桌角外沿，不随弃牌数变化；调用仅作幂等同步（无位移）。
-  syncMeldLayouts(true, [m.bySeat]);
+  syncMeldLayouts(true, [seat]);
   highlightLastDiscard();
   // 战况日志: 出牌流 (含超时代打)
-  pushLog(fmtFill(T.logDiscardFmt, { dir: dirLabel(m.bySeat), tile: tileLabel(m.tile) }), 'sys');
+  pushLog(fmtFill(T.logDiscardFmt, { dir: dirLabel(seat), tile: tileLabel(m.tile) }), 'sys');
   // 右侧"最近弃牌流" (即使之后被碰/杠吃掉也保留在流里)
-  pushDiscard(m.bySeat, m.tile || null);
+  pushDiscard(seat, m.tile || null);
   // 自己出牌后, 上一轮听牌提示失效
-  if (m.bySeat === MY_SEAT) setTenpaiHint(null);
+  if (seat === MY_SEAT) setTenpaiHint(null);
   renderPlayers();
 }
 
 function onDrawBc(m: ServerMsg) {
   // 摸牌音效 (自己与对家都播, 让"轮转"有听觉反馈)
   playSound('draw');
+  // U-03: 座位索引守卫, 非法座位跳过本条摸牌
+  const seat = asSeat(m.bySeat);
+  if (seat === undefined) return;
   const startPos = m.fromBack ? popWallTileBack() : popWallTile();
   const sp = CFG.tile.w + CFG.spacing.handGap;
-  if (m.bySeat === MY_SEAT && m.tile) {
+  if (seat === MY_SEAT && m.tile) {
     const id = m.tile.id ?? ++handState.myIdCounter;
     const obj = createStandTile(m.tile.type, m.tile.value, id);
     sceneRefs.seatPivot!.add(obj.mesh);
@@ -153,10 +163,11 @@ function onDrawBc(m: ServerMsg) {
     const obj = createStandTileBack(++handState.myIdCounter);
     sceneRefs.seatPivot!.add(obj.mesh);
     obj.body.position.set(startPos.x, startPos.y, startPos.z);
-    const n0 = handState.oppHands[m.bySeat].length;
+    const opp = (handState.oppHands[seat] ??= []);
+    const n0 = opp.length;
     const along = (n0 - (n0 - 1) / 2) * sp;
-    handState.oppHands[m.bySeat].push(obj);
-    const tr = handTrack(m.bySeat);
+    opp.push(obj);
+    const tr = handTrack(seat);
     flyTileTo(obj as any, along as any, tr.rotY, null as any);
   }
   renderPlayers();
@@ -220,14 +231,15 @@ function showMeldFeedback(m: ServerMsg, tiles: { type: string; value: number | s
 function onMeldBc(m: ServerMsg) {
   // 碰/杠: 双音上行提示 (所有人共享同一广播, 播一次即可)
   playSound('meld');
-  const seat = m.seat,
-    kind = m.kind,
-    tiles = m.tiles || [];
+  // U-03: 座位索引守卫, 非法座位跳过本条副露
+  const seat = asSeat(m.seat);
+  if (seat === undefined) return;
+  const kind = m.kind;
+  const tiles = asArray<{ type: string; value: string | number; id?: number }>(m.tiles);
+  const groups = (handState.meldGroups[seat] ??= []);
 
   if (m.upgrade) {
-    const g =
-      handState.meldGroups[seat].find((x: any) => x.meldIdx === m.meldIdx) ||
-      handState.meldGroups[seat][handState.meldGroups[seat].length - 1];
+    const g = groups.find((x: any) => x.meldIdx === m.meldIdx) || groups[groups.length - 1];
     const tv = tiles[tiles.length - 1];
     const obj = obtainTileObj(seat, tv, false);
     if (seat === MY_SEAT) {
@@ -255,9 +267,11 @@ function onMeldBc(m: ServerMsg) {
     renderPlayers();
     return;
   }
+  // U-14: 按 seat+meldIdx 幂等去重 — 重复广播/回放同一副露不再二次入列、重复动画
+  if (hasMeldGroup(groups, seat, m.meldIdx)) return;
   let claimedObj = null;
   let claimedFromSeat = -1;
-  if (m.fromSeat >= 0 && m.fromSeat !== seat) {
+  if (m.fromSeat >= 0 && m.fromSeat !== seat && tiles.length) {
     const claimedId = tiles[tiles.length - 1].id;
     const di = handState.discardTiles.findIndex((d: any) => d.id === claimedId);
     if (di >= 0) {
@@ -274,7 +288,7 @@ function onMeldBc(m: ServerMsg) {
   gameState.lastDiscardObj = null;
   interactionState.arrowToken++;
 
-  const slot = handState.meldGroups[seat].length;
+  const slot = groups.length;
   const objs: any[] = [];
   // 碰: 3 张 (2 手牌 + 1 弃牌); 明杠: 4 张 (3 手牌 + 1 弃牌); 暗杠: 4 张全手牌
   const handTiles = kind === 'ckong' ? tiles.slice() : tiles.slice(0, tiles.length - 1);
@@ -294,13 +308,15 @@ function onMeldBc(m: ServerMsg) {
     interaction.relayoutHand(true);
   } else relayoutOpp(seat);
   if (claimedObj) objs.push(claimedObj as any);
-  handState.meldGroups[seat].push({ meldIdx: m.meldIdx, slot, objs, kind });
+  groups.push({ meldIdx: m.meldIdx, slot, objs, kind });
   // 本组入列后整家副露按实际列数落回旧桌角外沿（新增/加杠会改变总宽 → 后续组顺延）；
   // 被吃家弃牌由上面 syncDiscardLayouts 按新张数居中，副露位置与弃牌数无关。
   syncMeldLayouts(true, claimedFromSeat >= 0 && claimedFromSeat !== seat ? [seat, claimedFromSeat] : [seat]);
-  toast(`${dirLabel(seat)} ${(CLAIM_LABEL as any)[kind] || ''}`, 1400);
+  // U-14: 未知 kind 给友好兜底标签, 不再输出空串
+  const meldLabel = (CLAIM_LABEL as any)[kind] || T.claimUnknown;
+  toast(`${dirLabel(seat)} ${meldLabel}`, 1400);
   // 战况日志: 副露动作
-  pushLog(fmtFill(T.logMeldFmt, { dir: dirLabel(seat), action: (CLAIM_LABEL as any)[kind] || kind }), 'vio');
+  pushLog(fmtFill(T.logMeldFmt, { dir: dirLabel(seat), action: meldLabel }), 'vio');
   showMeldFeedback(m, tiles);
   renderPlayers();
 }

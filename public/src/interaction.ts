@@ -23,7 +23,7 @@ import {
   tileLabel,
 } from './constants.ts';
 import { setEmissive, finalizeThrow } from './board.ts';
-import { toast, updateDiscardBtn } from './ui.ts';
+import { toast, updateDiscardBtn, claimBarActive } from './ui.ts';
 import { T, fmtFill } from './i18n/index.ts';
 import { animateTo } from './animation/tile-anims.ts';
 import { yawQuatCached, restBody, _Y_AXIS } from './geo.ts';
@@ -438,7 +438,9 @@ function onKeyDown(e: KeyboardEvent) {
   }
 
   if (e.key === 'Escape') {
-    // 不清 defaultPrevented: 工具弹卡的 Esc 收起由 main.ts 另行处理
+    // U-08: 限时认领条存活期间 Esc 归认领条处理, 不连带清空选牌;
+    // 工具弹卡的 Esc 收起由 ui.ts 另行处理。
+    if (claimBarActive()) return;
     clearSelect();
   }
 }
