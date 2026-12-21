@@ -26,7 +26,7 @@ import {
   type RateLimiter,
 } from './security.ts';
 import { saveStats } from './stats.ts';
-import { normalizeRoomCode } from './rooms.ts';
+import { normalizeRoomCode } from './room-registry.ts';
 import type { Room } from './room.ts';
 
 const HEARTBEAT_INTERVAL_MS = 15 * 1000;

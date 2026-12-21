@@ -3,7 +3,7 @@
 > 本文档记录「大幅优化建模精度和质感 + 重构场景环境建模」的实现状态、关键设计决策与历史踩坑，并作为场景实现的交接说明。
 > **第二轮体验优化（2026-12-20 晚；当前工作区）**：相机、盆景/大盆栽盆土、弃牌堆叠和 HUD/结算表现按用户第二轮反馈更新，独立验证员 fix-verifier 复验 A–H **8/8 成立**，详见 [第二轮独立验证报告](fix-2026-12-20-round2/verification-report.md)。第一轮 38/38 修复保留未回退；以下第一轮口径中被第二轮取代的数值以 §3.8/§3.14 与本条为准。
 >
-> **第一轮口径更新（2026-12-20，P1-DOCS；最终状态补丁 task-22）**：已按已验收事实对齐 UI-17 与 MOD-04 并把 PERF-06 更新为已实现并独立验收。当前验收状态以 [独立验证报告](../fix-2026-12-20/verification-report.md) **verifier v2.1 §23** 为准：**PERF-06 round2 独立复验成立、原缺陷 38/38 达成**（10 次有效新进程冷启动全部 `loaderHidden < 2s`，中位 1892.5ms）；MOD-01/02/03/05/06 与 Phase 0 成立；**MO-02 部分达标**（对局 main/shadow delta 达标，材质 groups ≤120 未达）；**PERF-08 空闲按需渲染/降帧与 NEW-004 专门竞态回归 3/3 已实现并独立验收**；第一轮最终冻结快照/末轮全量回归/终稿已由 verifier v3.0 确认（详见第一轮报告）。
+> **第一轮口径更新（2026-12-20，P1-DOCS；最终状态补丁 task-22）**：已按已验收事实对齐 UI-17 与 MOD-04 并把 PERF-06 更新为已实现并独立验收。当前验收状态以 [独立验证报告](../fix-2026-12-20-round1/verification-report.md) **verifier v2.1 §23** 为准：**PERF-06 round2 独立复验成立、原缺陷 38/38 达成**（10 次有效新进程冷启动全部 `loaderHidden < 2s`，中位 1892.5ms）；MOD-01/02/03/05/06 与 Phase 0 成立；**MO-02 部分达标**（对局 main/shadow delta 达标，材质 groups ≤120 未达）；**PERF-08 空闲按需渲染/降帧与 NEW-004 专门竞态回归 3/3 已实现并独立验收**；第一轮最终冻结快照/末轮全量回归/终稿已由 verifier v3.0 确认（详见第一轮报告）。
 
 ## 1. 当前文件结构
 
@@ -14,7 +14,9 @@ public/src/
 ├── tex.ts                  TexApi 门面（合并 public/src/tex/* 导出）
 ├── tex/                    程序化纹理：common / tile / wood / fabric / ceramic / metal / art / misc + 类型
 ├── wall-ops.ts             牌墙构建/拆除/重置（含 wallMesh 挂回 wallGroup 的守卫）
-├── wall-positions.ts       牌墙坐标与记录布局
+├── core/                    纯逻辑模块：audio / claim-text / events / geo / net-guard / perf / physics / timing / visible-stats / wall-positions
+│   └── wall-positions.ts    牌墙坐标与记录布局
+├── ui/                      UI 表现模块：claim-buttons / feedback-ui
 └── scene/
     ├── geom.ts             建模工具箱（挤出线脚 / 车削 / 管道 / 起鼓板 / 格栅 / 实例化兼容工具）
     ├── init.ts             场景装配：renderer/相机/灯光/环境/后期；initScene + warmupScene（PERF-06）；resize 单注册与清理
@@ -41,7 +43,7 @@ public/src/
         └── fx.ts           体积窗光棱台 / 光池 / 限预算轻量后期
 ```
 
-> `public/assets/tiles-atlas.webp` 是运行时牌面图集；`scripts/bake-tile-atlas.py`、`scripts/assets/tiles-source/`（34 张派生母版）与 `scripts/bake-manifest.json` 构成可复现烘焙链路（见 §4.4）。
+> `public/assets/tiles-atlas.webp` 是运行时牌面图集；`scripts/bake/bake-tile-atlas.py`、`scripts/assets/tiles-source/`（34 张派生母版）与 `scripts/bake/bake-manifest.json` 构成可复现烘焙链路（见 §4.4）。
 
 ## 2. 建模手法对照（当前实现）
 
@@ -177,7 +179,7 @@ three 的 `finalColor = map.rgb × material.color`。贴图已烘入木色/灰�
 
 ### 4.1 结构指标（1400×900 DPR1 主口径；SwiftShader 与硬件 GPU 补充）
 
-数据来源：`docs/fix-2026-12-20/verification-report.md` §16（v0.8 R-FIX-01 独立复验，2026-12-20 02:40–02:46）与 [证据目录](../fix-2026-12-20/evidence/render/README.md)。以下为 `renderer.info`/GL 分配等结构计数，不等于真机帧率或显存实测。
+数据来源：`docs/fix-2026-12-20-round1/verification-report.md` §16（v0.8 R-FIX-01 独立复验，2026-12-20 02:40–02:46）与 [证据目录](../fix-2026-12-20-round1/evidence/render/README.md)。以下为 `renderer.info`/GL 分配等结构计数，不等于真机帧率或显存实测。
 
 | 指标（1400×900 DPR1，除注明外）   | 改造前                                            | 当前（独立复验样本）                                                                                        | 说明 / 验收                                            |
 | --------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
@@ -224,7 +226,7 @@ three 的 `finalColor = map.rgb × material.color`。贴图已烘入木色/灰�
 | reset 动画结束后 2s 空闲                |                            — |                         289 frames / **36 renders** |                       自动回低频 |
 | pointermove 后 514ms 窗口               |       74 frames / 74 renders |                                74 / 67（active 66） |          输入 450ms 窗口恢复全速 |
 
-**关键口径 — perf gate 的 FPS 是 rAF 节拍，不是 render 次数**：`scripts/perf-bench.ts` 采样 rAF 帧间隔；PERF-08 保留每帧 rAF 主循环，只减少空闲 `renderer.render`，所以平台性能门禁在空闲等待页仍会显示约 144fps（verifier v1.3 回归实测 **143.98fps**，55ms/帧卡顿注入 17.71fps 被拒，平台浏览器门禁 **8/8 通过**、125.2s），但硬件空闲页实际只有 **约 18–20 renders/s**。FPS/帧间隔门禁不衡量渲染工作量；评估渲染预算/回归应看 `window.__renderStats()` 或 `p1-perf08` 探针的 renders/calls。
+**关键口径 — perf gate 的 FPS 是 rAF 节拍，不是 render 次数**：`scripts/perf/perf-bench.ts` 采样 rAF 帧间隔；PERF-08 保留每帧 rAF 主循环，只减少空闲 `renderer.render`，所以平台性能门禁在空闲等待页仍会显示约 144fps（verifier v1.3 回归实测 **143.98fps**，55ms/帧卡顿注入 17.71fps 被拒，平台浏览器门禁 **8/8 通过**、125.2s），但硬件空闲页实际只有 **约 18–20 renders/s**。FPS/帧间隔门禁不衡量渲染工作量；评估渲染预算/回归应看 `window.__renderStats()` 或 `p1-perf08` 探针的 renders/calls。
 
 **PERF-08 限制**：SwiftShader 软渲染下 rAF 本身约 0.7fps、帧间隔 >1s，50ms 空闲门控每帧都满足，after 仍约 20fps 氛围重绘（仅正确性 smoke，无收益、不引用 SW 帧率作性能结论）；仅测 3s 空闲窗，无分钟/小时级浸泡；`visibilitychange` 为 synthetic；无真机 60Hz/集显/移动端实测；renderMs 为 JS 侧墙钟非 GPU 计时；低帧空闲仍保留约 20fps 呼吸而非 0 渲染待机。
 
@@ -238,5 +240,5 @@ three 的 `finalColor = map.rgb × material.color`。贴图已烘入木色/灰�
 
 - 运行资产：`public/assets/tiles-atlas.webp`，2304×1536，9×4 格（每格 256×384；34 有效牌面格 + 末 2 空白格），**329,742 B**（约 322 KiB / 330 KB），SHA-256 `247798b4f0ae7ff29d1450dfcf44c08c3280e0f74c16e386a110a212fc5b18b0`。
 - 来源口径：34 张派生母版（`scripts/assets/tiles-source/*.png`，共 1,668,754 B）由已交付 WebP 图集按格解码派生，**不是原始矢量素材/原稿**；重烘为 Pillow 13.0.0、WebP quality 95、method 6（二次有损编码，资产较旧版 274,102 B 增至 329,742 B，不能恢复原稿）。
-- 复现：`npm run bake:atlas`（`python scripts/bake-tile-atlas.py`）重新生成图集与 `scripts/bake-manifest.json`；`npm run check:atlas`（`--check`）在临时目录重烘并与 manifest/交付物逐字节+像素校验（不改文件；verifier 运行 exit 0）。
+- 复现：`npm run bake:atlas`（`python scripts/bake/bake-tile-atlas.py`）重新生成图集与 `scripts/bake/bake-manifest.json`；`npm run check:atlas`（`--check`）在临时目录重烘并与 manifest/交付物逐字节+像素校验（不改文件；verifier 运行 exit 0）。
 - 运行时：`tile-factory.ts`/`tex/tile.ts` 按实际出现牌面懒创建 256×384 CanvasTexture（mipmap + 各向异性 16，受驱动上限约束）；整图 WebP 仅作烘焙来源资产，旧的整图运行时 API（`getAtlasTexture`）已移除，`getFaceUV` 为内部/测试专用纯数据辅助，不在生产渲染路径上。
