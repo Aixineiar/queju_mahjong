@@ -53,9 +53,18 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Code coverage
+      - name: Platform gate logic self-tests (no browser required)
+        # 验证性能门禁判定 / PNG 像素与 SSIM 比较 / 浏览器探测等纯逻辑；
+        # 不需要浏览器或 GPU，可在 GitHub 托管 runner 运行。
+        run: npm run test:platform-gates
+
+      - name: Code coverage (Node scope, enforced gate)
+        # PERF-04: 这里的 c8 口径仅覆盖 Node 可执行的 server/lib/server.ts 与 Node 单测
+        # 覆盖的客户端纯函数模块 (常量/文案/牌位/i18n/timing 等)；不再用单一百分比
+        # 暗示已覆盖场景与交互。该步骤已移除 continue-on-error，未达 c8 阈值会真实阻塞 CI。
+        # 客户端浏览器侧 V8 覆盖是独立口径 (npm run test:coverage:browser，需浏览器，
+        # 仅 3 个冒烟场景的 function/range 覆盖，不等同 TS 行覆盖或全客户端覆盖率)，不在此托管步骤中运行。
         run: npm run test:cov
-        continue-on-error: true # 首次启用覆盖率门禁, 不阻塞
 
       - name: Upload coverage to Codecov
         if: matrix.node-version == 24
@@ -92,41 +101,26 @@ jobs:
           TEST_PORT=18099 NODE_ENV=test node scripts/_anomaly_tests.ts
           kill $SERVER_PID 2>/dev/null || true
 
-      - name: Install Chrome for Puppeteer
-        # 显式下载 Chrome, 不依赖 puppeteer postinstall 的隐式行为 —
-        # 一旦 npm 缓存策略或 postinstall 被跳过, perf-bench 会在无 Chrome 环境下直接红
-        if: matrix.node-version == 24
-        run: npx puppeteer browsers install chrome
-
-      - name: Performance baseline test with strict gate
-        # 性能基线测试, 设硬门禁: FPS < 50 即失败; CI 已安装 Chrome, 因此要求 Chrome 存在
-        if: matrix.node-version == 24
-        env:
-          REQUIRE_CHROME: '1'
-        run: |
-          NODE_ENV=test PORT=18080 node server.ts &
-          SERVER_PID=$!
-          sleep 2
-          # 性能基线, 失败即阻塞 CI
-          node scripts/perf-bench.ts 'http://localhost:18080/game.html?seat=0&name=PerfTest' 200
-          kill $SERVER_PID 2>/dev/null || true
-
-      - name: Visual regression test
-        # 视觉回归测试: 截图对比
-        if: matrix.node-version == 24
-        run: |
-          NODE_ENV=test PORT=18081 node server.ts &
-          SERVER_PID=$!
-          sleep 2
-          PORT=18081 node scripts/visual-regression.ts
-          kill $SERVER_PID 2>/dev/null || true
-        continue-on-error: true # 视觉差异不阻塞, 仅生成报告
-
-      - name: Upload visual regression artifacts
+      # ---------------------------------------------------------------
+      # 浏览器性能 / 视觉 / 移动端门禁 (PERF-01 / PERF-07) 不在 GitHub 托管
+      # ubuntu-latest runner 上执行，声明与实现保持一致：
+      #   - perf-bench 默认要求硬件 GPU + 已存在基线；托管 runner 无 GPU，
+      #     SwiftShader 读数不代表真实性能，脚本会明确失败而不是给出假绿；
+      #   - visual-regression 的像素基线是机器/GPU 相关产物 (默认写
+      #     test-results/platform-gates/visual-baseline，不入库)，不可跨环境套用；
+      #   - 真实门禁需在带硬件 GPU 的机器或自托管 runner 上执行：
+      #       npm run test:platform-gates:browser   # 正/反例端到端自测 (自起隔离服务端)
+      #       npm run test:perf -- <url> <frames> --update-baseline  # 显式建基线(不构成通过)
+      #       npm run test:perf -- <url> <frames>                   # 门禁比较(缺基线 exit 2)
+      #       npm run test:visual -- --update-baseline && npm run test:visual
+      #       npm run test:mobile                   # 需先启动测试服务端
+      #   - 托管 CI 只运行无浏览器的 npm run test:platform-gates，不宣称已执行
+      #     GPU 性能或像素视觉门禁。历史步骤中 perf 首次运行仅写基线即通过、
+      #     visual 长期 continue-on-error 且基线/截图依赖 15s networkidle，均已移除。
+      # ---------------------------------------------------------------
+      - name: Upload coverage artifacts
         if: matrix.node-version == 24 && always()
         uses: actions/upload-artifact@v4
         with:
-          name: visual-regression-screenshots
-          path: |
-            screenshots/
-            coverage/
+          name: coverage
+          path: coverage/

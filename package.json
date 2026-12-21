@@ -24,6 +24,9 @@
     "test": "node --test test/*.test.ts",
     "test:cov": "c8 --check-coverage --lines 50 --functions 45 --branches 50 --statements 50 node --test test/*.test.ts",
     "test:coverage": "c8 node --test test/*.test.ts",
+    "test:coverage:node": "c8 node --test test/*.test.ts",
+    "test:coverage:browser": "node scripts/fix-platform-browser-coverage.mjs",
+    "test:coverage:all": "npm run test:coverage:node && npm run test:coverage:browser",
     "test:coverage:html": "c8 --reporter=html --reporter=text node --test test/*.test.ts",
     "test:e2e": "cross-env NODE_ENV=test node scripts/e2e-accelerated.ts",
     "test:e2e:fast": "cross-env NODE_ENV=test node scripts/e2e-accelerated.ts",
@@ -34,6 +37,10 @@
     "test:perf": "cross-env NODE_ENV=test node scripts/perf-bench.ts",
     "test:visual": "cross-env NODE_ENV=test node scripts/visual-regression.ts",
     "test:mobile": "node scripts/mobile-smoke.mjs",
+    "test:platform-gates": "node scripts/platform-gates-selftest.ts",
+    "test:platform-gates:browser": "node scripts/platform-gates-browser-selftest.ts",
+    "bake:atlas": "python scripts/bake-tile-atlas.py",
+    "check:atlas": "python scripts/bake-tile-atlas.py --check",
     "test:all": "node scripts/test-all.mjs",
     "test:regression": "bash scripts/regression-test.sh",
     "audit": "npm audit --audit-level=moderate",
@@ -95,13 +102,13 @@
       "public/src/claim-text.ts",
       "public/src/wall-positions.ts",
       "public/src/scene/wall-view.ts",
+      "public/src/timing.ts",
       "public/src/i18n/**/*.ts"
     ],
     "exclude": [
       "test/**",
       "scripts/**",
       "node_modules/**",
-      "public/**",
       "dist/**"
     ],
     "reporter": [

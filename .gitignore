@@ -39,6 +39,7 @@ desktop.ini
 coverage/
 .nyc_output/
 test-results/
+tmp/
 screenshots/
 *.actual.png
 *.diff.png
@@ -64,3 +65,11 @@ docs/superpowers/
 
 # 对局战报落盘 (server/records.ts)
 game-records/
+
+# 审查/修复证据与报告区（仅本地留存，不入库，防止数百 MB 证据误入历史）
+.code-review/
+docs/audit-*/
+docs/fix-*/
+docs/review-*/
+baseline-evidence/
+geom-probe.mjs

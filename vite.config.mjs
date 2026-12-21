@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { transform as esbuildTransform } from 'esbuild';
 import { TS_TRANSFORM_OPTS, TS_TRANSPILE_CONTENT_TYPE, TS_TRANSPILE_CACHE_CONTROL } from './lib/esbuild-opts.mjs';
 
@@ -99,6 +100,60 @@ function startGameServerInDev() {
   };
 }
 
+// PERF-02: 构建时为 dist 文本产物生成 .br/.gz 预压缩 sibling (权限为 0600? 保持默认继承)。
+// 运行时 server/static.ts 优先直接发送预压缩文件，避免首个访客承担压缩 CPU；
+// HTML 不预压缩 (每次 200 响应需注入随机 CSP nonce，由服务端实时压缩)。
+const PRECOMPRESS_EXTENSIONS = new Set(['.js', '.mjs', '.css', '.svg', '.json', '.txt']);
+const PRECOMPRESS_MIN_BYTES = 1024;
+function precompressDist() {
+  let outDir = '';
+  return {
+    name: 'queju-precompress-dist',
+    apply: 'build',
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    async closeBundle() {
+      if (!outDir || !fs.existsSync(outDir)) return;
+      let rawTotal = 0;
+      let brTotal = 0;
+      let gzTotal = 0;
+      let files = 0;
+      const walk = (dir) => {
+        for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+          const p = path.join(dir, ent.name);
+          if (ent.isDirectory()) {
+            walk(p);
+            continue;
+          }
+          if (!ent.isFile()) continue;
+          const ext = path.extname(ent.name).toLowerCase();
+          if (!PRECOMPRESS_EXTENSIONS.has(ext)) continue;
+          const data = fs.readFileSync(p);
+          if (data.length < PRECOMPRESS_MIN_BYTES) continue;
+          const br = zlib.brotliCompressSync(data, {
+            params: {
+              [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
+              [zlib.constants.BROTLI_PARAM_SIZE_HINT]: data.length,
+            },
+          });
+          const gz = zlib.gzipSync(data, { level: 9 });
+          fs.writeFileSync(`${p}.br`, br);
+          fs.writeFileSync(`${p}.gz`, gz);
+          rawTotal += data.length;
+          brTotal += br.length;
+          gzTotal += gz.length;
+          files++;
+        }
+      };
+      walk(outDir);
+      console.log(
+        `[precompress] ${files} 个文本产物: 原始 ${rawTotal}B → br ${brTotal}B / gzip ${gzTotal}B (写入 .br/.gz sibling)`
+      );
+    },
+  };
+}
+
 // Vite 插件: 生产构建时从 game.html 剔除 importmap 脚本
 // (importmap 仅用于 npm start 非 Vite 模式, Vite 产物通过 alias 解析 three)
 // 注: 测试发牌 UI (testDealGroup) 不再在构建期剔除 — 已改为运行时由
@@ -119,7 +174,7 @@ function stripTestUiInBuild() {
 export default defineConfig({
   root: 'public',
   publicDir: false,
-  plugins: [serveLibInDev(), startGameServerInDev(), stripTestUiInBuild()],
+  plugins: [serveLibInDev(), startGameServerInDev(), stripTestUiInBuild(), precompressDist()],
   build: {
     outDir: '../dist',
     emptyOutDir: true,
@@ -129,18 +184,9 @@ export default defineConfig({
         game: 'public/game.html',
         replay: 'public/replay.html',
       },
-      // P3-fix: '/lib/*.ts' 是运行时由 server.ts /lib/ 路由或 vite
-      // serveLibInDev 插件动态转译的模块, 不在 vite root (public/) 内,
-      // 故 rollup 不打包, 运行时 fetch。
-      // 注意: 新增从 public/ 内引用 lib/ 的模块时, 必须同步加到这里,
-      // 否则 vite build 会报 "Rollup failed to resolve import"。
-      external: [
-        '/lib/mahjong.ts',
-        '/lib/game-flow.ts',
-        '/lib/claim-flow.ts', // 服务端与单机引擎共用 (CLAIM/DISCARD 统一守卫)
-        '/lib/self-options.ts', // 服务端与单机引擎共用 (computeSelfOptionsPure)
-        '/lib/game-core.ts', // 服务端与单机引擎共用 (一局流程内核 GameCore)
-      ],
+      // PERF-03: 单机引擎改用相对路径 import 项目根 lib/*.ts，Vite 正常打包进
+      // 按需 chunk，不再列入 external，也不再在运行期请求 /lib/*.ts 在线转译。
+      // (server/static.ts 的 /lib 路由与 serveLibInDev 保留作旧缓存/开发兼容。)
       output: {
         // 将 three 拆为独立 chunk, 便于浏览器缓存
         manualChunks: {
