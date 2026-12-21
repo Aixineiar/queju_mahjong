@@ -5,10 +5,14 @@
 // 本用例断言: 配置 ROOMS_API_TOKEN 后, ?token= 返回 401, Bearer 正常放行。
 // ROOMS_API_TOKEN 在模块加载期求值, 故先设 env 再带 cache-busting 动态 import。
 // ============================================================
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { snapshotEnv } from './helpers/env.ts';
 
+// 快照原始值; 用例结束后还原, 避免 token 泄漏到同进程后续用例
+const envSnap = snapshotEnv(['ROOMS_API_TOKEN']);
 process.env.ROOMS_API_TOKEN = 'ut-secret-token';
+after(() => envSnap.restore());
 const { createHttpApiHandler } = await import(`../server/http-api.ts?auth=${Date.now()}`);
 
 interface FakeRes {

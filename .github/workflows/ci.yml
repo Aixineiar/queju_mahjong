@@ -3,13 +3,24 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
-    branches: [main, master]
+    branches: [main]
   workflow_dispatch: {} # 允许手动触发, 方便调试
   schedule:
     # 每周一 03:00 UTC 运行一次, 检测依赖安全性回归
     - cron: '0 3 * * 1'
+
+# 同一 ref 重复 push 时取消旧的在跑流程, 节省 runner
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# 最小权限: 仅读取仓库内容; id-token 供 Codecov OIDC 上传; actions 供构件上传
+permissions:
+  contents: read
+  id-token: write
+  actions: write
 
 jobs:
   test:
@@ -19,10 +30,12 @@ jobs:
       matrix:
         node-version: [22, 24]
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout@v4.4.0 — 固定到 commit SHA (供应链加固, 勿改为浮动 tag)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
+      # actions/setup-node@v4.4.0 — 固定到 commit SHA
       - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: ${{ matrix.node-version }}
           cache: 'npm'
@@ -66,9 +79,10 @@ jobs:
         # 仅 3 个冒烟场景的 function/range 覆盖，不等同 TS 行覆盖或全客户端覆盖率)，不在此托管步骤中运行。
         run: npm run test:cov
 
+      # codecov/codecov-action@v4.6.0 — 固定到 commit SHA
       - name: Upload coverage to Codecov
         if: matrix.node-version == 24
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238
         with:
           files: ./coverage/lcov.info
           fail_ci_if_error: false
@@ -76,28 +90,38 @@ jobs:
       - name: Vite build
         run: npm run build
 
+      # 健康轮询代替固定 sleep: 每 300ms 探测一次 /health, 最长 15s; 端口按步骤错开避免占用竞态。
       - name: Accelerated e2e tests
         run: |
-          NODE_ENV=test PORT=18080 node server.ts &
+          NODE_ENV=test PORT=18081 node server.ts &
           SERVER_PID=$!
-          sleep 2
-          PORT=18080 NODE_ENV=test node scripts/e2e-accelerated.ts
+          for _ in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:18081/health >/dev/null 2>&1; then break; fi
+            sleep 0.3
+          done
+          PORT=18081 NODE_ENV=test node scripts/e2e-accelerated.ts
           kill $SERVER_PID 2>/dev/null || true
 
       - name: Multi-round stability test
         # 多局稳定性: 牌墙顺序 / 每局重洗 / 连庄规则 (依赖同一个测试服务端)
         run: |
-          NODE_ENV=test PORT=18080 node server.ts &
+          NODE_ENV=test PORT=18082 node server.ts &
           SERVER_PID=$!
-          sleep 2
-          PORT=18080 NODE_ENV=test node scripts/test-multi-round.ts
+          for _ in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:18082/health >/dev/null 2>&1; then break; fi
+            sleep 0.3
+          done
+          PORT=18082 NODE_ENV=test node scripts/test-multi-round.ts
           kill $SERVER_PID 2>/dev/null || true
 
       - name: Anomaly injection tests
         run: |
           NODE_ENV=test PORT=18099 node server.ts &
           SERVER_PID=$!
-          sleep 2
+          for _ in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:18099/health >/dev/null 2>&1; then break; fi
+            sleep 0.3
+          done
           TEST_PORT=18099 NODE_ENV=test node scripts/_anomaly_tests.ts
           kill $SERVER_PID 2>/dev/null || true
 
@@ -118,9 +142,10 @@ jobs:
       #     GPU 性能或像素视觉门禁。历史步骤中 perf 首次运行仅写基线即通过、
       #     visual 长期 continue-on-error 且基线/截图依赖 15s networkidle，均已移除。
       # ---------------------------------------------------------------
+      # actions/upload-artifact@v4.6.2 — 固定到 commit SHA
       - name: Upload coverage artifacts
         if: matrix.node-version == 24 && always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: coverage
           path: coverage/

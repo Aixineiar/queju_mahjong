@@ -13,9 +13,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { snapshotEnv } from './helpers/env.ts';
 
+const envSnap = snapshotEnv(['GAME_RECORDS_DIR', 'GAME_RECORDS', 'LOG_LEVEL', 'ROOMS_API_TOKEN']);
 const tmpRecords = fs.mkdtempSync(path.join(os.tmpdir(), 'queju-fix-platform-http-'));
 process.env.GAME_RECORDS_DIR = tmpRecords;
+process.env.GAME_RECORDS = '1';
 process.env.LOG_LEVEL = 'error';
 delete process.env.ROOMS_API_TOKEN;
 
@@ -94,6 +97,7 @@ before(async () => {
 });
 
 after(async () => {
+  envSnap.restore();
   server.closeAllConnections?.();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   fs.rmSync(tmpRecords, { recursive: true, force: true });

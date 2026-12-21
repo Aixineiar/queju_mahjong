@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TEST_SCENARIOS } from '../server/test-deck.ts';
+import { snapshotEnv } from './helpers/env.ts';
 
 // 由于 server.ts 在导入时会启动 HTTP 服务器, 我们用 dynamic import 并捕获导出的纯函数
 const server: any = await import('../server.ts');
@@ -203,7 +204,7 @@ test('originAllowed: 白名单内 Origin 放行, 且不受客户端可控的 Hos
 });
 
 test('originAllowed: ALLOWED_ORIGINS 可显式配置白名单', () => {
-  const saved = process.env.ALLOWED_ORIGINS;
+  const snap = snapshotEnv(['ALLOWED_ORIGINS']);
   try {
     process.env.ALLOWED_ORIGINS = 'https://mahjong.example.com, http://192.168.1.10:8080';
     assert.strictEqual(originAllowed({ headers: { origin: 'https://mahjong.example.com' } }), true);
@@ -211,8 +212,7 @@ test('originAllowed: ALLOWED_ORIGINS 可显式配置白名单', () => {
     // 配置白名单后, 连本机默认来源也一并收紧
     assert.strictEqual(originAllowed({ headers: { origin: 'http://localhost:8080' } }), false);
   } finally {
-    if (saved === undefined) delete process.env.ALLOWED_ORIGINS;
-    else process.env.ALLOWED_ORIGINS = saved;
+    snap.restore();
   }
 });
 

@@ -66,7 +66,9 @@ fi
 
 echo ""
 echo "[7/8] HTTP 静态资源 + 路径穿越防护"
-for url in "/" "/game.html" "/proto/protocol.mjs" "/vendor/three/three.module.js"; do
+# 注: vendor/three/three.module.js 离线回退目录已移除 (三方库走 npm/Vite 打包),
+# 不再作为静态资源 200 检查项。
+for url in "/" "/game.html" "/proto/protocol.mjs"; do
   code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:${TEST_PORT:-18080}$url")
   if [ "$code" = "200" ]; then
     echo "  ✓ $url -> 200"

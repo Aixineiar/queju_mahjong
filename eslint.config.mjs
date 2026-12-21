@@ -55,7 +55,13 @@ export default [
         performance: 'readonly',
         WebSocket: 'readonly',
         HTMLElement: 'readonly',
+        Element: 'readonly',
         Node: 'readonly',
+        NodeList: 'readonly',
+        getComputedStyle: 'readonly',
+        localStorage: 'readonly',
+        sessionStorage: 'readonly',
+        MutationObserver: 'readonly',
         Map: 'readonly',
         Set: 'readonly',
         Math: 'readonly',
@@ -192,10 +198,12 @@ export default [
       'scripts/test-multi-round.ts',
       'scripts/visual-regression.ts',
       'test/*.test.ts',
+      'test/*.mjs',
     ],
     rules: {
       '@typescript-eslint/no-unused-vars': 'off',
       '@typescript-eslint/no-explicit-any': 'off',
+      'no-unused-vars': 'off',
       'no-empty': 'off',
       'prefer-const': 'off',
       'no-undef': 'off',
@@ -208,6 +216,12 @@ export default [
       '.git/**',
       'dist/**', // Vite 构建产物不 lint
       'public/src/types.d.ts', // 类型声明文件不 lint
+      'tmp/**', // 本地审查/探针临时产物
+      'docs/**', // 文档与审计证据目录 (SCENE-CONTRACT 等 md 不参与 lint)
+      'coverage/**', // c8 覆盖率产物
+      'test-results/**', // 门禁/浏览器测试结果产物
+      'scripts/assets/**', // 图集母版等二进制夹具, 不是代码
+      '.code-review/**', // 审查报告与证据目录, 不是产品代码
     ],
   },
 ];

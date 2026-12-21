@@ -3,9 +3,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import { spawn, type ChildProcess } from 'node:child_process';
+import net from 'node:net';
 import WebSocket from 'ws';
 
-const PORT = '18094';
+// 动态申请空闲端口, 避免固定端口 18094 与并行进程/残留服务冲突
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const port = (srv.address() as { port: number }).port;
+      srv.close(() => resolve(port));
+    });
+    srv.on('error', reject);
+  });
+}
+
+const PORT = String(await freePort());
 const URL = `ws://127.0.0.1:${PORT}`;
 let serverProc: ChildProcess | null = null;
 
@@ -89,8 +102,13 @@ test('P0-1: 连发两次 START_DEAL 不再双倍发牌 (handCounts 保持庄14�
     d.ws.send(JSON.stringify({ type: 'startDeal' }));
     await new Promise((r) => setTimeout(r, 80));
     d.ws.send(JSON.stringify({ type: 'startDeal' })); // 双击
-    // 等待发牌完成 (~5s in TEST mode)
-    await new Promise((r) => setTimeout(r, 8000));
+    // 事件轮询等待发牌落到位 (不使用固定 8s sleep): 庄家 14 / 闲家 13 张, 最多等 10s
+    const expectedHand = clients.map((_, i) => (i === dealer ? 14 : 13));
+    for (let i = 0; i < 100; i++) {
+      const ok = clients.every((c, idx) => c.hand.length >= expectedHand[idx]);
+      if (ok) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
     // 重连 seat1 取权威 handCounts
     const c1 = clients[1];
     try {

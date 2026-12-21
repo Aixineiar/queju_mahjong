@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 // ============================================================
-// scripts/check-licenses.mjs — 生产依赖许可证合规门禁（无第三方依赖）
+// scripts/check-licenses.mjs — 依赖许可证合规门禁（无第三方依赖）
 // ------------------------------------------------------------
-// 从 package-lock.json 的 lockfileVersion 3 `packages` 清单读取
-// 非 dev 依赖的 `license` 字段；禁止 GPL / AGPL / Unlicense / WTFPL。
+// 从 package-lock.json 的 lockfileVersion 3 `packages` 清单读取许可证字段:
+//   - 生产依赖 (dependencies): 禁止 GPL / AGPL / LGPL / Unlicense / WTFPL,
+//     命中即非零退出 (阻断 CI)。
+//   - 开发依赖 (devDependencies / devOptional): 一并扫描并报告, 仅作
+//     提示不阻断 (开发/CI 侧合规口径; 生产镜像不安装 devDeps)。
 // 不再依赖已停止维护的 license-checker 依赖链。
 // ============================================================
 import fs from 'node:fs';
@@ -31,24 +34,45 @@ const isForbidden = (expr) =>
     );
   });
 
-const violations = [];
-const licenses = new Map();
-let checked = 0;
+const runtimeViolations = [];
+const devViolations = [];
+const runtimeLicenses = new Map();
+const devLicenses = new Map();
+let runtimeChecked = 0;
+let devChecked = 0;
+
 for (const [entry, pkg] of Object.entries(lock.packages)) {
-  if (!entry || pkg.dev === true || pkg.devOptional === true) continue;
-  checked += 1;
+  if (!entry) continue;
+  const isDev = pkg.dev === true || pkg.devOptional === true;
   const lic = typeof pkg.license === 'string' ? pkg.license.trim() : '';
   if (!lic) {
-    violations.push(`${entry}: missing license field`);
+    const violation = `${entry}: missing license field`;
+    if (isDev) devViolations.push(violation);
+    else runtimeViolations.push(violation);
     continue;
   }
-  licenses.set(lic, (licenses.get(lic) ?? 0) + 1);
-  if (isForbidden(lic)) violations.push(`${entry}: forbidden license ${lic}`);
+  if (isDev) {
+    devChecked += 1;
+    devLicenses.set(lic, (devLicenses.get(lic) ?? 0) + 1);
+    if (isForbidden(lic)) devViolations.push(`${entry}: forbidden license ${lic}`);
+  } else {
+    runtimeChecked += 1;
+    runtimeLicenses.set(lic, (runtimeLicenses.get(lic) ?? 0) + 1);
+    if (isForbidden(lic)) runtimeViolations.push(`${entry}: forbidden license ${lic}`);
+  }
 }
 
-if (violations.length) {
-  console.error('❌ 检测到不兼容或许可证缺失：');
-  for (const v of violations) console.error(' - ' + v);
+const fmt = (map) => [...map].map(([l, n]) => `${l} × ${n}`).join(', ');
+
+if (runtimeViolations.length) {
+  console.error('❌ 生产依赖检测到不兼容或许可证缺失：');
+  for (const v of runtimeViolations) console.error(' - ' + v);
   process.exit(1);
 }
-console.log(`✅ 许可证合规：${checked} 个生产依赖；` + [...licenses].map(([l, n]) => `${l} × ${n}`).join(', '));
+
+console.log(`✅ 许可证合规：${runtimeChecked} 个生产依赖；${fmt(runtimeLicenses)}`);
+console.log(`ℹ️  开发依赖 ${devChecked} 个（仅报告不阻断）；${fmt(devLicenses)}`);
+if (devViolations.length) {
+  console.warn('⚠️  开发依赖许可证提示（不阻断生产门禁）：');
+  for (const v of devViolations) console.warn(' - ' + v);
+}

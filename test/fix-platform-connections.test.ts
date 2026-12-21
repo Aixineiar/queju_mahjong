@@ -14,6 +14,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import WebSocket from 'ws';
+import { snapshotEnv } from './helpers/env.ts';
 
 process.env.LOG_LEVEL = 'error';
 process.env.NODE_ENV = 'test';
@@ -104,7 +105,7 @@ interface Harness {
 }
 
 async function createHarness(opts: { maxConnections?: string } = {}): Promise<Harness> {
-  const prevMax = process.env.MAX_CONNECTIONS;
+  const envSnap = snapshotEnv(['MAX_CONNECTIONS']);
   if (opts.maxConnections !== undefined) process.env.MAX_CONNECTIONS = opts.maxConnections;
   const rooms = new Map<string, ReturnType<typeof makeRoom>>();
   const defaultRoom = makeRoom('');
@@ -137,8 +138,7 @@ async function createHarness(opts: { maxConnections?: string } = {}): Promise<Ha
   try {
     connections = setupConnections(httpServer, deps);
   } finally {
-    if (prevMax === undefined) delete process.env.MAX_CONNECTIONS;
-    else process.env.MAX_CONNECTIONS = prevMax;
+    envSnap.restore();
   }
   await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
   const port = (httpServer.address() as { port: number }).port;

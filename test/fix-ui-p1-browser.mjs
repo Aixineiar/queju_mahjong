@@ -10,7 +10,6 @@
 //       manual-self-win en: UI-08 静态 aria/title、UI-09 英文牌张/统计、UI-15 对比度；
 //       replay: UI-10/11 英文列表/详情、Tab/Enter 打开与返回、toast/caption/scope。
 // ============================================================
-/* global localStorage, sessionStorage, getComputedStyle */
 import puppeteer from 'puppeteer';
 import WebSocket from 'ws';
 import fs from 'node:fs';

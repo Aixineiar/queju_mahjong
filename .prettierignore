@@ -5,3 +5,10 @@ vendor/
 *.min.css
 public/game.html
 public/index.html
+
+# 构建 / 测试产物与证据目录
+tmp/**
+docs/**
+coverage/**
+test-results/**
+scripts/assets/**

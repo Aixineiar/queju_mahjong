@@ -7,7 +7,6 @@
 // 底注完整、4 行玩家完整、无滚动裁切、与战况日志不重叠; 另模拟填满日志高度复测。
 // 截图写入 tmp/fix-ui-p2-ui16/ (1280x800 为主证据)。
 // ============================================================
-/* global getComputedStyle, localStorage */
 import puppeteer from 'puppeteer';
 import fs from 'node:fs';
 import os from 'node:os';

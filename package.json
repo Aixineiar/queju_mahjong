@@ -23,13 +23,11 @@
     "test:manual": "cross-env MANUAL_TEST=1 node server.ts",
     "test": "node --test test/*.test.ts",
     "test:cov": "c8 --check-coverage --lines 50 --functions 45 --branches 50 --statements 50 node --test test/*.test.ts",
-    "test:coverage": "c8 node --test test/*.test.ts",
     "test:coverage:node": "c8 node --test test/*.test.ts",
     "test:coverage:browser": "node scripts/fix-platform-browser-coverage.mjs",
     "test:coverage:all": "npm run test:coverage:node && npm run test:coverage:browser",
     "test:coverage:html": "c8 --reporter=html --reporter=text node --test test/*.test.ts",
     "test:e2e": "cross-env NODE_ENV=test node scripts/e2e-accelerated.ts",
-    "test:e2e:fast": "cross-env NODE_ENV=test node scripts/e2e-accelerated.ts",
     "test:e2e:fast:server": "cross-env NODE_ENV=test PORT=18080 node server.ts",
     "test:multi-round": "node scripts/test-multi-round.ts",
     "test:engine-smoke": "node --import ./scripts/_lib-resolver.mjs scripts/engine-smoke.ts",
@@ -59,6 +57,8 @@
     "ws": "~8.23.3"
   },
   "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
     "@types/node": "~26.0.0",
     "@types/three": "~0.184.1",
     "@types/ws": "~8.18.1",
