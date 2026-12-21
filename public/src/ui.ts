@@ -1,26 +1,37 @@
 // ============================================================
 // ui.ts — DOM UI 「雅座」(顶栏 / 对局面板 / 场况面板 / 战况 / 行动坞 / 弹卡)
 // ------------------------------------------------------------
-// 信息架构 (2026-10 重构, 对应用户诉求第 6 条):
+// 信息架构 (fix-hud 第二轮调整):
 //   · 顶栏常驻: 雀印 / 房间码 / 圈局 / 余牌+进度 / 方位 / 阶段 / 当前
-//   · 左侧「对局」面板常驻: 4 行玩家 (分数、副露/弃牌/手牌、当前倒计时、听牌提示)
-//   · 右侧「场况」面板常驻: 余牌大进度、庄家/当前/阶段/房间、最近弃牌流、
-//     整理/自动理牌/速度/音效/帮助/设置 (全部平铺, 不再藏工具按钮) + 余牌统计 Tab
-//   · 左下战况日志常驻 (最近 8 条可视, 最多保留 40 条)
+//   · 左侧「对局」面板常驻: 4 行玩家 (分数、副露/弃牌/手牌、当前倒计时、听牌提示);
+//     对局结束 → 赢家横幅 (名字+方位+自摸/点炮/流局) + 玩家行「赢家」文字徽标, 新局清除
+//   · 右侧「场况」面板常驻: 余牌大进度、庄家/当前/阶段/房间、
+//     整理/自动理牌/速度/音效/帮助/设置 (全部平铺) + 余牌统计 Tab
+//     (原「最近弃牌」流与战况重复, 已并入战况日志, 花色点保留)
+//   · 底部左下「战况记录」常驻: 贴屏幕底边; 桌面收起态 = 标题+最新一条, 「展开」看完整历史 (最多 40 条)
 //   · 底部行动坞常驻: 有行动显示行动, 无行动显示"等待其他玩家"
-//   · <768px: 上拉 sheet (对局/场况/战况) + 固定行动坞; 面板展开时 3D 上移缩小
+//   · <768px: 上拉 sheet (对局/场况/战况) + 固定行动坞; 结果胶囊在顶部明示赢家
 //
 // 对 handlers 暴露的函数签名保持兼容, 消息处理层无需感知视觉重构。
 // 所有动态 DOM 走 DOM API (玩家名防注入), 不拼 innerHTML。
 // ------------------------------------------------------------
-import { DIR_NAME, PHASE, CFG, TURN_TIMEOUT_MS, MY_SEAT, ROOM_CODE, SINGLE_MODE, tileLabel } from './constants.ts';
-import { T, phaseName, roundMetaText, fmtFill } from './i18n/index.ts';
+import { PHASE, CFG, TURN_TIMEOUT_MS, MY_SEAT, ROOM_CODE, SINGLE_MODE } from './constants.ts';
+import { T, phaseName, roundMetaText, fmtFill, dirLabel } from './i18n/index.ts';
 import { playSound } from './audio.ts';
 import { gameState } from './state/game-state.ts';
 import { handState, myTotalTiles } from './state/hand-state.ts';
 import { interactionState } from './state/interaction-state.ts';
 import { emit, EV } from './events.ts';
 import { renderVisibleStats } from './visible-stats.ts';
+import {
+  anchorDeadline,
+  countdownPercent,
+  displaySeconds,
+  legacyRemainingMs,
+  readRemainingMs,
+  remainingUntil,
+} from './timing.ts';
+import { claimActionKey, isLongClaimLabel } from './claim-text.ts';
 
 function $<T extends HTMLElement = HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -54,7 +65,19 @@ function toast(msg: any, dur = 1600) {
 function showWinOverlay(): void {
   const d = $<HTMLDialogElement>('winOverlay');
   if (!d || d.open) return;
+  // 结算卡已由 win.ts 填好: 快照本局赢家 (含 data-fb-* 的自摸/点炮), 让左栏明示常驻
+  captureEndSummary();
+  syncWinnerUI();
   d.showModal();
+  // 打开时聚焦卡内“查看牌桌”按钮, aria-describedby=winInfo 关联番型明细。
+  const closeBtn = $<HTMLButtonElement>('winCloseBtn');
+  if (closeBtn) {
+    try {
+      closeBtn.focus({ preventScroll: true });
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 function hideErrorOverlay(): void {
@@ -107,6 +130,7 @@ interface PlayerRowRefs {
   tagOff: HTMLElement;
   tagMe: HTMLElement;
   tagAi: HTMLElement;
+  tagWin: HTMLElement;
   time: HTMLElement;
   tenpai: HTMLElement;
 }
@@ -117,7 +141,7 @@ function buildPlayerRow(seat: number): PlayerRowRefs {
   root.dataset.seat = String(seat);
   root.setAttribute('role', 'listitem');
 
-  const seatEl = el('div', 'p-seat', DIR_NAME[seat]);
+  const seatEl = el('div', 'p-seat', dirLabel(seat));
   root.appendChild(seatEl);
 
   const main = el('div', 'p-main');
@@ -133,6 +157,10 @@ function buildPlayerRow(seat: number): PlayerRowRefs {
   const time = el('span', 'p-time num');
   time.hidden = true;
   nameRow.appendChild(time);
+  // 赢家文字徽标 (不只靠颜色/高亮): 追加在 time 之后, 保持既有 nameRow.children 序号
+  const tagWin = el('span', 'tag tag-win', T.winnerTag);
+  tagWin.hidden = true;
+  nameRow.appendChild(tagWin);
   main.appendChild(nameRow);
 
   const meta = el('div', 'p-meta');
@@ -171,6 +199,7 @@ function buildPlayerRow(seat: number): PlayerRowRefs {
     tagOff,
     tagMe,
     tagAi,
+    tagWin,
     time,
     tenpai,
   };
@@ -178,7 +207,7 @@ function buildPlayerRow(seat: number): PlayerRowRefs {
 
 let _tenpaiHint: string | null = null;
 let _lastTurnSeat = -1;
-let _turnEndAt = 0;
+let _turnEndAtMono = 0;
 let _turnTimer: ReturnType<typeof setInterval> | null = null;
 
 function stopTurnTimer() {
@@ -187,11 +216,29 @@ function stopTurnTimer() {
     _turnTimer = null;
   }
   _lastTurnSeat = -1;
-  _turnEndAt = 0;
+  _turnEndAtMono = 0;
   for (const r of _playerRows) {
     r.time.hidden = true;
     r.tagTurn.hidden = true;
   }
+}
+
+/**
+ * 用服务端 remainingMs 重置玩家行的回合倒计时锚点 (单调时钟)。
+ * undefined = 旧协议/调用方未带字段 → 退回满回合时长;
+ * null = 当前没有在跑的 action timer (如认领窗) → 隐藏计时，不编造 60s。
+ */
+function syncTurnClock(remainingMs?: number | null): void {
+  const active = gameState.phase === PHASE.PLAY && gameState.currentTurn >= 0;
+  if (!active || remainingMs === null) {
+    stopTurnTimer();
+    return;
+  }
+  const rem = readRemainingMs(remainingMs) ?? TURN_TIMEOUT_MS;
+  _lastTurnSeat = gameState.currentTurn;
+  _turnEndAtMono = performance.now() + rem;
+  if (!_turnTimer) _turnTimer = setInterval(updateTurnTime, 500);
+  updateTurnTime();
 }
 
 function syncTurnTimer() {
@@ -203,7 +250,7 @@ function syncTurnTimer() {
   if (gameState.currentTurn !== _lastTurnSeat) {
     stopTurnTimer();
     _lastTurnSeat = gameState.currentTurn;
-    _turnEndAt = Date.now() + TURN_TIMEOUT_MS;
+    _turnEndAtMono = performance.now() + TURN_TIMEOUT_MS;
     _turnTimer = setInterval(updateTurnTime, 500);
   }
   updateTurnTime();
@@ -211,7 +258,7 @@ function syncTurnTimer() {
 
 function updateTurnTime() {
   const active = gameState.phase === PHASE.PLAY && gameState.currentTurn >= 0;
-  const left = active ? Math.max(0, Math.ceil((_turnEndAt - Date.now()) / 1000)) : 0;
+  const left = active ? (displaySeconds(remainingUntil(_turnEndAtMono, performance.now())) ?? 0) : 0;
   for (const r of _playerRows) {
     const seat = Number(r.root.dataset.seat);
     const on = active && seat === gameState.currentTurn;
@@ -247,9 +294,9 @@ function renderPlayers() {
     refs.root.classList.toggle('disconnected', !!p.disconnected);
     refs.root.setAttribute(
       'aria-label',
-      fmtFill(T.seatAriaFmt, { dir: DIR_NAME[s], name }) + (isTurn ? ` · ${T.turnNowTag}` : '')
+      fmtFill(T.seatAriaFmt, { dir: dirLabel(s), name }) + (isTurn ? ` · ${T.turnNowTag}` : '')
     );
-    refs.seat.textContent = DIR_NAME[s];
+    refs.seat.textContent = dirLabel(s);
     refs.name.textContent = name;
     refs.tagDealer.hidden = s !== gameState.dealerSeat;
     refs.tagMe.hidden = s !== MY_SEAT || !!p.disconnected;
@@ -274,8 +321,8 @@ function renderPlayers() {
   }
   syncTurnTimer();
   updateSituationFacts();
-  renderDiscardFeed();
   syncDock();
+  syncWinnerUI();
 }
 
 // ============ 右侧场况 ============
@@ -285,63 +332,37 @@ function setText(id: string, text: string) {
 }
 
 function updateSituationFacts() {
-  setText('rightDealer', gameState.dealerSeat >= 0 ? DIR_NAME[gameState.dealerSeat] : '—');
+  setText('rightDealer', gameState.dealerSeat >= 0 ? dirLabel(gameState.dealerSeat) : '—');
   setText(
     'rightTurn',
     gameState.currentTurn >= 0
-      ? DIR_NAME[gameState.currentTurn] + (gameState.currentTurn === MY_SEAT ? T.turnTagMe : '')
+      ? dirLabel(gameState.currentTurn) + (gameState.currentTurn === MY_SEAT ? T.turnTagMe : '')
       : '—'
   );
   setText('rightPhase', phaseName(gameState.phase));
   setText('rightRoom', ROOM_CODE || '—');
 }
 
-// ============ 最近弃牌流 ============
-const DISCARD_FEED_MAX = 6;
-let _discards: Array<{ seat: number; type: string; value: number | string }> = [];
-
-/** 记一条弃牌 (由 handlers/play.ts 在 DISCARD_BC 时调用) */
+// ============ 出牌流并入「战况记录」 ============
+// 旧「最近弃牌」卡与战况日志重复 (同一张出牌两处都写)。现在只保留战况一条流:
+// play.ts 先 pushLog(logDiscardFmt), 随即调 pushDiscard → 这里给刚落下的那条日志
+// 补一个花色圆点 (仅装饰 aria-hidden; 文字仍是唯一语义来源)。
 function pushDiscard(seat: number, tile: { type: string; value: number | string } | null | undefined) {
   if (!tile) return;
-  _discards.push({ seat, type: tile.type, value: tile.value });
-  if (_discards.length > DISCARD_FEED_MAX) _discards.splice(0, _discards.length - DISCARD_FEED_MAX);
-  renderDiscardFeed();
+  const feed = $('logFeed');
+  const last = feed?.lastElementChild as HTMLElement | null;
+  if (!last || !last.classList.contains('log-item')) return;
+  const suit = tile.type === 'wan' || tile.type === 'tong' || tile.type === 'tiao' ? tile.type : 'feng';
+  const dot = el('span', 'log-dot ' + suit);
+  dot.setAttribute('aria-hidden', 'true');
+  const msg = last.querySelector('.log-msg');
+  if (msg) last.insertBefore(dot, msg);
+  last.classList.add('log-discard');
+  last.dataset.seat = String(seat);
 }
 
-function clearDiscardFeed() {
-  _discards = [];
-  renderDiscardFeed();
-}
-
-/** 重连/刷新后若本地已有弃牌, 补一份到最近弃牌流 (仅在流为空时) */
-function syncFeedFromState() {
-  if (_discards.length || !handState.discardTiles.length) return;
-  for (const d of handState.discardTiles.slice(-DISCARD_FEED_MAX)) {
-    _discards.push({ seat: d.bySeat, type: d.obj.type, value: d.obj.value });
-  }
-  renderDiscardFeed();
-}
-
-function renderDiscardFeed() {
-  const feed = $('discardFeed');
-  if (!feed) return;
-  syncFeedFromState();
-  feed.textContent = '';
-  if (!_discards.length) {
-    feed.appendChild(el('li', 'discard-feed-empty', T.noDiscards));
-    return;
-  }
-  for (let i = _discards.length - 1; i >= 0; i--) {
-    const d = _discards[i];
-    const li = el('li');
-    const dot = el('span', 'dot ' + (d.type === 'wan' || d.type === 'tong' || d.type === 'tiao' ? d.type : 'feng'));
-    dot.setAttribute('aria-hidden', 'true');
-    const seat = el('span', 'd-seat', DIR_NAME[d.seat]);
-    const tile = el('span', 'd-tile', tileLabel(d));
-    li.append(dot, seat, tile);
-    feed.appendChild(li);
-  }
-}
+/** 兼容 dice-deal 的旧调用: 出牌流已并入战况日志, 无需另清。 */
+function clearDiscardFeed() {}
 
 /** 自己一行显示的听牌提示 (由 SELF_OPTIONS 的 tenpaiHints 生成) */
 function setTenpaiHint(hint: string | null) {
@@ -374,6 +395,109 @@ function pushLog(msg: string, kind: 'sys' | 'acc' | 'vio' | 'pos' | 'neg' = 'sys
   }
   feed.scrollTop = feed.scrollHeight;
   updateSituationFacts();
+}
+
+// ============ 本局赢家明示 (结算弹窗关闭后仍常驻, 新局清除) ============
+// 数据源: gameState.gameEnded + gameState.winnerSeat (win.ts 在 WIN_BC 时写入);
+// 自摸/点炮/点炮来源读 fix-feedback 在 #winCard 上写的 data-fb-* (可选, 缺失就只写名字+方位)。
+// 新局开始时 dice-deal 把 gameEnded 置 false 后调用 renderPlayers() → 这里清空。
+type EndMethod = '' | 'selfdraw' | 'point';
+interface EndSummary {
+  draw: boolean;
+  seat: number;
+  method: EndMethod;
+  fromSeat: number;
+}
+let _endSummary: EndSummary | null = null;
+
+function captureEndSummary(): void {
+  if (!gameState.gameEnded) return;
+  const seat = gameState.winnerSeat;
+  if (seat < 0) {
+    _endSummary = { draw: true, seat: -1, method: '', fromSeat: -1 };
+    return;
+  }
+  const card = $('winCard');
+  const info = $('winInfo');
+  const pick = (name: string): string => card?.getAttribute(name) ?? info?.getAttribute(name) ?? '';
+  const m = pick('data-fb-method');
+  const method: EndMethod = m === 'selfdraw' || m === 'point' ? m : '';
+  const fromStr = pick('data-fb-from-seat');
+  const fromRaw = Number(fromStr);
+  const fromSeat = fromStr !== '' && Number.isInteger(fromRaw) && fromRaw >= 0 ? fromRaw : -1;
+  _endSummary = { draw: false, seat, method, fromSeat };
+}
+
+/** 把本局结果同步到左栏: 赢家横幅 (role=status) + 玩家行「赢家」文字徽标 + aria-label。 */
+function syncWinnerUI(): void {
+  if (!gameState.gameEnded) _endSummary = null;
+  const s = _endSummary;
+  document.body.classList.toggle('game-ended', !!s);
+  const winnerSeat = s && !s.draw ? s.seat : -1;
+  for (let seat = 0; seat < 4; seat++) {
+    const r = _playerRows[seat];
+    if (!r) continue;
+    const isWinner = seat === winnerSeat;
+    r.root.classList.toggle('winner', isWinner);
+    r.tagWin.hidden = !isWinner;
+    const name = gameState.playerInfo[seat].name || T.emptySeat;
+    const isTurn = gameState.phase === PHASE.PLAY && seat === gameState.currentTurn;
+    r.root.setAttribute(
+      'aria-label',
+      fmtFill(T.seatAriaFmt, { dir: dirLabel(seat), name }) +
+        (isTurn ? ` · ${T.turnNowTag}` : '') +
+        (isWinner ? ` · ${T.winnerTag}` : '')
+    );
+  }
+  const banner = $('winnerBanner');
+  if (banner) fillWinnerNode(banner, s);
+  // 手机端左栏是收起的 sheet: 顶部浮出的同文结果胶囊保证赢家持续可见
+  const pill = $('winnerPill');
+  if (pill) fillWinnerNode(pill, s);
+}
+
+/** 把本局结果写进一个容器 (赢家横幅 / 手机结果胶囊共用同一套 DOM, 纯 textContent 防注入)。 */
+function fillWinnerNode(node: HTMLElement, s: EndSummary | null): void {
+  node.textContent = '';
+  if (!s) {
+    node.hidden = true;
+    return;
+  }
+  node.hidden = false;
+  if (s.draw) {
+    node.appendChild(el('span', 'wb-kicker', T.winnerDrawKicker));
+    node.appendChild(el('span', 'wb-name', T.winnerDrawSub));
+    return;
+  }
+  const name = gameState.playerInfo[s.seat]?.name || T.defaultPlayerName;
+  node.appendChild(el('span', 'wb-kicker', T.winnerKicker));
+  node.appendChild(el('b', 'wb-name', name));
+  node.appendChild(el('span', 'wb-seat', fmtFill(T.winnerSeatFmt, { dir: dirLabel(s.seat) })));
+  if (s.method === 'selfdraw') node.appendChild(el('span', 'wb-method', T.winnerSelfDrawTag));
+  else if (s.method === 'point' && s.fromSeat >= 0)
+    node.appendChild(el('span', 'wb-method', fmtFill(T.winnerPointFmt, { dir: dirLabel(s.fromSeat) })));
+}
+
+// ============ 战况记录: 贴底日志条 + 展开 ============
+function setLogExpanded(expanded: boolean): void {
+  const panel = $('logPanel');
+  if (!panel) return;
+  panel.classList.toggle('expanded', expanded);
+  const btn = $('logToggle');
+  if (btn) {
+    btn.setAttribute('aria-expanded', String(expanded));
+    btn.setAttribute('title', expanded ? T.tipLogCollapse : T.tipLogExpand);
+    const txt = btn.querySelector('.tg-txt');
+    if (txt) txt.textContent = expanded ? T.btnCollapse : T.btnExpand;
+  }
+  if (expanded) {
+    const feed = $('logFeed');
+    if (feed) feed.scrollTop = feed.scrollHeight;
+  }
+}
+
+function toggleLogExpanded(): void {
+  setLogExpanded(!$('logPanel')?.classList.contains('expanded'));
 }
 
 // ============ 工具弹卡 (帮助 / 设置) ============
@@ -438,7 +562,7 @@ const DOCK_ACTION_IDS = ['claimBar', 'diceCenter', 'dealCenter', 'restartFloat',
 function dockIdleText(): string {
   if (gameState.phase === PHASE.PLAY) {
     if (gameState.currentTurn >= 0 && gameState.currentTurn !== MY_SEAT) {
-      return fmtFill(T.dockWaitingDirFmt, { dir: DIR_NAME[gameState.currentTurn] });
+      return fmtFill(T.dockWaitingDirFmt, { dir: dirLabel(gameState.currentTurn) });
     }
     return T.dockWaiting;
   }
@@ -451,6 +575,9 @@ function syncDock() {
   const idle = $('dockIdle');
   if (!idle) return;
   const busy = DOCK_ACTION_IDS.some((id) => $(id)?.classList.contains('show'));
+  // 认领/自摸/听牌提示条 (claimBar.show) 出现时, 出牌行让位: 两者同显会上下堆叠,
+  // 把整个行动坞顶进手牌区 (1440x900 实测量到认领条盖手牌上缘)。收起后 class 移除, 出牌行自动回来。
+  document.body.classList.toggle('claim-open', !!$('claimBar')?.classList.contains('show'));
   idle.hidden = busy;
   if (!busy) {
     const txt = $('dockIdleText');
@@ -479,6 +606,7 @@ function setPhaseUI(p: any) {
   syncPlayRow();
   syncTurnTimer();
   updateSituationFacts();
+  syncWinnerUI();
   if (p !== PHASE.PLAY) stopTurnCountdown();
   syncDock();
 }
@@ -517,75 +645,262 @@ const CLAIM_LABEL = {
   },
 };
 
+interface ClaimBarTiming {
+  remainingMs?: unknown;
+  deadline?: unknown;
+}
+type ClaimBarTimingInput = number | ClaimBarTiming | null | undefined;
+
+interface ClaimShortcutRef {
+  node: HTMLButtonElement;
+  key: string;
+  pass: boolean;
+}
+
+let claimShortcutRefs: ClaimShortcutRef[] = [];
+let claimReturnFocus: HTMLElement | null = null;
+// NEW-003: 只有限时/可操作条启用 alertdialog、自动聚焦、live 播报与数字快捷键；
+// 非限时的听牌提示“继续”条 (hintOnly) 不抢焦点、不占快捷键、不打断读屏。
+let claimBarUrgent = false;
+
+function isClaimBarOpen(): boolean {
+  return !!$('claimBar')?.classList.contains('show');
+}
+
+/** 限时操作条的 live 播报 (独立 assertive region; 只在出现/到点时更新, 不逐秒打断读屏) */
+function announceClaim(text: string): void {
+  const live = $('claimLive');
+  if (!live) return;
+  live.textContent = text;
+}
+
 function hideClaimBar() {
   const bar = $('claimBar');
   const btns = $('claimBtns');
-  if (bar) bar.classList.remove('show', 'urgent');
-  if (btns) btns.textContent = '';
+  const wasShown = !!bar?.classList.contains('show');
+  const autoFocused = claimBarUrgent;
+  claimBarUrgent = false;
+  const active = document.activeElement as HTMLElement | null;
+  const focusInside = wasShown && !!bar && !!active && bar.contains(active);
+  if (bar) {
+    bar.classList.remove('show', 'urgent', 'expired');
+    // 第三轮: 清掉令台状态, 隐藏态不留可点残影 (display:none + 舞台 pointer-events:none)
+    bar.dataset.kicker = '';
+    bar.dataset.hintonly = '';
+  }
+  if (btns) {
+    btns.textContent = '';
+    btns.dataset.count = '';
+    btns.dataset.long = '';
+    btns.dataset.many = '';
+  }
+  claimShortcutRefs = [];
   if (claimTimer) {
     clearInterval(claimTimer);
     claimTimer = null;
   }
+  announceClaim('');
+  if (wasShown) {
+    const now = document.activeElement as HTMLElement | null;
+    const canRestore = autoFocused && (focusInside || !now || now === document.body);
+    const prev = claimReturnFocus;
+    if (canRestore && prev && prev.isConnected && !prev.hidden) {
+      try {
+        prev.focus({ preventScroll: true });
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  claimReturnFocus = null;
   syncDock();
 }
 
-function showClaimBar(buttons: any, subText: any, deadline: any) {
+/**
+ * 显示操作条 (认领 / 自摸选项 / 听牌继续)。
+ * timing: 服务端 remainingMs (number 简写) 或 {remainingMs, deadline} (旧协议回退);
+ * null/undefined = 无倒计时 (如听牌提示的“继续”条)。
+ * UI-01: 以收到消息时的 performance.now() 锚定, 不再用本机 Date.now() 减绝对 deadline。
+ * UI-02: 出现即聚焦首选按钮 + assertive live 播报 + 1..n/Esc 快捷键; 到 0 只禁用, 等权威消息收起。
+ * NEW-003: opts.hintOnly=true 时是非限时听牌提示: 不自动聚焦、不设 alertdialog/快捷键/live 播报。
+ */
+function showClaimBar(buttons: any, subText: any, timing?: ClaimBarTimingInput, opts?: { hintOnly?: boolean }) {
   const bar = $('claimBar');
   const btnsEl = $('claimBtns');
   const sub = $('claimSub');
   if (!bar || !btnsEl || !sub) return;
+  const hintOnly = !!opts?.hintOnly;
+  claimBarUrgent = !hintOnly;
+  const wasShown = bar.classList.contains('show');
+  const active = document.activeElement as HTMLElement | null;
+  if (hintOnly) {
+    claimReturnFocus = null;
+  } else if (!wasShown) {
+    // 记住操作条出现前的焦点, 关闭时归还 (避免把焦点吞进 body)
+    claimReturnFocus = active && active !== document.body && !bar.contains(active) ? active : null;
+  }
+  if (claimTimer) clearInterval(claimTimer);
+  claimTimer = null;
   btnsEl.textContent = '';
+  claimShortcutRefs = [];
+  const baseText = subText == null ? '' : String(subText);
+  const labels: string[] = [];
   let hasWin = false;
+  let idx = 0;
   for (const b of buttons) {
+    idx++;
+    const labelText = String(b?.label ?? '');
     const node = el('button', b?.cls ? `cb-${b.cls}` : 'cb');
-    node.textContent = b?.label ?? '';
+    node.textContent = labelText;
+    const action = claimActionKey(b?.cls, labelText);
+    node.dataset.action = action;
+    node.setAttribute('aria-label', labelText);
+    const key = String(idx);
+    const isPass = b?.cls === 'pass';
+    node.dataset.claimKey = key;
+    if (!hintOnly) {
+      node.dataset.key = key;
+      node.setAttribute('aria-keyshortcuts', isPass ? `${key} Escape` : key);
+    }
     if (b?.cls === 'win') hasWin = true;
+    // 第三轮装饰层: 无文本 + aria-hidden; 不改变 textContent (旧测试按字面断言 label) / 可访问名
+    for (const dc of ['cb-gleam', 'cb-glyph', 'cb-mark']) {
+      const deco = el('span', dc);
+      deco.setAttribute('aria-hidden', 'true');
+      node.appendChild(deco);
+    }
     node.onclick = () => {
+      if (node.disabled) return;
       hideClaimBar();
       b?.onClick?.();
     };
     btnsEl.appendChild(node);
+    claimShortcutRefs.push({ node, key, pass: isPass });
+    labels.push(labelText);
   }
+  btnsEl.dataset.count = String(labels.length);
+  btnsEl.dataset.long = labels.some((t) => isLongClaimLabel(t)) ? '1' : '0';
+  btnsEl.dataset.many = labels.length > 6 ? '1' : '0';
+  bar.dataset.kicker = hintOnly ? T.claimHintLabel : T.claimBarLabel;
+  bar.dataset.hintonly = hintOnly ? '1' : '0';
   bar.classList.toggle('urgent', hasWin);
+  bar.classList.remove('expired');
+  bar.setAttribute('role', hintOnly ? 'group' : 'alertdialog');
+  if (hintOnly) bar.removeAttribute('aria-modal');
+  else bar.setAttribute('aria-modal', 'false');
+  bar.setAttribute('aria-label', hintOnly ? T.claimHintLabel : T.claimBarLabel);
   bar.classList.add('show');
-  const hasDeadline = typeof deadline === 'number' && deadline > 0;
-  const deadlineMs = hasDeadline ? deadline : 0;
+
+  const fields: ClaimBarTiming = typeof timing === 'number' ? { remainingMs: timing } : timing || {};
+  const nowWall = Date.now();
+  const nowMono = performance.now();
+  const endAtMono = anchorDeadline(fields, nowMono, nowWall);
+  // 初始 live 播报的秒数必须从原始 remainingMs 取整, 不能拿 (nowMono+remainingMs)-nowMono:
+  // 浮点回程会产生 8000.000000000001 → ceil 成 9, 与显示区（略小于 8000 → 8）不一致。
+  const rawRemaining = readRemainingMs(fields.remainingMs) ?? legacyRemainingMs(fields.deadline, nowWall);
+  let lastTickSec = -1;
   const updateLeft = () => {
-    if (!hasDeadline) {
-      sub.textContent = subText;
+    if (endAtMono === null) {
+      sub.textContent = baseText;
       return;
     }
-    const leftMs = deadlineMs - Date.now();
-    const left = Math.max(0, Math.ceil(leftMs / 1000));
-    sub.textContent = subText + fmtFill(T.claimCountdownFmt, { sec: left });
-    if (left <= 0) hideClaimBar();
+    const leftMs = remainingUntil(endAtMono, performance.now()) ?? 0;
+    const sec = displaySeconds(leftMs) ?? 0;
+    sub.textContent = baseText + fmtFill(T.claimCountdownFmt, { sec });
+    if (leftMs <= 0) {
+      // 到点只做视觉禁用, 不隐藏操作条: 收起必须等权威 DISCARD_BC/TURN_CHANGE/WIN 等消息。
+      bar.classList.add('expired');
+      for (const r of claimShortcutRefs) r.node.disabled = true;
+      if (claimTimer) {
+        clearInterval(claimTimer);
+        claimTimer = null;
+      }
+      if (sec !== lastTickSec) {
+        lastTickSec = sec;
+        announceClaim(T.claimTimeUp);
+      }
+    }
   };
   updateLeft();
-  if (claimTimer) clearInterval(claimTimer);
-  claimTimer = hasDeadline ? setInterval(updateLeft, 250) : null;
+  if (endAtMono !== null && !bar.classList.contains('expired')) {
+    claimTimer = setInterval(updateLeft, 250);
+  }
+
+  // aria-live 播报一句话 (含操作名/快捷键/初始剩余秒数); 倒计时数字本身不逐秒播报。
+  const initialSec = rawRemaining === null ? null : displaySeconds(rawRemaining);
+  const common = { desc: baseText, actions: labels.join(' / '), count: labels.length };
+  if (hintOnly) {
+    announceClaim('');
+  } else if (initialSec !== null) {
+    announceClaim(fmtFill(T.claimLiveFmt, { ...common, sec: initialSec }));
+  } else {
+    announceClaim(fmtFill(T.claimLiveNoTimeFmt, common));
+  }
+
+  // 限时操作条出现即把焦点移到首选按钮 (胡/自摸胡优先, 按钮序列首位)。
+  // 听牌提示“继续”条不抢焦点 (NEW-003: 不让键盘用户先过提示才能选牌)。
+  if (!hintOnly) {
+    const first = claimShortcutRefs[0]?.node;
+    if (first) {
+      try {
+        first.focus({ preventScroll: true });
+      } catch {
+        /* ignore */
+      }
+    }
+  }
   syncDock();
+}
+
+/**
+ * 限时操作条的键盘快捷键 (1..n 选择 / Esc 过)。
+ * 注册在 initHud 的 document keydown (先于其它监听器, 命中后 preventDefault)。
+ */
+function handleClaimShortcut(e: KeyboardEvent): void {
+  if (!claimBarUrgent || !isClaimBarOpen()) return;
+  if (e.defaultPrevented || e.repeat) return;
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (isTypingTarget(e.target)) return;
+  if (document.querySelector('dialog[open]')) return;
+  let target: HTMLButtonElement | undefined;
+  if (e.key === 'Escape') {
+    target = claimShortcutRefs.find((r) => r.pass)?.node;
+  } else if (/^[1-9]$/.test(e.key)) {
+    target = claimShortcutRefs.find((r) => r.key === e.key)?.node;
+  }
+  if (!target || target.disabled) return;
+  e.preventDefault();
+  e.stopPropagation();
+  target.click();
 }
 
 // ============ 回合倒计时 (仅本玩家回合) ============
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
 const COUNTDOWN_LOW_MS = 10 * 1000;
 
-function startTurnCountdown() {
+/**
+ * 启动本玩家回合倒计时。remainingMs 缺省 (旧协议) 用满回合时长;
+ * 传入服务端 remainingMs 时锚定在单调时钟上, 重连/自摸恢复不再重置为 60s。
+ */
+function startTurnCountdown(remainingMs?: number | null) {
   const wrap = $('countdownWrap');
   const text = $('countdownText');
   const bar = $('countdownBar');
   if (!wrap || !text || !bar) return;
   stopTurnCountdown();
-  const deadline = Date.now() + TURN_TIMEOUT_MS;
+  const remaining = readRemainingMs(remainingMs);
+  const duration = remaining ?? TURN_TIMEOUT_MS;
+  if (duration <= 0) return;
+  const endAtMono = performance.now() + duration;
   let lastTickSec = -1;
   wrap.classList.add('show');
   wrap.setAttribute('aria-hidden', 'false');
   syncPlayRow();
   const update = () => {
-    const left = Math.max(0, deadline - Date.now());
-    const sec = Math.ceil(left / 1000);
+    const left = remainingUntil(endAtMono, performance.now()) ?? 0;
+    const sec = displaySeconds(left) ?? 0;
     text.textContent = `${T.countdownLabel} ${sec}s`;
-    bar.style.width = `${(left / TURN_TIMEOUT_MS) * 100}%`;
+    bar.style.width = `${countdownPercent(left, TURN_TIMEOUT_MS)}%`;
     const low = left <= COUNTDOWN_LOW_MS;
     bar.classList.toggle('low', low);
     wrap.classList.toggle('low', low);
@@ -620,47 +935,28 @@ function hideLoader() {
   if (node) node.classList.add('hide');
 }
 
-// ============ 胡牌弹窗 ============
-let winOverlayTimer: ReturnType<typeof setTimeout> | null = null;
-let winOverlayDismissed = false;
-let winOverlayDismiss: (() => void) | null = null;
-
-function resetWinOverlayState() {
-  if (winOverlayTimer !== null) {
-    clearTimeout(winOverlayTimer);
-    winOverlayTimer = null;
-  }
-  if (winOverlayDismiss) {
-    const d = $<HTMLDialogElement>('winOverlay');
-    if (d) {
-      try {
-        d.removeEventListener('click', winOverlayDismiss);
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  winOverlayDismiss = null;
-  winOverlayDismissed = false;
-}
+// ============ 结算弹窗 (UI-03) ============
+// 取消 4 秒自动关闭与“点任意处即关”：只有关闭按钮 / 点击遮罩 / Esc 才关闭，
+// 关闭后由 win.ts 的 onAfterDismiss 显示“再来一局/上局结算”浮卡；可随时重看。
+let winOverlayAfterClose: (() => void) | null = null;
 
 function hideWinOverlay(): void {
-  resetWinOverlayState();
+  winOverlayAfterClose = null;
   const d = $<HTMLDialogElement>('winOverlay');
   if (d && d.open) d.close();
 }
 
-function armWinOverlayAutoDismiss(onAfterDismiss: () => void): void {
-  resetWinOverlayState();
-  winOverlayDismiss = () => {
-    if (winOverlayDismissed) return;
-    winOverlayDismissed = true;
-    hideWinOverlay();
-    onAfterDismiss();
-  };
+function dismissWinOverlay(): void {
   const d = $<HTMLDialogElement>('winOverlay');
-  if (d) d.addEventListener('click', winOverlayDismiss);
-  winOverlayTimer = setTimeout(winOverlayDismiss, 4000);
+  if (!d || !d.open) return;
+  const after = winOverlayAfterClose;
+  hideWinOverlay();
+  if (after) after();
+}
+
+/** 设定用户关闭结算后的回调 (显示再来一局浮卡); 不设任何自动关闭定时器 */
+function armWinOverlayDismiss(onAfterDismiss: () => void): void {
+  winOverlayAfterClose = onAfterDismiss;
 }
 
 // ============ 设置: 自动理牌 / 速度 ============
@@ -786,7 +1082,9 @@ function toggleCollapse(side: Side) {
 function isStatsVisible(): boolean {
   const pane = $('statsPane');
   if (!pane || pane.hidden) return false;
-  if (document.body.classList.contains('right-collapsed')) return false;
+  // 手机上 right-collapsed 只是 sheet 的初始标记 (loadCollapsed 在 <768 返回 collapsed), 不代表面板收着:
+  // 是否可见由 sheet 是否打开决定 (否则默认态下点开 sheet 的「余牌统计」tab 永远不渲染 statsBody)。
+  if (!isMobile() && document.body.classList.contains('right-collapsed')) return false;
   if (isMobile() && !document.body.classList.contains('sheet-open-right')) return false;
   return true;
 }
@@ -830,7 +1128,27 @@ function setRightTab(tab: 'status' | 'stats') {
   else stopStatsTimer();
 }
 
-function closeSheet() {
+type SheetSide = 'left' | 'right' | 'log';
+const SHEET_PANEL: Record<SheetSide, string> = { left: 'leftPanel', right: 'rightPanel', log: 'logPanel' };
+let sheetReturnFocus: HTMLElement | null = null;
+
+/** 打开 sheet 时把非当前面板移出无障碍树/焦点序; 关闭时全部恢复 (UI-06)。 */
+function syncSheetPanelState(openSide: SheetSide | null): void {
+  for (const side of ['left', 'right', 'log'] as const) {
+    const panel = $(SHEET_PANEL[side]);
+    if (!panel) continue;
+    if (openSide === null || openSide === side) {
+      panel.removeAttribute('aria-hidden');
+      panel.removeAttribute('inert');
+    } else {
+      panel.setAttribute('aria-hidden', 'true');
+      panel.setAttribute('inert', '');
+    }
+  }
+}
+
+function closeSheet(restoreFocus = true) {
+  const wasOpen = document.body.classList.contains('ui-sheet-open');
   document.body.classList.remove('ui-sheet-open', 'sheet-open-left', 'sheet-open-right', 'sheet-open-log');
   const bd = $('sheetBackdrop');
   if (bd) {
@@ -841,12 +1159,31 @@ function closeSheet() {
     b.classList.remove('active');
     b.setAttribute('aria-selected', 'false');
   }
+  syncSheetPanelState(null);
+  if (wasOpen && restoreFocus) {
+    const target = sheetReturnFocus;
+    if (target && target.isConnected && !target.hidden) {
+      try {
+        target.focus({ preventScroll: true });
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  sheetReturnFocus = null;
 }
 
-function openSheet(side: 'left' | 'right' | 'log') {
+function openSheet(side: SheetSide, trigger?: HTMLElement | null) {
   const was = document.body.classList.contains(`sheet-open-${side}`);
-  closeSheet();
+  const returnTo =
+    trigger ||
+    (document.activeElement && (document.activeElement as HTMLElement).closest('#sheetTabs')
+      ? (document.activeElement as HTMLElement)
+      : null) ||
+    document.querySelector<HTMLElement>(`#sheetTabs button[data-sheet="${side}"]`);
+  closeSheet(false);
   if (was) return;
+  sheetReturnFocus = returnTo;
   document.body.classList.add('ui-sheet-open', `sheet-open-${side}`);
   const bd = $('sheetBackdrop');
   if (bd) {
@@ -854,10 +1191,32 @@ function openSheet(side: 'left' | 'right' | 'log') {
     // 下一帧再上透明度, 保证 transition 生效
     requestAnimationFrame(() => bd.classList.add('show'));
   }
+  syncSheetPanelState(side);
   const btn = document.querySelector<HTMLElement>(`#sheetTabs button[data-sheet="${side}"]`);
   if (btn) {
     btn.classList.add('active');
     btn.setAttribute('aria-selected', 'true');
+  }
+  // 打开时把焦点送进面板 (首个可聚焦控件; 无则聚焦面板容器本身)。
+  const panel = $(SHEET_PANEL[side]);
+  if (panel) {
+    const first = panel.querySelector<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    if (first) {
+      try {
+        first.focus({ preventScroll: true });
+      } catch {
+        /* ignore */
+      }
+    } else {
+      if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1');
+      try {
+        panel.focus({ preventScroll: true });
+      } catch {
+        /* ignore */
+      }
+    }
   }
 }
 
@@ -872,6 +1231,16 @@ function isTypingTarget(t: EventTarget | null): boolean {
  * 折叠状态持久化 / 右侧 Tab / 移动上拉面板 / 帮助与设置弹卡 / H、M 快捷键。
  */
 export function initHud(): void {
+  // 限时操作条快捷键最早注册: 命中 1..n / Esc 后 preventDefault, 后续 H/M、
+  // 选牌 Enter/Esc 监听器各自检查 defaultPrevented 让路。
+  document.addEventListener('keydown', handleClaimShortcut);
+  // UI-06: 移动 sheet 打开时 Esc 关闭并把焦点还给触发它的 tab 按钮 (先于选牌/弹卡 Esc)。
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.key !== 'Escape') return;
+    if (!document.body.classList.contains('ui-sheet-open')) return;
+    e.preventDefault();
+    closeSheet(true);
+  });
   // 折叠状态 (localStorage mj_ui_left / mj_ui_right)
   applyCollapse('left', loadCollapsed('left'), false);
   applyCollapse('right', loadCollapsed('right'), false);
@@ -883,6 +1252,8 @@ export function initHud(): void {
 
   $('leftToggle')?.addEventListener('click', () => toggleCollapse('left'));
   $('rightToggle')?.addEventListener('click', () => toggleCollapse('right'));
+  $('logToggle')?.addEventListener('click', toggleLogExpanded);
+  setLogExpanded(false);
 
   $('tabStatus')?.addEventListener('click', () => setRightTab('status'));
   $('tabStats')?.addEventListener('click', () => setRightTab('stats'));
@@ -891,10 +1262,24 @@ export function initHud(): void {
   for (const b of document.querySelectorAll<HTMLElement>('#sheetTabs button')) {
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-selected', 'false');
-    b.addEventListener('click', () => openSheet(b.dataset.sheet as 'left' | 'right' | 'log'));
+    b.addEventListener('click', () => openSheet(b.dataset.sheet as SheetSide, b));
   }
   const bd = $('sheetBackdrop');
-  bd?.addEventListener('click', closeSheet);
+  bd?.addEventListener('click', () => closeSheet(true));
+
+  // 结算弹窗 (UI-03): 只有关闭按钮 / 遮罩 / Esc 可关; 不监听任意点击, 不设自动关闭定时器。
+  const winDlg = $<HTMLDialogElement>('winOverlay');
+  if (winDlg) {
+    winDlg.addEventListener('click', (e) => {
+      if (e.target === winDlg) dismissWinOverlay();
+    });
+    winDlg.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      dismissWinOverlay();
+    });
+  }
+  $('winCloseBtn')?.addEventListener('click', () => dismissWinOverlay());
+  $('winReopenBtn')?.addEventListener('click', () => showWinOverlay());
 
   // 帮助 / 设置弹卡
   $('btnHelp')?.addEventListener('click', (e) => {
@@ -920,6 +1305,7 @@ export function initHud(): void {
     if (e.defaultPrevented || e.repeat || isTypingTarget(e.target)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (document.querySelector('dialog[open]')) return;
+    if (claimBarUrgent && isClaimBarOpen()) return;
     const k = e.key.toLowerCase();
     if (k === 'h') {
       togglePop('help');
@@ -939,7 +1325,9 @@ export function initHud(): void {
   }
 
   window.addEventListener('resize', () => {
-    if (!isMobile()) closeSheet();
+    if (!isMobile()) closeSheet(false);
+    const logFeed = $('logFeed');
+    if (logFeed) logFeed.scrollTop = logFeed.scrollHeight;
     if (isShortDesktop()) {
       applyCollapse('left', false, false);
     } else {
@@ -979,13 +1367,15 @@ export {
   hideClaimBar,
   showClaimBar,
   CLAIM_LABEL,
+  syncTurnClock,
+  handleClaimShortcut,
   hideLoader,
   startTurnCountdown,
   stopTurnCountdown,
   showWinOverlay,
   hideWinOverlay,
   hideErrorOverlay,
-  armWinOverlayAutoDismiss,
+  armWinOverlayDismiss,
   autoSortEnabled,
   toggleAutoSort,
   currentSpeed,

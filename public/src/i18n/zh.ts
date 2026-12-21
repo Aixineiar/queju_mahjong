@@ -24,7 +24,8 @@ export const ZH: Record<string, string> = {
   panelMatch: '对局',
   panelSituation: '场况',
   panelLog: '战况',
-  panelMatchNote: '庄家连庄 · 本场加算 · 当前行动者高亮',
+  // D-04 / RULE-07: 本场 (honba) 只计数不计分; 连庄加番按连续庄家胡牌另计 (旧稿误称本场参与加番)
+  panelMatchNote: '庄家连庄 · 本场只计数不计分 · 连庄加番另计 · 当前行动者高亮',
   opsTitle: '操作',
   recentDiscards: '最近弃牌',
   noDiscards: '暂无弃牌',
@@ -218,6 +219,11 @@ export const ZH: Record<string, string> = {
   claimActionableOnly: '可操作',
   // 自摸选项/认领窗口倒计时后缀 (showClaimBar)
   claimCountdownFmt: '（{sec}s）',
+  // 限时操作条无障碍 (role=alertdialog + assertive live + 数字/Esc 快捷键)
+  claimBarLabel: '操作选择',
+  claimLiveFmt: '{desc}。可操作：{actions}。按数字键 1–{count} 选择，Esc 过。剩余 {sec} 秒。',
+  claimLiveNoTimeFmt: '{desc}。可操作：{actions}。按数字键 1–{count} 选择，Esc 过。',
+  claimTimeUp: '操作时间到。',
   // 键盘选牌回显 (interaction.echoSelection, HUD + aria-live)
   selectionEchoFmt: '已选 {tile} · 第 {idx}/{total} 张',
   toastAddKongFmt: '{dir} 续杠',
@@ -244,6 +250,16 @@ export const ZH: Record<string, string> = {
   logDiscardFmt: '{dir} 打出 {tile}',
   logMeldFmt: '{dir} 宣布「{action}」',
   logWinFmt: '{who} 胡牌 · {fan} 番',
+  // ---- 战况记录贴底 / 本局赢家明示 (fix-hud) ----
+  tipLogExpand: '展开战况记录',
+  tipLogCollapse: '收起战况记录',
+  winnerKicker: '本局赢家',
+  winnerTag: '赢家',
+  winnerSeatFmt: '{dir}家',
+  winnerSelfDrawTag: '自摸',
+  winnerPointFmt: '{dir}点炮',
+  winnerDrawKicker: '本局流局',
+  winnerDrawSub: '无人胡牌',
   tenpaiLabel: '听牌判定',
   tenpaiYes: '听',
   tenpaiNo: '未听',
@@ -266,6 +282,90 @@ export const ZH: Record<string, string> = {
   tipRoll: '投骰子决定庄家与牌墙起点',
   tipDeal: '庄家开始发牌',
   tipTestDeal: '调试: 按指定场景发牌 (仅 DBG 模式)',
+  // ---- P1-UI: 静态无障碍 / 文档标题 / 结算 / 重连 / 回放 / 大厅 / 牌张本地化 ----
+  docTitleLobby: '雀局 · 雅座',
+  docTitleGame: '雀局 · 牌桌',
+  docTitleReplay: '雀局 · 战报回放',
+  ariaMatchStatus: '对局状态',
+  ariaPlayersBox: '对局玩家',
+  ariaSituationTabs: '场况与统计',
+  ariaSheetTabs: '面板切换',
+  ariaDock: '行动',
+  ariaTestScenario: '测试发牌场景',
+  ariaClose: '关闭',
+  tipLiveMatch: '实时对局',
+  langSwitchTitle: '切换语言',
+  claimHintLabel: '听牌提示',
+  winCloseBtn: '查看牌桌',
+  winReopenBtn: '上局结算',
+  reconnectBannerFmt: '连接已断开，{sec} 秒后重试（第 {n} 次）',
+  reconnectRetryBtn: '立即重试',
+  tileWanFmt: '{n}万',
+  tileTongFmt: '{n}筒',
+  tileTiaoFmt: '{n}条',
+  tileFengEast: '東',
+  tileFengSouth: '南',
+  tileFengWest: '西',
+  tileFengNorth: '北',
+  tileFengRed: '中',
+  tileFengGreen: '發',
+  tileFengWhite: '白',
+  tileListSep: '、',
+  replaySubtitle: '每局结算自动落盘的 JSON 战报 — 番型明细 / 各家手牌 / 总分, 用于复盘与计分仲裁',
+  replayLoading: '加载中…',
+  replayEmpty: '暂无战报 — 完成一局胡牌或流局后自动生成',
+  replayColTime: '时间',
+  replayColRoom: '房间',
+  replayColResult: '结果',
+  replayColFan: '番数',
+  replayColScores: '各家总分',
+  replayColShare: '分享',
+  replayWinBadgeFmt: '{seat} 胡',
+  replayFanFmt: '{n} 番',
+  replayShareLink: '复制该战报链接',
+  replayBack: '← 返回列表',
+  replayCopyLink: '复制链接',
+  replayDownloadJson: '下载 JSON',
+  replayCopied: '链接已复制',
+  replayCopyFail: '复制失败, 请手动复制地址栏链接',
+  replayDownloadFailFmt: '战报下载失败: {err}',
+  replayDetailWinFmt: '{seat} 胡牌 · {fan} 番',
+  replayRoomFmt: '房间 {room}',
+  replayLoadAuth: '需要鉴权: 服务端已设置 ROOMS_API_TOKEN',
+  replayListFailFmt: '战报列表加载失败: {err}',
+  replayDetailFailFmt: '战报加载失败: {err}',
+  replayHand: '暗手',
+  replayMeld: '副露',
+  replayTableCaption: '战报列表',
+  lobbySeatTakenFmt: '{dir}位已被占用，请重选座位',
+  lobbySeatRequired: '请选择一个联机座位',
+  // ---- 番型明细名 (仅展示层英文; 规则/计分数据仍为中文原值) ----
+  fanSelfDraw: '自摸',
+  fanSevenPairs: '七对',
+  fanAllChows: '平和',
+  fanAllPungs: '碰碰胡',
+  fanAllSimples: '断幺',
+  fanMissingSuit: '缺一门',
+  fanFullFlush: '清一色',
+  fanHalfFlush: '混一色',
+  fanAllHonors: '字一色',
+  fanDealer: '庄家',
+  fanConcealedHand: '门前清',
+  fanNoHonors: '无字',
+  fanRobbingKong: '抢杠胡',
+  fanAfterKong: '杠上开花',
+  fanLastTile: '海底捞月',
+  fanSingleWait: '单钓将',
+  fanClosedWait: '坎张',
+  fanEdgeWait: '边张',
+  fanMixedTripleChow: '三色三同顺',
+  fanPureStraight: '一气通贯',
+  fanThreeConcealedPungs: '三暗刻',
+  fanTwoConcealedPungs: '双暗刻',
+  fanMixedShiftedChows: '三色三节高',
+  fanAllClaimed: '全求人',
+  fanConcealedSelfDraw: '不求人',
+  fanFiveGates: '五门齐',
 };
 
 // 简单占位符填充 (与 claim-buttons.ts 的 fmt 同构, 此处内联避免跨模块依赖)
@@ -274,7 +374,7 @@ export function fmtFill(tpl: string, vars: Record<string, string | number>): str
 }
 
 /**
- * 按 data-i18n / data-i18n-ph / data-i18n-title 属性替换 HTML 静态文本。
+ * 按 data-i18n / data-i18n-ph / data-i18n-title / data-i18n-aria 属性替换 HTML 静态文本。
  * 每个页面入口 (main.ts / lobby.ts) 启动时调用一次; locale 路由见 index.ts。
  * 只在调用期访问 document, 模块导入本身在 Node 下安全 (单元测试可直接 import 字典)。
  */
@@ -291,5 +391,10 @@ export function applyI18n(dict: Record<string, string> = ZH): void {
   document.querySelectorAll<HTMLElement>('[data-i18n-title]').forEach((el) => {
     const v = dict[el.getAttribute('data-i18n-title') || ''];
     if (typeof v === 'string') el.setAttribute('title', v);
+  });
+  // data-i18n-aria → aria-label 属性 (图标/区域等无可读文字的无障碍名)
+  document.querySelectorAll<HTMLElement>('[data-i18n-aria]').forEach((el) => {
+    const v = dict[el.getAttribute('data-i18n-aria') || ''];
+    if (typeof v === 'string') el.setAttribute('aria-label', v);
   });
 }

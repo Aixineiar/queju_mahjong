@@ -1,0 +1,2691 @@
+/* ============================================================
+   feedback.css — 关键时刻表现层 (fix-feedback)
+   ------------------------------------------------------------
+   作用域仅限:
+     #winOverlay / #winCard / #winInfo   → 胡牌/自摸/流局 结算 & 点炮归属
+     #claimBar / #claimBtns .cb-*        → 认领按钮强调 (碰/杠/暗杠/续杠)
+     #feedbackLayer / .fb-meld           → 碰杠形成 callout
+   不触碰顶栏/左右面板/战况/底栏 (fix-hud 主写), 也不改 3D 场景。
+   颜色全部引用 tokens.css 令牌; 动效全部为「入场/离场」, 结束态即普通可读状态。
+   prefers-reduced-motion: 关闭所有关键帧动画, 静态信息完整可读。
+   ============================================================ */
+
+/* ============================================================
+   1. 结算弹窗容器: 长番型/窄屏/矮横屏可滚动, 关闭按钮常驻
+   ============================================================ */
+#winOverlay.dialog {
+  width: min(94vw, 468px);
+  max-width: min(94vw, 468px);
+  max-height: min(97vh, 800px);
+  max-height: min(97dvh, 800px);
+  margin: auto;
+}
+
+#winOverlay #winCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: min(95vh, 760px);
+  max-height: min(95dvh, 760px);
+  padding: 0;
+  overflow: hidden;
+  text-align: center;
+  border: 1px solid var(--brass-line);
+  border-radius: 18px;
+  background:
+    radial-gradient(120% 70% at 50% -10%, rgba(211, 172, 94, 0.18), transparent 62%),
+    linear-gradient(180deg, #241c13 0%, #1b1510 52%, #15110d 100%);
+  box-shadow:
+    0 30px 70px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(211, 172, 94, 0.16),
+    0 0 46px rgba(211, 172, 94, 0.1),
+    inset 0 1px 0 rgba(239, 210, 140, 0.2),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+/* 描金内框 (纯装饰, 不拦点击/不挡焦点) */
+#winOverlay #winCard::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border: 1px solid rgba(211, 172, 94, 0.26);
+  border-radius: 12px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* 顶部斜掠光带 (只在入场时亮一下) */
+#winOverlay #winCard::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(115deg, transparent 28%, rgba(239, 210, 140, 0.1) 46%, transparent 62%);
+  transform: translateX(-130%);
+  opacity: 0;
+}
+
+#winOverlay #winCard > * {
+  position: relative;
+  z-index: 1;
+}
+
+#winOverlay #winTitle {
+  flex: 0 0 auto;
+  margin: 14px 20px 0;
+  padding-top: 2px;
+  font-family: var(--font-serif);
+  font-size: clamp(24px, 5.4vw, 30px);
+  font-weight: 700;
+  letter-spacing: 0.42em;
+  text-indent: 0.42em;
+  line-height: 1.25;
+  color: var(--brass-bright);
+  text-shadow:
+    0 0 26px var(--brass-glow),
+    0 1px 0 rgba(0, 0, 0, 0.65);
+}
+
+#winOverlay #winTitle::after {
+  content: '';
+  display: block;
+  width: 56px;
+  height: 2px;
+  margin: 6px auto 0;
+  background: linear-gradient(90deg, transparent, var(--brass), transparent);
+  opacity: 0.85;
+}
+
+#winOverlay.settle.draw-title #winTitle,
+#winOverlay #winCard.draw #winTitle {
+  color: var(--paper-dim);
+  text-shadow: none;
+}
+
+/* 滚动主区: 标题+关闭按钮之外的中间内容 */
+#winOverlay #winInfo {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 4px;
+  padding: 2px 20px 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--brass-line) transparent;
+}
+
+#winOverlay #winInfo::-webkit-scrollbar {
+  width: 6px;
+}
+
+#winOverlay #winInfo::-webkit-scrollbar-thumb {
+  background: var(--brass-line);
+  border-radius: 3px;
+}
+
+/* 关闭 / 查看牌桌按钮: 常驻底部, 不被滚走/裁切 */
+#winOverlay #winCloseBtn {
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 4px auto 15px;
+  min-width: 150px;
+  padding: 8px 30px;
+  border-radius: 999px;
+  border-color: var(--brass-glow);
+  letter-spacing: 0.2em;
+  text-indent: 0.2em;
+  color: var(--brass-bright);
+  background: linear-gradient(180deg, #4a3a20, #2d2213);
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(239, 210, 140, 0.2);
+}
+
+#winOverlay #winCloseBtn:hover {
+  border-color: var(--brass);
+  box-shadow:
+    0 6px 22px rgba(0, 0, 0, 0.42),
+    0 0 18px var(--brass-faint),
+    inset 0 1px 0 rgba(239, 210, 140, 0.26);
+}
+
+#winOverlay #winCloseBtn:focus-visible {
+  outline: 2px solid var(--jade-bright);
+  outline-offset: 2px;
+  box-shadow:
+    var(--focus-ring),
+    0 6px 18px rgba(0, 0, 0, 0.38);
+}
+
+/* ============================================================
+   2. 结算内容: 赢家揭示 / 点炮关系 / 手牌 / 番型 / 总分
+   ============================================================ */
+.fb-win {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.fb-win > * + * {
+  margin-top: 9px;
+}
+
+/* ---- 2.1 赢家揭示 (印章 + 赢家座位/名字 + 胡牌方式) ---- */
+.fb-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 2px 0;
+  text-align: left;
+}
+
+.fb-seal {
+  position: relative;
+  flex: 0 0 auto;
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  color: #ffe8c8;
+  background:
+    radial-gradient(circle at 32% 24%, rgba(255, 205, 155, 0.35), transparent 45%),
+    linear-gradient(155deg, #cc573e 0%, #a23a25 52%, #7b2a18 100%);
+  border: 1.5px solid rgba(255, 214, 170, 0.5);
+  box-shadow:
+    0 0 28px rgba(201, 80, 58, 0.35),
+    0 8px 18px rgba(0, 0, 0, 0.45),
+    inset 0 0 0 2px rgba(255, 224, 185, 0.18),
+    inset 0 0 18px rgba(0, 0, 0, 0.35);
+  transform: rotate(-3deg);
+}
+
+.fb-seal-ring {
+  position: absolute;
+  inset: 4px;
+  border: 1px solid rgba(255, 226, 190, 0.4);
+  border-radius: 8px;
+  pointer-events: none;
+}
+
+.fb-seal-glyph {
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.fb-win[data-method='draw'] .fb-seal {
+  color: var(--paper-dim);
+  background:
+    radial-gradient(circle at 32% 24%, rgba(241, 232, 212, 0.12), transparent 45%),
+    linear-gradient(155deg, #3b3328 0%, #28221a 55%, #1c1712 100%);
+  border-color: var(--brass-line);
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.4),
+    inset 0 0 0 2px rgba(211, 172, 94, 0.12);
+}
+
+.fb-hero-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fb-kicker {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.22em;
+  color: var(--brass);
+  text-transform: uppercase;
+}
+
+.fb-winner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 3px;
+  min-width: 0;
+}
+
+.fb-seat-chip {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--brass);
+  background: radial-gradient(circle at 35% 28%, rgba(239, 210, 140, 0.22), rgba(0, 0, 0, 0.25));
+  color: var(--brass-bright);
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.fb-winner-name {
+  min-width: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(20px, 5vw, 25px);
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+  color: var(--paper);
+  overflow-wrap: anywhere;
+}
+
+.fb-draw-title {
+  margin-top: 4px;
+  font-size: clamp(17px, 4.6vw, 21px);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--paper-dim);
+}
+
+.fb-method-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 6px;
+}
+
+.fb-method-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-family: var(--font-serif);
+  font-size: var(--fs-md);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1.4;
+  color: var(--paper-on-jade);
+  background: linear-gradient(180deg, #3f8f68, var(--jade-deep));
+  border: 1px solid rgba(111, 199, 154, 0.6);
+  box-shadow: 0 3px 12px rgba(36, 92, 66, 0.35);
+  white-space: nowrap;
+}
+
+.fb-win[data-method='point'] .fb-method-badge {
+  color: #fff1e6;
+  background: linear-gradient(180deg, var(--cinnabar), var(--cinnabar-deep));
+  border-color: var(--cinnabar-line);
+  box-shadow: 0 3px 14px rgba(201, 80, 58, 0.36);
+}
+
+.fb-method-note {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.08em;
+  color: var(--paper-faint);
+}
+
+.fb-win-tile {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--brass-line);
+  background: rgba(0, 0, 0, 0.24);
+  white-space: nowrap;
+}
+
+.fb-win-tile-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--paper-faint);
+}
+
+.fb-win-tile-name {
+  font-family: var(--font-serif);
+  font-size: var(--fs-md);
+  color: var(--brass-bright);
+}
+
+/* ---- 2.2 点炮关系 (点炮者 → 胡牌者; 文字+箭头, 不只颜色) ---- */
+.fb-duel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--cinnabar-line);
+  background:
+    linear-gradient(90deg, rgba(201, 80, 58, 0.22) 0%, rgba(201, 80, 58, 0.06) 36%, rgba(211, 172, 94, 0.05) 64%, rgba(211, 172, 94, 0.2) 100%);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.28);
+}
+
+.fb-duel-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fb-duel-role {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.18em;
+  text-indent: 0.18em;
+  line-height: 1.2;
+}
+
+.fb-duel-shooter .fb-duel-role {
+  color: var(--cinnabar-bright);
+}
+
+.fb-duel-winner .fb-duel-role {
+  color: var(--brass-bright);
+}
+
+.fb-duel-who {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fb-duel-seat {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.fb-duel-shooter .fb-duel-seat {
+  color: var(--cinnabar-bright);
+}
+
+.fb-duel-winner .fb-duel-seat {
+  color: var(--brass-bright);
+}
+
+.fb-duel-name {
+  min-width: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.3;
+  color: var(--paper);
+  overflow-wrap: anywhere;
+}
+
+.fb-duel-arrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  color: var(--cinnabar-bright);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+}
+
+.fb-duel-arrow-glyph {
+  font-size: 22px;
+  line-height: 1;
+  text-shadow: 0 0 14px rgba(229, 117, 79, 0.45);
+}
+
+/* ---- 2.3 赢家手牌 (小牌面, 和牌张高亮+★) ---- */
+#winInfo .fb-hand {
+  padding: 7px 8px 8px;
+  border: 1px solid var(--brass-faint);
+  border-radius: 11px;
+  background: rgba(0, 0, 0, 0.2);
+  text-align: center;
+}
+
+#winInfo .fb-hand > .fb-section-title {
+  display: block;
+  margin-bottom: 5px;
+}
+
+.fb-hand-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 4px;
+}
+
+.fb-hand-tile {
+  position: relative;
+  min-width: 27px;
+  padding: 3px 3px 2px;
+  border-radius: 5px;
+  border: 1px solid #b09a72;
+  border-bottom-width: 3px;
+  background: linear-gradient(180deg, #f6efdd, #d7c7a6);
+  color: #2a2017;
+  font-family: var(--font-serif);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  box-shadow: 0 2px 3px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+}
+
+.fb-hand-tile.is-winning {
+  color: #5c1d0e;
+  background: linear-gradient(180deg, #fff0c8, #edc67d);
+  border-color: var(--brass);
+  box-shadow:
+    0 0 0 2px rgba(239, 210, 140, 0.35),
+    0 0 16px var(--brass-glow),
+    0 2px 3px rgba(0, 0, 0, 0.35);
+}
+
+.fb-hand-win-mark {
+  position: absolute;
+  top: -8px;
+  right: -4px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--cinnabar-bright);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+/* ---- 2.4 番型表 (保留 .winFan/.winFanRow/.winFanTotal 类, 继续逐行点线) ---- */
+.fb-section {
+  text-align: left;
+}
+
+.fb-section-title {
+  font-family: var(--font-serif);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  color: var(--brass);
+}
+
+.fb-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.fb-section-meta {
+  font-size: var(--fs-xs);
+  color: var(--paper-faint);
+}
+
+#winInfo .winFan {
+  margin: 0;
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#winInfo .winFanRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 1px 2px;
+  font-size: var(--fs-sm);
+  border-radius: 4px;
+}
+
+#winInfo .winFanRow:nth-child(odd) {
+  background: rgba(241, 232, 212, 0.035);
+}
+
+#winInfo .winFanRow .fname {
+  color: var(--paper-dim);
+}
+
+#winInfo .winFanRow .leader {
+  flex: 1;
+  border-bottom: 1px dotted var(--brass-line);
+  transform: translateY(-3px);
+}
+
+#winInfo .winFanRow .ffan {
+  color: var(--brass-bright);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#winInfo .winFanTotal {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding: 6px 2px 0;
+  border-top: 1px solid var(--brass-line);
+  font-size: var(--fs-md);
+  color: var(--paper-dim);
+  letter-spacing: 0.12em;
+}
+
+#winInfo .winFanTotal b {
+  font-family: var(--font-serif);
+  font-size: 23px;
+  line-height: 1.1;
+  color: var(--brass-bright);
+  letter-spacing: 0.02em;
+  text-shadow: 0 0 18px var(--brass-glow);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 2.5 各家总分 (保留 .winScores/.wsCell/.d/.delta; 增加赢家/点炮者标签和本局分差) ---- */
+.fb-scores-sec > .fb-section-title {
+  display: block;
+  margin-bottom: 4px;
+}
+
+#winInfo .winScores {
+  margin-top: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+#winInfo .wsCell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  padding: 5px 2px 5px;
+  border-radius: 9px;
+  border: 1px solid var(--brass-faint);
+  background: linear-gradient(180deg, rgba(241, 232, 212, 0.06), rgba(241, 232, 212, 0.02));
+}
+
+#winInfo .wsCell.me {
+  border-color: var(--jade-line);
+  background: linear-gradient(180deg, rgba(111, 199, 154, 0.18), rgba(111, 199, 154, 0.05));
+}
+
+#winInfo .wsCell.is-winner {
+  border-color: rgba(239, 210, 140, 0.68);
+  background: linear-gradient(180deg, rgba(211, 172, 94, 0.22), rgba(211, 172, 94, 0.05));
+  box-shadow:
+    0 0 16px rgba(211, 172, 94, 0.18),
+    inset 0 0 0 1px rgba(239, 210, 140, 0.14);
+}
+
+#winInfo .wsCell.is-shooter {
+  border-color: rgba(229, 117, 79, 0.62);
+  background: linear-gradient(180deg, rgba(201, 80, 58, 0.2), rgba(201, 80, 58, 0.04));
+}
+
+.ws-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  max-width: 100%;
+}
+
+#winInfo .wsCell .d {
+  font-size: var(--fs-xs);
+  color: var(--paper-faint);
+  letter-spacing: 0.14em;
+  line-height: 1.3;
+}
+
+#winInfo .wsCell.is-winner .d {
+  color: var(--brass-bright);
+}
+
+#winInfo .wsCell.is-shooter .d {
+  color: var(--cinnabar-bright);
+}
+
+.ws-tag {
+  padding: 1px 3px;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+  font-size: 9px;
+  line-height: 1.25;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.ws-tag-win {
+  color: var(--brass-bright);
+  background: rgba(211, 172, 94, 0.14);
+}
+
+.ws-tag-shoot {
+  color: var(--cinnabar-bright);
+  background: rgba(201, 80, 58, 0.14);
+}
+
+#winInfo .wsCell .delta {
+  font-size: var(--fs-md);
+  font-weight: 700;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: var(--paper-dim);
+}
+
+#winInfo .wsCell .delta.pos {
+  color: var(--pos);
+}
+
+#winInfo .wsCell .delta.neg {
+  color: var(--neg);
+}
+
+.ws-sub {
+  font-size: 10px;
+  line-height: 1.25;
+  color: var(--paper-faint);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-sub.pos {
+  color: var(--pos);
+}
+
+.ws-sub.neg {
+  color: var(--neg);
+}
+
+/* ---- 2.6 流局听牌 / 提示 ---- */
+.fb-tenpai {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  text-align: center;
+}
+
+.fb-tenpai-title {
+  flex: 0 0 100%;
+  font-family: var(--font-serif);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.18em;
+  color: var(--brass);
+}
+
+.fb-tenpai-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--brass-faint);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.05em;
+  color: var(--paper-faint);
+}
+
+.fb-tenpai-chip.is-yes {
+  color: var(--jade-bright);
+  border-color: var(--jade-line);
+  background: var(--jade-soft);
+}
+
+#winInfo .winNote {
+  margin-top: 0;
+  font-size: var(--fs-xs);
+  color: var(--paper-faint);
+  letter-spacing: 0.08em;
+}
+
+#winInfo .winErr {
+  margin-top: 0;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--cinnabar-line);
+  background: var(--cinnabar-soft);
+  font-size: var(--fs-xs);
+  color: var(--cinnabar-bright);
+  text-align: center;
+}
+
+/* ============================================================
+   3. 入场揭示 (仅入场; 结束态 = 上面的静态可读样式)
+   ============================================================ */
+#winOverlay #winCard.fb-reveal {
+  animation: fbCardIn 0.42s var(--ease-out) both;
+}
+
+#winOverlay #winCard.fb-reveal::after {
+  animation: fbSheen 1s 0.18s ease-out both;
+}
+
+#winOverlay #winCard.fb-reveal .fb-seal {
+  animation: fbSealStamp 0.52s 0.1s cubic-bezier(0.2, 0.9, 0.25, 1.18) both;
+}
+
+#winOverlay #winCard.fb-reveal .fb-hero-copy {
+  animation: fbRise 0.42s 0.16s var(--ease-out) both;
+}
+
+#winOverlay #winCard.fb-reveal .fb-duel {
+  animation: fbRise 0.42s 0.24s var(--ease-out) both;
+}
+
+#winOverlay #winCard.fb-reveal .fb-hand {
+  animation: fbRise 0.42s 0.28s var(--ease-out) both;
+}
+
+#winOverlay #winCard.fb-reveal .fb-section {
+  animation: fbRise 0.42s 0.32s var(--ease-out) both;
+}
+
+#winOverlay #winCard.fb-reveal .winFanRow {
+  animation: fbRise 0.34s var(--ease-out) both;
+  animation-delay: calc(0.32s + var(--fb-i, 0) * 40ms);
+}
+
+@keyframes fbCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fbSealStamp {
+  0% {
+    opacity: 0;
+    transform: scale(1.55) rotate(-10deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.94) rotate(-2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-3deg);
+  }
+}
+
+@keyframes fbRise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fbSheen {
+  0% {
+    opacity: 0;
+    transform: translateX(-130%);
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(130%);
+  }
+}
+
+/* ============================================================
+   4. 碰 / 杠 形成 callout (#feedbackLayer)
+   ============================================================ */
+#feedbackLayer.fb-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: calc(var(--topbar-h, 52px) + 11vh) 12px 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.fb-meld {
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(92vw, 480px);
+  padding: 9px 20px 9px 11px;
+  border-radius: 14px;
+  border: 1.5px solid var(--brass-line);
+  color: var(--paper);
+  background:
+    linear-gradient(115deg, rgba(32, 25, 18, 0.97), rgba(43, 33, 21, 0.95) 55%, rgba(24, 19, 14, 0.97));
+  box-shadow:
+    0 16px 42px rgba(0, 0, 0, 0.6),
+    0 0 0 1px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(239, 210, 140, 0.2);
+  will-change: transform, opacity;
+  animation: fbMeldIn 0.3s var(--ease-out) both;
+}
+
+.fb-meld[data-state='out'] {
+  animation: fbMeldOut 0.24s ease-in both;
+}
+
+/* 碰: 玉绿 */
+.fb-meld[data-kind='pong'] {
+  border-color: rgba(111, 199, 154, 0.62);
+  box-shadow:
+    0 16px 42px rgba(0, 0, 0, 0.6),
+    0 0 30px rgba(111, 199, 154, 0.18),
+    inset 0 1px 0 rgba(200, 255, 228, 0.16);
+}
+
+/* 明杠: 黄铜 */
+.fb-meld[data-kind='kong'] {
+  border-color: rgba(239, 210, 140, 0.7);
+  box-shadow:
+    0 16px 42px rgba(0, 0, 0, 0.6),
+    0 0 34px rgba(211, 172, 94, 0.24),
+    inset 0 1px 0 rgba(239, 210, 140, 0.24);
+}
+
+/* 暗杠: 玉绿双线 (区别于明杠的黄铜) */
+.fb-meld[data-kind='ckong'] {
+  border-color: rgba(111, 199, 154, 0.62);
+  box-shadow:
+    0 16px 42px rgba(0, 0, 0, 0.6),
+    0 0 32px rgba(63, 143, 104, 0.3),
+    inset 0 0 0 2px rgba(111, 199, 154, 0.22),
+    inset 0 1px 0 rgba(200, 255, 228, 0.14);
+}
+
+/* 续杠: 朱砂 */
+.fb-meld[data-kind='addKong'] {
+  border-color: rgba(229, 117, 79, 0.68);
+  box-shadow:
+    0 16px 42px rgba(0, 0, 0, 0.6),
+    0 0 32px rgba(201, 80, 58, 0.26),
+    inset 0 1px 0 rgba(255, 214, 186, 0.16);
+}
+
+.fb-meld-seal {
+  flex: 0 0 auto;
+  width: 50px;
+  height: 50px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  border: 1.5px solid currentColor;
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 25px;
+  line-height: 1;
+  transform: rotate(-4deg);
+}
+
+.fb-meld[data-kind='pong'] .fb-meld-seal {
+  color: var(--jade-bright);
+  background: rgba(36, 92, 66, 0.4);
+}
+
+.fb-meld[data-kind='kong'] .fb-meld-seal {
+  color: var(--brass-bright);
+  background: linear-gradient(155deg, rgba(74, 58, 32, 0.93), rgba(35, 27, 16, 0.9));
+}
+
+.fb-meld[data-kind='ckong'] .fb-meld-seal {
+  color: var(--jade-bright);
+  background: linear-gradient(155deg, rgba(36, 92, 66, 0.86), rgba(18, 42, 31, 0.92));
+  border-style: double;
+  border-width: 3px;
+}
+
+.fb-meld[data-kind='addKong'] .fb-meld-seal {
+  color: var(--cinnabar-bright);
+  background: linear-gradient(155deg, rgba(126, 44, 26, 0.9), rgba(52, 22, 15, 0.94));
+}
+
+.fb-meld-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+  text-align: left;
+}
+
+.fb-meld-kicker {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--paper-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.fb-meld-title {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.fb-meld-word {
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.06em;
+  color: var(--brass-bright);
+  white-space: nowrap;
+}
+
+.fb-meld[data-kind='pong'] .fb-meld-word,
+.fb-meld[data-kind='ckong'] .fb-meld-word {
+  color: var(--jade-bright);
+}
+
+.fb-meld[data-kind='addKong'] .fb-meld-word {
+  color: var(--cinnabar-bright);
+}
+
+.fb-meld-tile {
+  padding: 1px 7px 2px;
+  border-radius: 5px;
+  border: 1px solid #b09a72;
+  border-bottom-width: 2px;
+  background: linear-gradient(180deg, #f6efdd, #d7c7a6);
+  color: #2a2017;
+  font-family: var(--font-serif);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.fb-meld-detail {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.05em;
+  color: var(--paper-faint);
+}
+
+@keyframes fbMeldIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.86);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(1px) scale(1.035);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fbMeldOut {
+  0% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+}
+
+/* ============================================================
+   5. 认领按钮强调 (碰 / 杠 / 暗杠 / 续杠; 胡=win, 过=pass 沿用原样式)
+   ============================================================ */
+#claimBtns .cb-pong {
+  color: var(--jade-bright);
+  border-color: rgba(111, 199, 154, 0.6);
+  background: linear-gradient(180deg, rgba(45, 108, 79, 0.9), rgba(22, 46, 34, 0.95));
+  box-shadow:
+    inset 0 1px 0 rgba(200, 255, 228, 0.16),
+    0 4px 14px rgba(0, 0, 0, 0.32);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+#claimBtns .cb-kong,
+#claimBtns .cb-ckong,
+#claimBtns .cb-addkong {
+  color: var(--brass-bright);
+  border-color: rgba(239, 210, 140, 0.62);
+  background: linear-gradient(180deg, rgba(74, 58, 32, 0.95), rgba(36, 28, 16, 0.96));
+  box-shadow:
+    inset 0 1px 0 rgba(239, 210, 140, 0.22),
+    0 4px 14px rgba(0, 0, 0, 0.32);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+#claimBtns .cb-ckong {
+  border-style: double;
+  border-width: 3px;
+  padding-block: 7px;
+}
+
+#claimBtns .cb-addkong {
+  color: var(--cinnabar-bright);
+  border-color: rgba(229, 117, 79, 0.62);
+  background: linear-gradient(180deg, rgba(88, 36, 24, 0.95), rgba(44, 21, 15, 0.96));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 214, 186, 0.18),
+    0 4px 14px rgba(0, 0, 0, 0.32);
+}
+
+#claimBtns .cb-pong:hover,
+#claimBtns .cb-kong:hover,
+#claimBtns .cb-ckong:hover,
+#claimBtns .cb-addkong:hover {
+  filter: brightness(1.12);
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.45),
+    0 0 16px var(--brass-faint);
+}
+
+/* 认领条出现时按钮依次亮起 (入场; 不改变焦点/快捷键) */
+#claimBar.show #claimBtns button {
+  animation: fbClaimBtnIn 0.24s var(--ease-out) both;
+}
+
+#claimBar.show #claimBtns button:nth-child(2) {
+  animation-delay: 0.04s;
+}
+
+#claimBar.show #claimBtns button:nth-child(3) {
+  animation-delay: 0.08s;
+}
+
+#claimBar.show #claimBtns button:nth-child(4) {
+  animation-delay: 0.12s;
+}
+
+#claimBar.show #claimBtns button:nth-child(5) {
+  animation-delay: 0.16s;
+}
+
+@keyframes fbClaimBtnIn {
+  from {
+    opacity: 0.4;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ============================================================
+   6. 响应式: 窄屏 (≤480 / ≤360) 与矮横屏 (≤520 高)
+   ============================================================ */
+@media (max-width: 480px) {
+  #winOverlay #winCard {
+    border-radius: 16px;
+  }
+
+  #winOverlay #winTitle {
+    margin: 18px 16px 0;
+  }
+
+  #winOverlay #winInfo {
+    padding: 2px 15px 8px;
+  }
+
+  #winOverlay #winCloseBtn {
+    margin-bottom: 16px;
+  }
+
+  .fb-hero {
+    gap: 11px;
+  }
+
+  .fb-seal {
+    width: 58px;
+    height: 58px;
+    border-radius: 11px;
+  }
+
+  .fb-seal-glyph {
+    font-size: 29px;
+  }
+
+  .fb-win-tile {
+    margin-left: 0;
+  }
+
+  #winInfo .wsCell {
+    padding-inline: 1px;
+  }
+
+  .ws-tag {
+    font-size: 8.5px;
+    padding-inline: 2px;
+  }
+
+  .fb-duel {
+    padding: 9px 5px;
+    gap: 3px;
+  }
+
+  .fb-duel-name {
+    font-size: 12px;
+  }
+
+  .fb-meld {
+    gap: 9px;
+    padding: 8px 16px 8px 9px;
+  }
+
+  .fb-meld-seal {
+    width: 44px;
+    height: 44px;
+    font-size: 22px;
+  }
+
+  .fb-meld-word {
+    font-size: 20px;
+  }
+}
+
+@media (max-width: 360px) {
+  #winOverlay #winInfo {
+    padding-inline: 11px;
+  }
+
+  #winInfo .winScores {
+    gap: 4px;
+  }
+
+  .fb-seat-chip {
+    width: 26px;
+    height: 26px;
+    font-size: 15px;
+  }
+
+  .fb-duel-name {
+    font-size: 11.5px;
+  }
+
+  .fb-meld-kicker {
+    max-width: 190px;
+  }
+}
+
+@media (max-height: 520px) {
+  #winOverlay.dialog {
+    max-height: 95vh;
+    max-height: 95dvh;
+  }
+
+  #winOverlay #winCard {
+    max-height: 93vh;
+    max-height: 93dvh;
+    border-radius: 14px;
+  }
+
+  #winOverlay #winTitle {
+    margin-top: 12px;
+    font-size: 23px;
+  }
+
+  #winOverlay #winTitle::after {
+    margin-top: 5px;
+  }
+
+  #winOverlay #winInfo {
+    margin-top: 4px;
+    padding-bottom: 4px;
+  }
+
+  #winOverlay #winCloseBtn {
+    margin: 4px auto 11px;
+    padding: 6px 26px;
+    font-size: var(--fs-sm);
+  }
+
+  .fb-hero {
+    padding-top: 2px;
+  }
+
+  .fb-seal {
+    width: 50px;
+    height: 50px;
+  }
+
+  .fb-seal-glyph {
+    font-size: 25px;
+  }
+
+  .fb-winner-name {
+    font-size: 21px;
+  }
+
+  .fb-win > * + * {
+    margin-top: 8px;
+  }
+
+  #feedbackLayer.fb-layer {
+    padding-top: calc(var(--topbar-h, 52px) + 14px);
+  }
+
+  .fb-meld {
+    padding: 6px 16px 6px 8px;
+    gap: 9px;
+  }
+
+  .fb-meld-seal {
+    width: 40px;
+    height: 40px;
+    font-size: 20px;
+  }
+
+  .fb-meld-word {
+    font-size: 19px;
+  }
+
+  .fb-meld-detail {
+    display: none;
+  }
+}
+
+/* ============================================================
+   7. 减动效 / 高对比
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+  /* tokens.css 只压缩时长, 不归零 delay; 这里显式关闭所有关键帧并让最终状态直接可见 */
+  #winOverlay #winCard.fb-reveal,
+  #winOverlay #winCard.fb-reveal::after,
+  #winOverlay #winCard.fb-reveal *,
+  #claimBar.show #claimBtns button,
+  #feedbackLayer .fb-meld {
+    animation: none !important;
+  }
+
+  #winOverlay #winCard::after {
+    display: none;
+  }
+
+  #feedbackLayer .fb-meld {
+    opacity: 1;
+    transform: none;
+    transition: none !important;
+  }
+
+  #feedbackLayer .fb-meld[data-state='out'] {
+    opacity: 0;
+    transform: none;
+  }
+
+  #winOverlay #winCard.fb-reveal::after {
+    opacity: 0;
+  }
+}
+
+@media (prefers-contrast: more) {
+  #winOverlay #winCard {
+    border-width: 2px;
+  }
+
+  #winOverlay #winCard::before {
+    border-color: var(--brass-line);
+  }
+
+  #winInfo .wsCell.is-winner,
+  #winInfo .wsCell.is-shooter {
+    border-width: 2px;
+  }
+
+  .ws-tag {
+    border-width: 2px;
+  }
+}
+
+/* ============================================================
+   8. 第四轮 · 紧收令台 + “过”重绘 (Compact Gilded Court)
+   ------------------------------------------------------------
+   第三轮: 舞台固定 660/760 宽 + 按钮 flex:1 1 0 → 只剩“碰/过”时被拉成巨牌。
+   第四轮:
+     a) .action-stage 改为 fit-content + max-width: 由按钮内容决定宽度。
+     b) 每个动作按语义给 min-width; 按钮 flex:0 1 auto, 不再分食整条宽度。
+     c) “过”重绘为 素玉退让签: 牙白/温玉底 + 墨字 + 描金细框 + 朱砂 ESC 小印,
+        弃用深灰椭圆 / 大箭头 / PASS 英文; hintOnly 的“继续”仍是玉金长牌。
+   结构 / a11y / 键盘 / 计时 / 回调逻辑全部沿用 ui.ts, 本轮不改 JS 行为。
+   旧 .claim/.claim-btns 规则仍在 game.css, 由 #id 更高优先级覆盖。
+   ============================================================ */
+
+.action-stage {
+  position: fixed;
+  /* 第四轮关键: 宽度随按钮数/标签收缩, 不再固定 660/760。
+     居中改用 left/right:0 + margin:auto: 若用 left:50% + width:fit-content,
+     fixed 的可用宽只剩半屏, 812/375 的宽内容会被夹住溢出。 */
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  bottom: var(--action-band-bottom);
+  width: fit-content;
+  max-width: min(640px, calc(100vw - 24px));
+  z-index: 24;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  isolation: isolate;
+}
+
+/* 舞台暖金光晕: 只在令台显示时亮起; 永远 pointer-events:none */
+.action-stage::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: 112%;
+  height: 200%;
+  transform: translate(-50%, -50%);
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 52%, rgba(255, 198, 104, 0.22) 0%, rgba(255, 168, 70, 0.09) 38%, transparent 68%);
+  opacity: 0;
+  transition: opacity 0.28s var(--ease-out);
+}
+.action-stage:has(> #claimBar.show)::before {
+  opacity: 1;
+}
+
+/* ---------- 令台 (牌匾框) ---------- */
+#claimBar {
+  --claim-frame-r: 16px;
+  position: relative;
+  display: none;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 3px;
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+  padding: 6px 12px 6px;
+  border: 1px solid rgba(255, 219, 142, 0.72);
+  border-radius: var(--claim-frame-r);
+  background:
+    radial-gradient(ellipse 72% 130% at 50% 0%, rgba(255, 207, 118, 0.22) 0%, rgba(255, 177, 82, 0.06) 42%, transparent 70%),
+    repeating-linear-gradient(90deg, transparent 0 15px, rgba(255, 222, 160, 0.045) 15px 16px),
+    linear-gradient(180deg, #24190f 0%, #17100a 48%, #0d0906 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 196, 0.45),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.5),
+    inset 0 -12px 22px rgba(0, 0, 0, 0.38),
+    0 0 0 1px rgba(0, 0, 0, 0.9),
+    0 12px 28px rgba(0, 0, 0, 0.58),
+    0 0 26px rgba(255, 178, 78, 0.2);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--action-ink);
+  pointer-events: auto;
+  isolation: isolate;
+  transform-origin: 50% 100%;
+}
+#claimBar.show {
+  display: flex;
+  /* backwards 而非 both: 动画结束后不得把 transform:none 钉死, 否则 hover/active 的 transform 会被动画值覆盖 */
+  animation: r3StageIn var(--action-dur) var(--action-ease) backwards;
+}
+#claimBar.urgent {
+  border-color: rgba(255, 228, 160, 0.94);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 196, 0.5),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.5),
+    inset 0 -12px 22px rgba(0, 0, 0, 0.38),
+    0 0 0 1px rgba(0, 0, 0, 0.9),
+    0 12px 28px rgba(0, 0, 0, 0.58),
+    0 0 40px rgba(255, 136, 74, 0.3);
+}
+/* 到点: 只禁用按钮, 令台仍可读 (旧逻辑: 等权威消息才收起)。
+   第四轮: 去掉旧 grayscale(.55) 的“脏灰块”, 改为低饱和霜化 + 保留描边/墨字对比。 */
+#claimBar.expired {
+  opacity: 1;
+  filter: saturate(0.82) brightness(0.94);
+}
+
+/* 眉签: 复用既有 i18n (操作选择 / 听牌提示), 由 showClaimBar 写 data-kicker */
+#claimBar::before {
+  content: '◆ ' attr(data-kicker) ' ◆';
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 21px;
+  padding: 0 13px;
+  font-family: var(--font-serif);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  white-space: nowrap;
+  color: #2a1b08;
+  background: linear-gradient(180deg, #fff1bd 0%, #e0b25e 46%, #ad7b2d 100%);
+  border: 1px solid #fff0c4;
+  border-radius: 999px;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.5),
+    0 0 12px rgba(255, 197, 94, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  pointer-events: none;
+}
+
+/* 内嵌金线 + 四角铆钉 */
+#claimBar::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  z-index: 0;
+  border: 1px solid rgba(255, 219, 142, 0.26);
+  border-radius: calc(var(--claim-frame-r) - 4px);
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 8px 8px, rgba(255, 236, 180, 0.95) 0 1.4px, rgba(255, 236, 180, 0.25) 2px, transparent 2.8px) left top / 23px 23px no-repeat,
+    radial-gradient(circle at calc(100% - 8px) 8px, rgba(255, 236, 180, 0.95) 0 1.4px, rgba(255, 236, 180, 0.25) 2px, transparent 2.8px) right top / 23px 23px no-repeat,
+    radial-gradient(circle at 8px calc(100% - 8px), rgba(255, 236, 180, 0.95) 0 1.4px, rgba(255, 236, 180, 0.25) 2px, transparent 2.8px) left bottom / 23px 23px no-repeat,
+    radial-gradient(circle at calc(100% - 8px) calc(100% - 8px), rgba(255, 236, 180, 0.95) 0 1.4px, rgba(255, 236, 180, 0.25) 2px, transparent 2.8px) right bottom / 23px 23px no-repeat;
+}
+
+#claimBar #claimSub {
+  position: relative;
+  z-index: 1;
+  display: block;
+  align-self: center;
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 4px;
+  overflow: visible;
+  text-align: center;
+  font-family: var(--font-serif);
+  font-size: var(--action-sub-font, 13px);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.06em;
+  color: #f7e6bf;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  -webkit-line-clamp: unset;
+  -webkit-box-orient: initial;
+  overflow-wrap: anywhere;
+}
+
+#claimBtns {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* ---------- 令牌 (按钮) 基座 ---------- */
+#claimBtns button {
+  --cb-a: #46331b;
+  --cb-b: #23170c;
+  --cb-rim: #e9c786;
+  --cb-rim-hi: #fff0c2;
+  --cb-glow: rgba(255, 194, 104, 0.38);
+  --cb-radius: 12px;
+  --cb-ink: var(--action-ink);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  appearance: none;
+  /* 第四轮: 不再 flex:1 1 0 分食整条宽度; 只按内容+动作 min-width 自然取值 */
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: var(--action-btn-h);
+  height: var(--action-btn-h);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px 5px;
+  font-family: var(--font-serif);
+  font-size: var(--action-btn-font);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  text-indent: 0.05em;
+  color: var(--cb-ink);
+  background: linear-gradient(180deg, var(--cb-a), var(--cb-b));
+  border: 1px solid var(--cb-rim);
+  border-radius: var(--cb-radius);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.36),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.38),
+    inset 0 -10px 14px rgba(0, 0, 0, 0.34),
+    0 4px 0 rgba(0, 0, 0, 0.42),
+    0 8px 16px rgba(0, 0, 0, 0.4),
+    0 0 16px var(--cb-glow);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.6);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 0.16s var(--ease-out),
+    box-shadow 0.16s var(--ease-out),
+    filter 0.16s var(--ease-out),
+    border-color 0.16s var(--ease-out);
+}
+
+/* ---------- 动作专属色 / 纹饰 / 轮廓 ---------- */
+/* 胡 / 自摸胡: 朱砂漆 + 日轮光冠 + 冠形圆角 */
+#claimBtns .cb-win {
+  --cb-a: #b33322;
+  --cb-b: #54100b;
+  --cb-rim: #ffe19a;
+  --cb-rim-hi: #fff6d5;
+  --cb-glow: rgba(255, 116, 64, 0.58);
+  --cb-radius: 18px 18px 12px 12px;
+  color: #fff8e9;
+  background:
+    radial-gradient(ellipse 86% 120% at 50% -12%, rgba(255, 223, 150, 0.55) 0%, rgba(255, 185, 95, 0.2) 38%, transparent 66%),
+    repeating-conic-gradient(from -90deg at 50% -25%, rgba(255, 224, 155, 0.17) 0deg 5deg, transparent 5deg 15deg),
+    linear-gradient(180deg, #b33322 0%, #8a1f14 45%, #54100b 100%);
+  border-color: var(--cb-rim);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.55),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.35),
+    inset 0 -10px 16px rgba(0, 0, 0, 0.38),
+    0 4px 0 rgba(0, 0, 0, 0.45),
+    0 10px 20px rgba(0, 0, 0, 0.46),
+    0 0 24px var(--cb-glow);
+}
+
+/* 杠 (明杠): 琥珀铜金 + 方形印框 */
+#claimBtns .cb-kong {
+  --cb-a: #8a571a;
+  --cb-b: #39230a;
+  --cb-rim: #ffd98c;
+  --cb-rim-hi: #fff0c2;
+  --cb-glow: rgba(255, 190, 86, 0.48);
+  --cb-radius: 8px;
+  color: #fff4d6;
+  background:
+    linear-gradient(180deg, rgba(255, 234, 178, 0.34), transparent 26%),
+    repeating-linear-gradient(90deg, transparent 0 12px, rgba(255, 226, 160, 0.12) 12px 13px),
+    linear-gradient(180deg, #8a571a 0%, #654011 48%, #39230a 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.45),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.5),
+    inset 0 0 0 4px rgba(255, 219, 142, 0.28),
+    inset 0 -10px 14px rgba(0, 0, 0, 0.36),
+    0 4px 0 rgba(0, 0, 0, 0.42),
+    0 8px 16px rgba(0, 0, 0, 0.4),
+    0 0 20px var(--cb-glow);
+}
+
+/* 暗杠: 玄紫 + 菱框 / 双线 */
+#claimBtns .cb-ckong {
+  --cb-a: #4a377e;
+  --cb-b: #1a1330;
+  --cb-rim: #d7c5ff;
+  --cb-rim-hi: #f2eaff;
+  --cb-glow: rgba(151, 110, 255, 0.5);
+  --cb-radius: 4px;
+  color: #f6efff;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(199, 178, 255, 0.3), transparent 60%),
+    repeating-linear-gradient(45deg, transparent 0 16px, rgba(204, 187, 255, 0.06) 16px 17px),
+    linear-gradient(180deg, #4a377e 0%, #322457 48%, #1a1330 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 255, 0.4),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.5),
+    inset 0 0 0 4px rgba(215, 197, 255, 0.3),
+    inset 0 -10px 14px rgba(0, 0, 0, 0.38),
+    0 4px 0 rgba(0, 0, 0, 0.42),
+    0 8px 16px rgba(0, 0, 0, 0.4),
+    0 0 20px var(--cb-glow);
+}
+
+/* 续杠: 赤铜橙 + 斜切角 */
+#claimBtns .cb-addkong {
+  --cb-a: #9c4519;
+  --cb-b: #3d1808;
+  --cb-rim: #ffc07d;
+  --cb-rim-hi: #ffe6c8;
+  --cb-glow: rgba(255, 138, 61, 0.48);
+  --cb-radius: 14px 4px 14px 4px;
+  color: #fff3e0;
+  background:
+    linear-gradient(180deg, rgba(255, 210, 160, 0.3), transparent 28%),
+    repeating-linear-gradient(135deg, transparent 0 12px, rgba(255, 196, 130, 0.08) 12px 13px),
+    linear-gradient(180deg, #9c4519 0%, #75300f 46%, #3d1808 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.42),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.42),
+    inset 0 -10px 14px rgba(0, 0, 0, 0.36),
+    0 4px 0 rgba(0, 0, 0, 0.42),
+    0 8px 16px rgba(0, 0, 0, 0.4),
+    0 0 20px var(--cb-glow);
+}
+
+/* 碰: 翠玉 + 大圆角玉牌 */
+#claimBtns .cb-pong {
+  --cb-a: #1f6b50;
+  --cb-b: #082a20;
+  --cb-rim: #a9f2cf;
+  --cb-rim-hi: #e8fff4;
+  --cb-glow: rgba(74, 214, 155, 0.46);
+  --cb-radius: 24px;
+  color: #effff7;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(190, 255, 224, 0.32), transparent 58%),
+    repeating-linear-gradient(135deg, transparent 0 14px, rgba(180, 255, 220, 0.06) 14px 15px),
+    linear-gradient(180deg, #1f6b50 0%, #14503b 46%, #082a20 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(225, 255, 240, 0.42),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.36),
+    inset 0 -10px 14px rgba(0, 0, 0, 0.34),
+    0 4px 0 rgba(0, 0, 0, 0.42),
+    0 8px 16px rgba(0, 0, 0, 0.4),
+    0 0 20px var(--cb-glow);
+}
+
+/* 过: 素玉退让签 (第四轮重绘)
+   —— 牙白/温玉底 + 墨字 + 描金双线 + 朱砂 ESC 小印 + 空心圆留白纹。
+   弃用旧“深灰胶囊 + 巨型 → + 英文 PASS”: 现在是亮而克制的次级令牌, 不是禁用块。 */
+#claimBtns .cb-pass {
+  --cb-a: #efe4c9;
+  --cb-b: #c9b184;
+  --cb-rim: #e6cd97;
+  --cb-rim-hi: #fff8e2;
+  --cb-glow: rgba(255, 224, 160, 0.26);
+  --cb-radius: 12px;
+  color: #33291a;
+  background:
+    radial-gradient(120% 92% at 50% -12%, rgba(255, 253, 240, 0.92) 0%, rgba(255, 251, 235, 0.22) 44%, transparent 70%),
+    repeating-linear-gradient(90deg, transparent 0 7px, rgba(108, 80, 36, 0.05) 7px 8px),
+    linear-gradient(180deg, #f0e5ca 0%, #e2d2ac 50%, #c8b080 100%);
+  border-color: var(--cb-rim);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 250, 0.86),
+    inset 0 0 0 2px rgba(123, 91, 44, 0.3),
+    inset 0 -6px 10px rgba(95, 67, 30, 0.16),
+    0 3px 0 rgba(36, 25, 12, 0.68),
+    0 7px 14px rgba(0, 0, 0, 0.4),
+    0 0 14px rgba(255, 224, 160, 0.14);
+  text-shadow: 0 1px 0 rgba(255, 255, 246, 0.6);
+}
+
+/* 过: 比主令牌矮一级 (66→58 / 70→60), 宽度由 .cb-pass 的 min-width 收住 */
+#claimBtns button[data-action='pass'] {
+  min-height: var(--action-pass-h);
+  height: var(--action-pass-h);
+  font-size: var(--action-pass-font);
+}
+
+/* hintOnly 的“继续”: 玉金长牌 (与“过”区分, 专属“继续前行”语气) */
+#claimBar[data-hintonly='1'] #claimBtns .cb-pass {
+  --cb-a: #1b5a43;
+  --cb-b: #5a421b;
+  --cb-rim: #ffe4a2;
+  --cb-rim-hi: #fff8dc;
+  --cb-glow: rgba(255, 201, 104, 0.46);
+  --cb-radius: 999px;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 235, 170, 0.42), transparent 60%),
+    linear-gradient(100deg, #174c39 0%, #1f5a43 48%, #6e5222 100%);
+  border-color: var(--cb-rim);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 224, 0.5),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.35),
+    inset 0 -12px 18px rgba(0, 0, 0, 0.34),
+    0 4px 0 rgba(0, 0, 0, 0.42),
+    0 10px 20px rgba(0, 0, 0, 0.42),
+    0 0 24px var(--cb-glow);
+  color: #fffbe8;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+/* 动作最小宽度 (桌面): 两按钮态下碰 114×66 / 过 92×58 → 整台 236×100 左右。
+   所有宽度均为 min-width, 长标签仍可把按钮自然撑开。 */
+#claimBtns .cb-win {
+  min-width: 122px;
+}
+#claimBtns .cb-kong,
+#claimBtns .cb-ckong,
+#claimBtns .cb-addkong,
+#claimBtns .cb-pong {
+  min-width: 114px;
+}
+#claimBtns .cb-pass {
+  min-width: 92px;
+}
+#claimBtns button[data-action='pass']:not(:disabled) {
+  align-self: center;
+}
+/* hintOnly 单按钮: 宽而不满屏, 仍比“过”更有分量 */
+#claimBar[data-hintonly='1'] #claimBtns button {
+  flex: 0 0 auto;
+  min-width: 176px;
+  height: var(--action-btn-h);
+  min-height: var(--action-btn-h);
+  font-size: var(--action-btn-font);
+}
+
+/* 5–6 个同时选项: 用略小字号与紧凑内边距, 仍一屏一排 (太窄时允许换行, 绝不隐藏) */
+#claimBtns[data-count='5'],
+#claimBtns[data-count='6'] {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#claimBtns[data-count='5'] button,
+#claimBtns[data-count='6'] button {
+  flex: 0 1 auto;
+  min-width: 56px;
+  font-size: 22px;
+  letter-spacing: 0;
+  text-indent: 0;
+  padding-inline: 9px;
+}
+#claimBtns[data-count='6'] button {
+  font-size: 21px;
+  padding-inline: 8px;
+}
+#claimBtns[data-count='5'] button[data-action='pass'],
+#claimBtns[data-count='6'] button[data-action='pass'] {
+  min-width: 64px;
+}
+/* 5/6 的过只有 64px 宽: 藏掉淡纹, 保留 过 / ESC / 键帽 三层信息 (仍 aria-hidden 伪元素) */
+#claimBtns[data-count='5'] .cb-pass .cb-glyph,
+#claimBtns[data-count='6'] .cb-pass .cb-glyph {
+  display: none;
+}
+/* 7+ (data-many): 允许换行, 不隐藏任何选项 */
+#claimBtns[data-many='1'] {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#claimBtns[data-many='1'] button {
+  flex: 0 1 auto;
+  min-width: 56px;
+  font-size: 22px;
+  letter-spacing: 0;
+  text-indent: 0;
+  padding-inline: 8px;
+}
+
+/* ---------- 令牌内的无文本装饰层 (aria-hidden) ---------- */
+#claimBtns .cb-glyph {
+  position: absolute;
+  right: 7px;
+  bottom: -2px;
+  z-index: -1;
+  font-family: var(--font-serif);
+  font-size: 2.55em;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  text-indent: 0;
+  color: rgba(255, 240, 205, 0.15);
+  text-shadow: 0 0 14px rgba(255, 230, 170, 0.13);
+  pointer-events: none;
+}
+#claimBtns .cb-glyph::before {
+  content: '◆';
+}
+#claimBtns .cb-win .cb-glyph::before {
+  content: '✦';
+}
+#claimBtns .cb-kong .cb-glyph::before {
+  content: '❖';
+}
+#claimBtns .cb-ckong .cb-glyph::before {
+  content: '◈';
+}
+#claimBtns .cb-addkong .cb-glyph::before {
+  content: '✤';
+}
+#claimBtns .cb-pass .cb-glyph::before {
+  content: '○';
+}
+#claimBar[data-hintonly='1'] #claimBtns .cb-pass .cb-glyph::before {
+  content: '➤';
+}
+
+#claimBtns .cb-mark {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  z-index: 1;
+  font-family: var(--font-sans);
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  text-indent: 0;
+  color: rgba(255, 238, 195, 0.76);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+#claimBtns .cb-mark::before {
+  content: 'PLAY';
+}
+#claimBtns .cb-win .cb-mark::before {
+  content: 'HU';
+}
+#claimBtns .cb-kong .cb-mark::before {
+  content: 'KONG';
+}
+#claimBtns .cb-ckong .cb-mark::before {
+  content: 'AN KONG';
+}
+#claimBtns .cb-addkong .cb-mark::before {
+  content: 'ADD KONG';
+}
+#claimBtns .cb-pong .cb-mark::before {
+  content: 'PONG';
+}
+#claimBtns .cb-pass .cb-mark::before {
+  content: 'ESC';
+}
+#claimBar[data-hintonly='1'] #claimBtns .cb-pass .cb-mark::before {
+  content: 'GO';
+}
+
+#claimBtns .cb-gleam {
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: 0;
+  width: 44%;
+  z-index: 2;
+  transform: translateX(-180%) skewX(-20deg);
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 245, 214, 0.55) 50%, transparent 100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 数字键帽: 与 aria-keyshortcuts 同一组 1..n; hintOnly 不显示 */
+#claimBtns button::before {
+  content: attr(data-key);
+  position: absolute;
+  left: 7px;
+  top: 6px;
+  z-index: 2;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  text-indent: 0;
+  color: #1d1307;
+  background: linear-gradient(180deg, #fff0c2, #d5a95c);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 5px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+#claimBar[data-hintonly='1'] #claimBtns button::before {
+  display: none;
+}
+
+/* ---------- “过”专属细节: 墨键帽 / 朱砂 ESC 小印 / 留白空心圆 ---------- */
+#claimBtns .cb-pass::before {
+  color: #f7e8c0;
+  background: linear-gradient(180deg, #4d3c25 0%, #2a2116 100%);
+  border-color: rgba(255, 236, 185, 0.42);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+#claimBtns .cb-pass .cb-mark {
+  top: 7px;
+  right: 7px;
+  padding: 2px 4px 1px;
+  border-radius: 3px;
+  font-size: 7.5px;
+  letter-spacing: 0.06em;
+  color: #fff3da;
+  background: linear-gradient(180deg, #ae442e 0%, #83291a 100%);
+  box-shadow: 0 1px 2px rgba(54, 22, 10, 0.32), inset 0 1px 0 rgba(255, 236, 200, 0.32);
+  text-shadow: none;
+}
+#claimBtns .cb-pass .cb-glyph {
+  right: 6px;
+  bottom: 2px;
+  font-size: 1.15em;
+  color: rgba(100, 72, 30, 0.16);
+  text-shadow: none;
+}
+#claimBar[data-hintonly='1'] #claimBtns .cb-pass .cb-mark {
+  background: linear-gradient(180deg, #f1d48d, #b9873b);
+  color: #2a1b08;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+#claimBar[data-hintonly='1'] #claimBtns .cb-pass .cb-glyph {
+  right: 10px;
+  bottom: 0;
+  font-size: 2em;
+  color: rgba(255, 240, 200, 0.22);
+}
+
+/* 顶部细金线高光 */
+#claimBtns button::after {
+  content: '';
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  top: 3px;
+  height: 1px;
+  z-index: 1;
+  background: linear-gradient(90deg, transparent, rgba(255, 240, 200, 0.75), transparent);
+  pointer-events: none;
+}
+
+/* ---------- 交互态 ---------- */
+#claimBtns button:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.012);
+  border-color: var(--cb-rim-hi);
+  filter: brightness(1.07) saturate(1.05) drop-shadow(0 0 14px var(--cb-glow));
+  z-index: 2;
+}
+#claimBtns .cb-pass:hover:not(:disabled) {
+  filter: brightness(1.03) saturate(1.04) drop-shadow(0 0 13px rgba(255, 228, 165, 0.52));
+}
+#claimBtns button:hover:not(:disabled) .cb-gleam {
+  animation: r3GleamOnce 0.72s var(--ease-out) both;
+}
+#claimBtns button:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+  filter: brightness(0.9) saturate(1);
+  /* 按压立即到位: 不用过渡, 避免无帧/低帧环境下按下态看起来没变化 */
+  transition: none;
+}
+#claimBtns .cb-pass:active:not(:disabled) {
+  filter: brightness(0.92) saturate(1.02);
+}
+#claimBtns button:focus-visible {
+  outline: 3px solid #fff3c2;
+  outline-offset: 3px;
+  box-shadow:
+    0 0 0 7px rgba(8, 6, 3, 0.92),
+    0 0 26px rgba(255, 214, 128, 0.9);
+  z-index: 3;
+}
+/* 到点禁用: 保留形状/字/描边, 只降饱和与亮度; 不再 grayscale 成脏灰 */
+#claimBtns button:disabled {
+  cursor: not-allowed;
+  opacity: 0.78;
+  filter: saturate(0.62) brightness(0.86);
+  transform: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.18),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.34),
+    0 2px 6px rgba(0, 0, 0, 0.34);
+}
+#claimBar.expired #claimBtns .cb-pass:disabled {
+  color: #33291a;
+  text-shadow: none;
+}
+#claimBtns button:disabled .cb-gleam {
+  display: none;
+}
+
+/* win 的常驻流光: 慢呼吸, 不阻塞点击 */
+#claimBtns .cb-win .cb-gleam {
+  animation: r3Gleam 5.2s ease-in-out 1.4s infinite;
+}
+
+@keyframes r3StageIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes r3TokenIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes r3Gleam {
+  0% {
+    transform: translateX(-180%) skewX(-20deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.9;
+  }
+  55% {
+    transform: translateX(320%) skewX(-20deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(320%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+@keyframes r3GleamOnce {
+  0% {
+    transform: translateX(-180%) skewX(-20deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(320%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+/* 入场: 令台浮起 + 令牌依次亮起 (覆盖旧 fbClaimBtnIn 规则) */
+#claimBar.show #claimBtns button {
+  animation: r3TokenIn 0.26s var(--action-ease) backwards;
+}
+#claimBar.show #claimBtns button:nth-child(2) {
+  animation-delay: 0.04s;
+}
+#claimBar.show #claimBtns button:nth-child(3) {
+  animation-delay: 0.08s;
+}
+#claimBar.show #claimBtns button:nth-child(4) {
+  animation-delay: 0.12s;
+}
+#claimBar.show #claimBtns button:nth-child(5) {
+  animation-delay: 0.16s;
+}
+#claimBar.show #claimBtns button:nth-child(6) {
+  animation-delay: 0.2s;
+}
+#claimBar.show #claimBtns button:nth-child(7) {
+  animation-delay: 0.24s;
+}
+#claimBar.show #claimBtns button:nth-child(8) {
+  animation-delay: 0.28s;
+}
+
+/* hintOnly: 听牌锦囊 — 副标题更亮, 单按钮不铺满整行 */
+#claimBar[data-hintonly='1'] #claimSub {
+  color: #ffe6ae;
+  font-size: 14px;
+  padding: 0 8px;
+}
+#claimBar[data-hintonly='1'] #claimBtns {
+  justify-content: center;
+}
+
+/* ---------- 响应式: 桌面宽屏 (≥1600, 如 2040×1020) ---------- */
+@media (min-width: 1600px) {
+  :root {
+    --action-btn-h: 70px;
+    --action-pass-h: 60px;
+    --action-btn-font: 28px;
+    --action-pass-font: 24px;
+    --action-sub-font: 15px;
+  }
+  .action-stage {
+    max-width: min(640px, calc(100vw - 40px));
+  }
+  #claimBar {
+    --claim-frame-r: 18px;
+    padding: 7px 15px 8px;
+    gap: 4px;
+  }
+  #claimBar::before {
+    top: -15px;
+    height: 22px;
+    padding: 0 15px;
+    font-size: 11.5px;
+  }
+  #claimBar[data-hintonly='1'] #claimSub {
+    font-size: 16px;
+  }
+  #claimBtns {
+    gap: 10px;
+  }
+  #claimBtns button {
+    padding: 7px 13px 6px;
+  }
+  #claimBtns .cb-win {
+    min-width: 136px;
+  }
+  #claimBtns .cb-kong,
+  #claimBtns .cb-ckong,
+  #claimBtns .cb-addkong,
+  #claimBtns .cb-pong {
+    min-width: 126px;
+  }
+  #claimBtns .cb-pass {
+    min-width: 106px;
+  }
+  #claimBtns[data-count='5'] {
+    gap: 7px;
+  }
+  #claimBtns[data-count='5'] button {
+    font-size: 24px;
+    padding-inline: 10px;
+  }
+  #claimBtns[data-count='6'] button {
+    font-size: 22px;
+    padding-inline: 8px;
+  }
+  #claimBtns[data-count='5'] button[data-action='pass'],
+  #claimBtns[data-count='6'] button[data-action='pass'] {
+    min-width: 72px;
+  }
+}
+
+/* 1024–1279: 左右面板展开 → 限制舞台最大宽度为面板净宽 (初始 1280 不在此档) */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .action-stage {
+    max-width: calc(100vw - var(--panel-w-left) - var(--panel-w-right) - 68px);
+  }
+  #claimBtns .cb-win {
+    min-width: 98px;
+  }
+  #claimBtns .cb-kong,
+  #claimBtns .cb-ckong,
+  #claimBtns .cb-addkong,
+  #claimBtns .cb-pong {
+    min-width: 92px;
+  }
+  #claimBtns .cb-pass {
+    min-width: 76px;
+  }
+}
+
+/* 768–1023: 左栏 220 + 右侧折叠抽屉 46; 按钮最小宽度同档收缩 */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .action-stage {
+    max-width: calc(100vw - 220px - 46px - 24px);
+  }
+  #claimBtns button {
+    letter-spacing: 0.02em;
+    text-indent: 0.02em;
+  }
+  #claimBtns .cb-win {
+    min-width: 98px;
+  }
+  #claimBtns .cb-kong,
+  #claimBtns .cb-ckong,
+  #claimBtns .cb-addkong,
+  #claimBtns .cb-pong {
+    min-width: 92px;
+  }
+  #claimBtns .cb-pass {
+    min-width: 76px;
+  }
+}
+
+/* ---------- 响应式: 手机竖屏 (375×667 等) 专属布局 ---------- */
+@media (max-width: 767px) and (min-height: 521px), (max-width: 599px) and (max-height: 520px) {
+  :root {
+    --action-band-bottom: 27.8vh;
+    --action-btn-h: 64px;
+    --action-pass-h: 58px;
+    --action-btn-font: 24px;
+    --action-pass-font: 22px;
+    --action-sub-font: 13px;
+  }
+  .action-stage {
+    width: fit-content;
+    max-width: calc(100vw - 16px);
+  }
+  /* 4 个及以上/长标签: 仍用整宽宫格, 内容排得下; 两按钮/单继续不拉满 */
+  .action-stage:has(#claimBtns[data-count='3']),
+  .action-stage:has(#claimBtns[data-count='4']),
+  .action-stage:has(#claimBtns[data-count='5']),
+  .action-stage:has(#claimBtns[data-count='6']),
+  .action-stage:has(#claimBtns[data-count='7']),
+  .action-stage:has(#claimBtns[data-count='8']),
+  .action-stage:has(#claimBtns[data-many='1']) {
+    width: calc(100vw - 16px);
+  }
+  /* 宫格态才让令台撑满舞台; 两按钮/单继续仍是 fit-content (不拉满) */
+  .action-stage:has(#claimBtns[data-count='3']) > #claimBar,
+  .action-stage:has(#claimBtns[data-count='4']) > #claimBar,
+  .action-stage:has(#claimBtns[data-count='5']) > #claimBar,
+  .action-stage:has(#claimBtns[data-count='6']) > #claimBar,
+  .action-stage:has(#claimBtns[data-count='7']) > #claimBar,
+  .action-stage:has(#claimBtns[data-count='8']) > #claimBar,
+  .action-stage:has(#claimBtns[data-many='1']) > #claimBar {
+    width: 100%;
+  }
+  #claimBar {
+    padding: 5px 8px 6px;
+    gap: 2px;
+    border-radius: 16px;
+  }
+  #claimBar::before {
+    top: -12px;
+    height: 19px;
+    padding: 0 11px;
+    font-size: 10px;
+    letter-spacing: 0.22em;
+    text-indent: 0.22em;
+  }
+  #claimBar::after {
+    inset: 2px;
+    border-radius: 13px;
+  }
+  #claimBar #claimSub {
+    font-size: var(--action-sub-font);
+    line-height: 1.25;
+    letter-spacing: 0.04em;
+    padding: 0 2px;
+  }
+  #claimBtns {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  #claimBtns button {
+    flex: 0 0 auto;
+    min-width: 0;
+    height: var(--action-btn-h);
+    min-height: var(--action-btn-h);
+    padding: 4px 8px;
+    font-size: var(--action-btn-font);
+    letter-spacing: 0.04em;
+    text-indent: 0.04em;
+  }
+  #claimBtns .cb-win {
+    min-width: 110px;
+  }
+  #claimBtns .cb-kong,
+  #claimBtns .cb-ckong,
+  #claimBtns .cb-addkong,
+  #claimBtns .cb-pong {
+    min-width: 110px;
+  }
+  #claimBtns .cb-pass {
+    min-width: 78px;
+  }
+  #claimBtns button[data-action='pass'] {
+    height: var(--action-pass-h);
+    min-height: var(--action-pass-h);
+    font-size: var(--action-pass-font);
+  }
+  /* 3 个按钮: 三列等宽 */
+  #claimBtns[data-count='3'] button {
+    flex: 1 1 calc(33.333% - 4px);
+    min-width: 56px;
+    height: 58px;
+    min-height: 58px;
+    padding: 3px 4px;
+    font-size: 22px;
+  }
+  /* 4 个短标签: 四列等宽 (胡/杠/碰/过 一排) */
+  #claimBtns[data-count='4'][data-long='0'] button {
+    flex: 1 1 calc(25% - 5px);
+    min-width: 56px;
+    height: 58px;
+    min-height: 58px;
+    padding: 3px 4px;
+    font-size: 23px;
+  }
+  /* 4 个长标签 (自摸胡/暗杠1万/续杠2筒/过): 2×2 宫格 */
+  #claimBtns[data-count='4'][data-long='1'] button {
+    flex: 1 1 calc(50% - 3px);
+    min-width: 56px;
+    height: 58px;
+    min-height: 58px;
+    padding: 3px 4px;
+    font-size: 21px;
+  }
+  /* 5–8 / many: 三列宫格 */
+  #claimBtns[data-count='5'] button,
+  #claimBtns[data-count='6'] button,
+  #claimBtns[data-count='7'] button,
+  #claimBtns[data-count='8'] button,
+  #claimBtns[data-many='1'] button {
+    flex: 1 1 calc(33.333% - 4px);
+    min-width: 56px;
+    height: 56px;
+    min-height: 56px;
+    padding: 3px 4px;
+    font-size: 20px;
+    letter-spacing: 0;
+    text-indent: 0;
+  }
+  #claimBtns[data-count='5'] button[data-action='pass'],
+  #claimBtns[data-count='6'] button[data-action='pass'] {
+    min-width: 56px;
+    height: 56px;
+    min-height: 56px;
+  }
+  #claimBtns[data-long='1'] button {
+    letter-spacing: 0;
+    text-indent: 0;
+  }
+  #claimBtns button::before {
+    left: 5px;
+    top: 4px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 3px;
+    font-size: 9.5px;
+    border-radius: 5px;
+  }
+  #claimBtns .cb-glyph {
+    font-size: 2.15em;
+    right: 4px;
+    bottom: -1px;
+  }
+  #claimBtns .cb-pass .cb-glyph {
+    right: 4px;
+    bottom: 1px;
+    font-size: 1.05em;
+  }
+  #claimBtns .cb-mark {
+    top: 4px;
+    right: 5px;
+    font-size: 7.5px;
+    letter-spacing: 0.08em;
+  }
+  #claimBtns .cb-pass .cb-mark {
+    top: 5px;
+    right: 5px;
+    padding: 2px 3px 1px;
+    font-size: 6.8px;
+  }
+  #claimBtns .cb-gleam {
+    width: 60%;
+  }
+  #claimBar[data-hintonly='1'] #claimSub {
+    font-size: 14px;
+  }
+  #claimBar[data-hintonly='1'] #claimBtns button {
+    flex: 0 0 auto;
+    min-width: 176px;
+    height: var(--action-btn-h);
+    min-height: var(--action-btn-h);
+    font-size: 24px;
+  }
+}
+
+/* 手机横屏窄屏兜底 (宽度 <600 且矮): 同手机 grid, 但底边按矮屏手牌顶对齐 */
+@media (max-width: 599px) and (max-height: 520px) {
+  :root {
+    --action-band-bottom: 33.6vh;
+  }
+}
+
+/* ---------- 响应式: 短横屏 (812×375 等) 横排单行 ---------- */
+@media (max-height: 520px) and (min-width: 600px) {
+  :root {
+    --action-band-bottom: 33.6vh;
+    --action-btn-h: 58px;
+    --action-pass-h: 56px;
+    --action-btn-font: 22px;
+    --action-pass-font: 22px;
+    --action-sub-font: 13px;
+  }
+  .action-stage {
+    width: fit-content;
+    max-width: min(720px, calc(100vw - 16px));
+  }
+  /* 两按钮态 (812×375): 主96 / 过74, 让两按钮舞台 ≈ 336→328, 对四按钮 ≈552 的 59% */
+  #claimBtns[data-count='2'] button {
+    min-width: 96px;
+  }
+  #claimBtns[data-count='2'] button[data-action='pass'] {
+    min-width: 74px;
+  }
+  #claimBar {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 14px;
+  }
+  #claimBar::before {
+    top: -12px;
+    height: 18px;
+    padding: 0 11px;
+    font-size: 10px;
+    letter-spacing: 0.24em;
+    text-indent: 0.24em;
+  }
+  #claimBar::after {
+    inset: 2px;
+    border-radius: 11px;
+  }
+  #claimBar #claimSub {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 122px; /* 数字倒计时 60s→0s 变窄时不让整台缩跳 */
+    max-width: 170px;
+    text-align: left;
+    font-size: var(--action-sub-font);
+    line-height: 1.25;
+    letter-spacing: 0.03em;
+    padding: 0 2px;
+  }
+  #claimBtns {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 0;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  #claimBtns button {
+    flex: 0 0 auto;
+    min-width: 100px;
+    height: 58px;
+    min-height: 58px;
+    padding: 4px 8px;
+    font-size: 22px;
+    letter-spacing: 0.03em;
+    text-indent: 0.03em;
+  }
+  #claimBtns .cb-win {
+    min-width: 104px;
+  }
+  #claimBtns .cb-kong,
+  #claimBtns .cb-ckong,
+  #claimBtns .cb-addkong,
+  #claimBtns .cb-pong {
+    min-width: 100px;
+  }
+  #claimBtns .cb-pass {
+    min-width: 78px;
+  }
+  #claimBtns button[data-action='pass'] {
+    height: var(--action-pass-h);
+    min-height: var(--action-pass-h);
+    font-size: var(--action-pass-font);
+  }
+  #claimBtns button::before {
+    left: 5px;
+    top: 3px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 3px;
+    font-size: 9.5px;
+    border-radius: 5px;
+  }
+  #claimBtns .cb-glyph {
+    font-size: 2em;
+    right: 4px;
+    bottom: -1px;
+  }
+  #claimBtns .cb-pass .cb-glyph {
+    right: 5px;
+    bottom: 1px;
+    font-size: 1.05em;
+  }
+  #claimBtns .cb-mark {
+    top: 4px;
+    right: 5px;
+    font-size: 7.5px;
+    letter-spacing: 0.08em;
+  }
+  #claimBtns .cb-pass .cb-mark {
+    top: 4px;
+    right: 5px;
+    padding: 2px 3px 1px;
+    font-size: 6.8px;
+  }
+  #claimBtns[data-count='5'] button {
+    min-width: 84px;
+    font-size: 19px;
+    letter-spacing: 0;
+    text-indent: 0;
+    padding-inline: 5px;
+  }
+  #claimBtns[data-count='6'] button {
+    min-width: 70px;
+    font-size: 18px;
+    letter-spacing: 0;
+    text-indent: 0;
+    padding-inline: 4px;
+  }
+  #claimBtns[data-count='5'] button[data-action='pass'],
+  #claimBtns[data-count='6'] button[data-action='pass'] {
+    min-width: 72px;
+  }
+  #claimBtns[data-count='6'] button[data-action='pass'] {
+    min-width: 68px;
+  }
+  #claimBar:has(#claimBtns[data-count='5']) #claimSub,
+  #claimBar:has(#claimBtns[data-count='6']) #claimSub {
+    min-width: 170px;
+  }
+  #claimBar[data-hintonly='1'] #claimSub {
+    flex: 0 1 auto;
+    font-size: 13.5px;
+    max-width: 240px;
+  }
+  #claimBar[data-hintonly='1'] #claimBtns {
+    flex: 0 0 auto;
+    width: auto;
+  }
+  #claimBar[data-hintonly='1'] #claimBtns button {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 150px;
+    height: 58px;
+    min-height: 58px;
+    font-size: 22px;
+  }
+}
+
+/* ---------- 减动效: 显式关掉全部关键帧/过渡, 入场直接终态 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  #claimBar,
+  #claimBar.show,
+  #claimBar *,
+  #claimBar *::before,
+  #claimBar *::after,
+  .action-stage::before {
+    animation: none !important;
+    transition: none !important;
+  }
+  #claimBtns button:hover:not(:disabled),
+  #claimBtns button:active:not(:disabled) {
+    transform: none;
+  }
+  #claimBtns .cb-gleam {
+    display: none !important;
+  }
+}
+
+/* ---------- 高对比: 描边加粗 ---------- */
+@media (prefers-contrast: more) {
+  #claimBar {
+    border-width: 2px;
+  }
+  #claimBtns button {
+    border-width: 2px;
+  }
+  #claimBtns button:focus-visible {
+    outline-width: 4px;
+  }
+}
+
+/* ============================================================
+   9. 出牌行 / dock 压手牌修复 (A4 硬验收) + 右侧“出牌耳台”
+   ------------------------------------------------------------
+   before: 1280×640 playRow 569–626 压手牌(538.1–585.4) 16.4px;
+           1280×800 playRow 729–786 压手牌底(731.8) 2.8px。
+   方案(不改 DOM/行为, 只改 CSS 定位):
+     a) ≥1024 宽 & ≥630 高的桌面: #playRow 仍在 .dock 内, 但绝对定位到
+        视口右下的“出牌耳台”——底边 = 手牌上沿 − 8px (与金漆令台同一安全带),
+        右缘 = 视口右缘 − 14px; 竖向不占屏幕底边、不压手牌/牌河/HUD。
+     b) 较窄/较矮桌面 (768–1179 或 521–629 高): dock 下沉 4px + playRow 压扁,
+        底边落在手牌下沿以下。
+     c) 375×667 / 812×375: before 就不压手牌, 保持原底部位置不动。
+   与 claimBar 互斥: body.claim-open .dock #playRow {display:none} 仍然命中
+   (playRow 从未离开 .dock)。
+   ============================================================ */
+@media (min-width: 768px) and (min-height: 521px) and (max-height: 820px) {
+  .dock {
+    bottom: calc(4px + var(--safe-b));
+  }
+  .dock-idle {
+    min-height: 38px;
+    padding: 2px 14px;
+  }
+  .play-row {
+    padding: 5px 10px;
+  }
+  #discardBtn {
+    padding: 5px 18px;
+  }
+  .play-row .countdown {
+    gap: 2px;
+  }
+}
+
+/* ≥1024 宽、≥630 高: 把出牌行抬到手牌上沿安全带的右侧, 不再贴底/压手牌
+   (1024×768: 右栏底 463, playRow top≈594.9 → 不压; 下沿=手牌顶−8) */
+@media (min-width: 1024px) and (min-height: 630px) {
+  .dock {
+    bottom: calc(14px + var(--safe-b));
+  }
+  .dock #playRow {
+    position: absolute;
+    right: calc(354px - 50vw);
+    bottom: calc(var(--action-band-bottom) - 14px);
+    width: max-content;
+    padding: 5px 10px;
+    border-color: rgba(255, 219, 142, 0.42);
+    box-shadow:
+      0 12px 28px rgba(0, 0, 0, 0.46),
+      0 0 22px rgba(255, 190, 100, 0.16),
+      inset 0 1px 0 rgba(255, 240, 200, 0.14);
+  }
+  .dock #playRow #discardBtn {
+    padding: 5px 18px;
+  }
+  .dock #playRow .countdown {
+    gap: 2px;
+  }
+}

@@ -8,18 +8,8 @@ import { handState } from '../state/hand-state.ts';
 import type { ServerMsg } from './index.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { interactionState } from '../state/interaction-state.ts';
-import {
-  MY_SEAT,
-  DIR_NAME,
-  STAND_TILE_Y,
-  CFG,
-  EMISSIVE,
-  handTrack,
-  discardCell,
-  tileSortKey,
-  tileLabel,
-} from '../constants.ts';
-import { T, fmtFill } from '../i18n/index.ts';
+import { MY_SEAT, STAND_TILE_Y, CFG, EMISSIVE, handTrack, discardCell, tileSortKey, tileLabel } from '../constants.ts';
+import { T, fmtFill, dirLabel } from '../i18n/index.ts';
 import {
   createStandTile,
   createStandTileBack,
@@ -27,6 +17,8 @@ import {
   setEmissive,
   highlightLastDiscard,
   obtainTileObj,
+  syncDiscardLayouts,
+  syncMeldLayouts,
 } from '../board.ts';
 import {
   toast,
@@ -52,6 +44,7 @@ import {
   tenpaiHintsSubtitle,
   claimOfferSubtitle,
 } from '../claim-buttons.ts';
+import { showMeldCallout } from '../feedback-ui.ts';
 
 function onDiscardBc(m: ServerMsg) {
   // 任何一次出牌落地都意味着上一轮的自摸选项/认领窗口已失效:
@@ -92,9 +85,11 @@ function onDiscardBc(m: ServerMsg) {
   }
   // 弃牌落点改由客户端按服务端下发的 idx 计算 (单一布局源 discardCell),
   // 兼容旧版本无 idx 字段时按当前弃牌数兜底
-  const idx =
-    typeof m.idx === 'number' ? m.idx : handState.discardTiles.filter((d: any) => d.bySeat === m.bySeat).length;
-  const placed = discardCell(m.bySeat, idx);
+  const countBefore = handState.discardTiles.filter((d: any) => d.bySeat === m.bySeat).length;
+  const idx = typeof m.idx === 'number' ? m.idx : countBefore;
+  // 第三轮「四方归序」：totalAfter=该家落牌后的实际张数 → 按实际张数精确居中
+  const totalAfter = Math.max(countBefore + 1, idx + 1);
+  const placed = discardCell(m.bySeat, idx, totalAfter);
   const tr = handTrack(m.bySeat);
   const rotY = tr.rotY;
   const tv = m.tile || { type: 'feng', value: '白' };
@@ -107,10 +102,14 @@ function onDiscardBc(m: ServerMsg) {
   handState.discardTiles.push({ id: m.tileId, obj, bySeat: m.bySeat });
   gameState.lastDiscardId = m.tileId;
   gameState.lastDiscardBy = m.bySeat;
+  // 旧牌按新张数重新居中（半格平移动画 200ms）；新牌排他，走 tossDiscard 抛物线
+  syncDiscardLayouts(true, [m.bySeat], obj);
   tossDiscard(obj, placed.x, placed.z, rotY);
+  // 副露固定旧桌角外沿，不随弃牌数变化；调用仅作幂等同步（无位移）。
+  syncMeldLayouts(true, [m.bySeat]);
   highlightLastDiscard();
   // 战况日志: 出牌流 (含超时代打)
-  pushLog(fmtFill(T.logDiscardFmt, { dir: DIR_NAME[m.bySeat], tile: tileLabel(m.tile) }), 'sys');
+  pushLog(fmtFill(T.logDiscardFmt, { dir: dirLabel(m.bySeat), tile: tileLabel(m.tile) }), 'sys');
   // 右侧"最近弃牌流" (即使之后被碰/杠吃掉也保留在流里)
   pushDiscard(m.bySeat, m.tile || null);
   // 自己出牌后, 上一轮听牌提示失效
@@ -167,7 +166,7 @@ function onClaimOffer(m: ServerMsg) {
   showClaimBar(
     buildClaimOfferButtons(m.options || []),
     claimOfferSubtitle(m.fromSeat, m.tile || { type: 'feng', value: '白' }),
-    m.deadline
+    { remainingMs: m.remainingMs, deadline: m.deadline }
   );
 }
 
@@ -188,14 +187,34 @@ function onSelfOptions(m: ServerMsg) {
   if (!btns.length) {
     // 无可操作但有听牌提示: 仍展示提示条 (仅一个"继续"按钮)
     if (hints) {
-      showClaimBar([{ label: T.claimContinue, cls: 'pass', onClick: () => hideClaimBar() }], hints, 0);
+      showClaimBar([{ label: T.claimContinue, cls: 'pass', onClick: () => hideClaimBar() }], hints, null, {
+        hintOnly: true,
+      });
     }
     return;
   }
-  // deadline: 服务端按 turnTimeout 下发的绝对时间戳, 到点后服务端会代打;
-  // 0/缺失时按"无服务器超时"处理 (旧服务端), 不显示倒计时。
-  const deadline = typeof (m as { deadline?: number }).deadline === 'number' ? m.deadline : 0;
-  showClaimBar(btns, hints ? hints + T.claimActionableSuffix : T.claimActionableOnly, deadline);
+  // remainingMs = 服务端发送时的相对剩余 (单调时钟锚定, 不受本机钟偏影响);
+  // 旧服务端仅有绝对 deadline 时交给 timing.ts 做兼容回退; 两者皆缺则不显示倒计时。
+  showClaimBar(btns, hints ? hints + T.claimActionableSuffix : T.claimActionableOnly, {
+    remainingMs: m.remainingMs,
+    deadline: m.deadline,
+  });
+}
+
+/** MELD_BC 反馈 hook: 碰/明杠/暗杠/续杠形成时的题字 callout (仅表现层, 不改任何牌/坐标/顺序) */
+function showMeldFeedback(m: ServerMsg, tiles: { type: string; value: number | string }[]): void {
+  const last = tiles.length ? tiles[tiles.length - 1] : null;
+  const from = typeof m.fromSeat === 'number' ? m.fromSeat : -1;
+  showMeldCallout({
+    seat: m.seat,
+    kind: m.upgrade ? 'addKong' : String(m.kind || 'pong'),
+    upgrade: !!m.upgrade,
+    fromSeat: from,
+    mySeat: MY_SEAT,
+    seatName: gameState.playerInfo[m.seat]?.name || '',
+    fromName: from >= 0 ? gameState.playerInfo[from]?.name || '' : '',
+    tile: last ? tileLabel(last) : '',
+  });
 }
 
 function onMeldBc(m: ServerMsg) {
@@ -204,8 +223,6 @@ function onMeldBc(m: ServerMsg) {
   const seat = m.seat,
     kind = m.kind,
     tiles = m.tiles || [];
-  // 构造 prevKinds: 前面所有组的 kind 数组, 用于 meldAlong 累加偏移
-  const prevKinds = handState.meldGroups[seat].map((g: any) => g.kind);
 
   if (m.upgrade) {
     const g =
@@ -217,31 +234,40 @@ function onMeldBc(m: ServerMsg) {
       interaction.recomputeSlots();
       interaction.relayoutHand(true);
     }
-    const prevKindsForUpgrade = handState.meldGroups[seat].filter((x: any) => x !== g).map((x: any) => x.kind);
-    const targetAlong = meldAlong(seat, g ? g.slot : 0, 3, prevKindsForUpgrade);
-    // 用 onDone 回调在帧率波动时也能精确吸附
-    flyToFlat(obj as any, seat, targetAlong, () => {
-      try {
-        layFlatTile(obj, seat, targetAlong);
-      } catch {
-        /* 牌已被清理 */
-      }
-    });
-    if (g) g.objs.push(obj);
-    toast(fmtFill(T.toastAddKongFmt, { dir: DIR_NAME[seat] }), 1400);
-    pushLog(fmtFill(T.logMeldFmt, { dir: DIR_NAME[seat], action: T.claimAddKong }), 'vio');
+    if (g) {
+      // 加杠后该组 3→4 列：整家按实际列数重排旧桌角外沿（后续组顺延 .84）
+      g.objs.push(obj);
+      syncMeldLayouts(true, [seat]);
+    } else {
+      // 防御：找不到副露组时退回旧外沿落位（正常协议不会走到）
+      const targetAlong = meldAlong(seat, 0, 3, []);
+      flyToFlat(obj as any, seat, targetAlong, () => {
+        try {
+          layFlatTile(obj, seat, targetAlong);
+        } catch {
+          /* 牌已被清理 */
+        }
+      });
+    }
+    toast(fmtFill(T.toastAddKongFmt, { dir: dirLabel(seat) }), 1400);
+    pushLog(fmtFill(T.logMeldFmt, { dir: dirLabel(seat), action: T.claimAddKong }), 'vio');
+    showMeldFeedback(m, tiles);
     renderPlayers();
     return;
   }
   let claimedObj = null;
+  let claimedFromSeat = -1;
   if (m.fromSeat >= 0 && m.fromSeat !== seat) {
     const claimedId = tiles[tiles.length - 1].id;
     const di = handState.discardTiles.findIndex((d: any) => d.id === claimedId);
     if (di >= 0) {
       claimedObj = handState.discardTiles[di].obj;
       handState.discardTiles.splice(di, 1);
+      claimedFromSeat = m.fromSeat;
     }
   }
+  // 第三轮：被吃家弃牌 −1 → 剩余弃牌按新张数重新居中（与新 total 的末行同轴）
+  if (claimedFromSeat >= 0) syncDiscardLayouts(true, [claimedFromSeat]);
   if (claimedObj) setEmissive(claimedObj.mesh, EMISSIVE.OFF);
   if (interactionState.discardArrow) interactionState.discardArrow.visible = false;
   gameState.lastDiscardId = null;
@@ -252,23 +278,14 @@ function onMeldBc(m: ServerMsg) {
   const objs: any[] = [];
   // 碰: 3 张 (2 手牌 + 1 弃牌); 明杠: 4 张 (3 手牌 + 1 弃牌); 暗杠: 4 张全手牌
   const handTiles = kind === 'ckong' ? tiles.slice() : tiles.slice(0, tiles.length - 1);
-  // 每张牌动画完成时各自吸附到精确位置, 帧率波动也不影响;
-  // 取消路径同样有保证: animation/core.ts 的 finish 机制让被取消的动画
-  // 吸附到终点并触发 onDone, 不再需要 setTimeout 时长兜底
-  const settle = (obj: any, targetAlong: number) => () => {
-    try {
-      layFlatTile(obj, seat, targetAlong);
-    } catch {
-      /* 牌已被清理 */
-    }
-  };
+  // 第五轮：落点统一由 board.syncMeldLayouts → meldTargets(seat, groups) 给出 →
+  // 旧 meldAlong/flatSlot 桌角外沿（3 张碰 / 4 张明杠暗杠补杠续杠按实际列数累计）。
+  // 逐张吸附由 tweenBody 的 onDone/取消收尾保证（帧率波动也精确到位）。
   let col = 0;
   handTiles.forEach((tv: any) => {
     const isBack = kind === 'ckong' && (col === 0 || col === 3);
     const obj = obtainTileObj(seat, tv, isBack);
     setEmissive(obj.mesh, EMISSIVE.OFF);
-    const targetAlong = meldAlong(seat, slot, col, prevKinds);
-    flyToFlat(obj as any, seat, targetAlong, settle(obj, targetAlong));
     objs.push(obj);
     col++;
   });
@@ -276,15 +293,15 @@ function onMeldBc(m: ServerMsg) {
     interaction.recomputeSlots();
     interaction.relayoutHand(true);
   } else relayoutOpp(seat);
-  if (claimedObj) {
-    const targetAlong = meldAlong(seat, slot, col, prevKinds);
-    flyToFlat(claimedObj as any, seat, targetAlong, settle(claimedObj, targetAlong));
-    objs.push(claimedObj as any);
-  }
+  if (claimedObj) objs.push(claimedObj as any);
   handState.meldGroups[seat].push({ meldIdx: m.meldIdx, slot, objs, kind });
-  toast(`${DIR_NAME[seat]} ${(CLAIM_LABEL as any)[kind] || ''}`, 1400);
+  // 本组入列后整家副露按实际列数落回旧桌角外沿（新增/加杠会改变总宽 → 后续组顺延）；
+  // 被吃家弃牌由上面 syncDiscardLayouts 按新张数居中，副露位置与弃牌数无关。
+  syncMeldLayouts(true, claimedFromSeat >= 0 && claimedFromSeat !== seat ? [seat, claimedFromSeat] : [seat]);
+  toast(`${dirLabel(seat)} ${(CLAIM_LABEL as any)[kind] || ''}`, 1400);
   // 战况日志: 副露动作
-  pushLog(fmtFill(T.logMeldFmt, { dir: DIR_NAME[seat], action: (CLAIM_LABEL as any)[kind] || kind }), 'vio');
+  pushLog(fmtFill(T.logMeldFmt, { dir: dirLabel(seat), action: (CLAIM_LABEL as any)[kind] || kind }), 'vio');
+  showMeldFeedback(m, tiles);
   renderPlayers();
 }
 

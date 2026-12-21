@@ -218,6 +218,27 @@ function relayoutHand(animated: any, except?: any) {
   }
 }
 
+/**
+ * 发牌结束 (DEAL_END) 的手牌落位: 在 myHand 已按需排好序、handSlotPos 已重算之后调用。
+ * 发牌步进 (55/80ms) 短于发牌飞行 (110ms), DEAL_END 时最后 1~2 张可能还在空中:
+ *   1) 先把落在手牌 body 上的发牌补间就地收尾 (finish -> applyEnd/onDone) 并移出队列;
+ *   2) 再把所有手牌直接吸附到最终槽位 (relayoutHand(false))。
+ * 不能只 relayoutHand(false): 旧发牌补间后续帧的 update()/applyEnd() 仍会把 body
+ * 拉回发牌顺序的旧终点, 排序结果看起来就"没生效"。
+ */
+function settleDealHand(): void {
+  const handBodies = new Set<any>();
+  for (let i = 0; i < handState.myHand.length; i++) handBodies.add(handState.myHand[i].body);
+  for (let k = interactionState.animations.length - 1; k >= 0; k--) {
+    const a: any = interactionState.animations[k];
+    if (!a.body || !handBodies.has(a.body)) continue;
+    // finish 幂等: 吸附到旧终点并触发 onDone (发牌补间没有 onDone 也无妨), 然后丢弃该补间。
+    if (typeof a.finish === 'function') a.finish();
+    interactionState.animations.splice(k, 1);
+  }
+  relayoutHand(false);
+}
+
 function beginArrangeDrag(obj: any) {
   interactionState.dragMode = 'move';
   interactionState.dragging = true;
@@ -342,9 +363,11 @@ function onTouchMove(e: TouchEvent) {
     const factor = _touchPinchDist > 0 ? dist / _touchPinchDist : 1;
     offset.multiplyScalar(factor);
     const len = offset.length();
-    // 上限/下限与 OrbitControls (scene/init.ts, 取自 env/layout.ts 的 CAMERA) 对齐:
-    // 超过 maxDist 时相机穿出房间墙外, 会看见墙背面/场景空洞。
-    const clamped = Math.max(CAMERA.minDist, Math.min(CAMERA.maxDist, len));
+    // 上限/下限与 OrbitControls (scene/init.ts 按视口档位设进 controls) 对齐:
+    // 超过 maxDistance 时相机穿出房间墙外, 会看见墙背面/场景空洞。
+    // 第六轮: 改用 controls.maxDistance (桌面 30 / 竖屏 38 / 短屏 40), 不再用桌面档 CAMERA.maxDist 误夹竖屏。
+    const maxD = sceneRefs.controls.maxDistance || CAMERA.maxDist;
+    const clamped = Math.max(CAMERA.minDist, Math.min(maxD, len));
     offset.setLength(clamped);
     sceneRefs.camera.position.copy(target).add(offset);
     sceneRefs._controlsDirty = true;
@@ -455,6 +478,7 @@ export {
   clearSelect,
   recomputeSlots,
   relayoutHand,
+  settleDealHand,
   sortMyHand,
   sortAndRelayoutHand,
   onKeyDown,

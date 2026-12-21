@@ -9,8 +9,8 @@ import { handState } from '../state/hand-state.ts';
 import type { ServerMsg } from './index.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { networkRefs } from '../state/network-refs.ts';
-import { DIR_NAME, PHASE, MY_SEAT, handTrack, seatTotal, slotAlong } from '../constants.ts';
-import { T, fmtFill } from '../i18n/index.ts';
+import { PHASE, MY_SEAT, handTrack, seatTotal, slotAlong } from '../constants.ts';
+import { T, fmtFill, dirLabel } from '../i18n/index.ts';
 import {
   createStandTile,
   createStandTileBack,
@@ -28,6 +28,7 @@ import {
   renderPlayers,
   startTurnCountdown,
   stopTurnCountdown,
+  syncTurnClock,
   hideWinOverlay,
   autoSortEnabled,
   pushLog,
@@ -103,26 +104,28 @@ function onPhase(m: ServerMsg) {
         }
       handState.meldGroups[s] = [];
     }
-    pushLog(fmtFill(T.logDealerFmt, { dir: DIR_NAME[m.dealer] }), 'vio');
+    pushLog(fmtFill(T.logDealerFmt, { dir: dirLabel(m.dealer) }), 'vio');
     renderPlayers();
     if (gameState.myDealer) {
       if (networkRefs.ui.dealBtn) (networkRefs.ui.dealBtn as any).disabled = false;
       if (networkRefs.ui.dealCenter) networkRefs.ui.dealCenter.classList.add('show');
-      toast(fmtFill(T.toastYouDealerFmt, { dir: DIR_NAME[m.dealer] }), 2500);
+      toast(fmtFill(T.toastYouDealerFmt, { dir: dirLabel(m.dealer) }), 2500);
     } else {
       if (networkRefs.ui.dealCenter) networkRefs.ui.dealCenter.classList.remove('show');
-      toast(fmtFill(T.toastDealerWaitFmt, { dir: DIR_NAME[m.dealer] }), 2000);
+      toast(fmtFill(T.toastDealerWaitFmt, { dir: dirLabel(m.dealer) }), 2000);
     }
   } else if (m.phase === PHASE.PLAY) {
     gameState.currentTurn = m.turn;
+    // 玩家行倒计时用服务端 remainingMs 锚定 (缺失时 syncTurnClock 退回满回合时长)
+    syncTurnClock(m.remainingMs);
     if (networkRefs.ui.turnText) {
-      networkRefs.ui.turnText.textContent = DIR_NAME[m.turn] + (m.turn === MY_SEAT ? T.turnTagMe : '');
+      networkRefs.ui.turnText.textContent = dirLabel(m.turn) + (m.turn === MY_SEAT ? T.turnTagMe : '');
     }
     updateDiscardBtn();
     pushLog(T.logPhasePlay, 'acc');
     if (m.turn === MY_SEAT) {
       toast(T.toastYourTurn, 1500);
-      startTurnCountdown();
+      startTurnCountdown(m.remainingMs);
     } else {
       stopTurnCountdown();
     }
@@ -150,7 +153,7 @@ function onDiceTurn(m: ServerMsg) {
     _showDiceTurnUIForMe();
   } else {
     networkRefs.ui.diceCenter.classList.remove('show');
-    networkRefs.ui.diceSub!.textContent = fmtFill(T.diceSubWaitFmt, { dir: DIR_NAME[m.seat] });
+    networkRefs.ui.diceSub!.textContent = fmtFill(T.diceSubWaitFmt, { dir: dirLabel(m.seat) });
   }
 }
 
@@ -213,29 +216,32 @@ function onDealEnd(_m?: ServerMsg) {
   if (networkRefs.ui.dealCenter) networkRefs.ui.dealCenter.classList.remove('show');
   updateDiscardBtn();
   renderPlayers();
-  setTimeout(() => {
-    // 开局自动理牌。发牌是按 handIdx (发牌顺序) 落位的, 与牌面顺序无关,
-    // 所以发完必然是乱序的。自动理牌必须同时覆盖摸牌路径 (onDrawBc) 与开局
-    // 这一次, 否则玩家要手动点一次「整理」才排好。
-    if (autoSortEnabled()) {
-      interaction.sortMyHand();
-    }
-    interaction.recomputeSlots();
-    interaction.relayoutHand(false);
-    for (const seat of [0, 1, 2, 3]) relayoutOpp(seat);
-  }, 600);
+  // 开局自动理牌: 发牌是按 handIdx (发牌顺序) 落位的, 与牌面顺序无关, 发完必然是乱序的。
+  // 必须在 DEAL_END 当场完成 —— 原先的 setTimeout(600ms) 会让庄家已经进入出牌阶段后
+  // 的 600ms 里仍看到一副乱序手牌 (用户反馈: 刚发完牌不生效, 要摸一张才排好)。
+  // 注意: 发牌步进 55/80ms 短于发牌飞行 110ms, DEAL_END 时最后一张可能还在空中;
+  // 不能只 relayoutHand(false) —— 旧飞行补间后续帧会按旧终点把位置覆盖回去,
+  // 改由 settleDealHand 先收尾仍在飞的发牌补间, 再吸附到排序后的槽位。
+  // 自动理牌关闭时保持发牌顺序, 飞行补间也不打断 (与原先行为一致)。
+  const autoSort = autoSortEnabled();
+  if (autoSort) interaction.sortMyHand();
+  interaction.recomputeSlots();
+  if (autoSort) interaction.settleDealHand();
+  for (const seat of [0, 1, 2, 3]) relayoutOpp(seat);
 }
 
 function onTurnChange(m: ServerMsg) {
   gameState.currentTurn = m.seat;
   gameState.lastDiscardBy = m.lastDiscardBy;
+  // TURN_CHANGE 带服务端剩余毫秒; 同一座位续杠/补牌也会重置, 所以每次都重锚。
+  syncTurnClock(m.remainingMs);
   // TURN_CHANGE 广播附带 wallRemaining, 实时刷新顶栏余牌计数 + 计量条
   if (networkRefs.ui.wallCount && typeof (m as any).wallRemaining === 'number') {
     networkRefs.ui.wallCount.textContent = String((m as any).wallRemaining);
     updateWallMeter((m as any).wallRemaining);
   }
   if (networkRefs.ui.turnText) {
-    networkRefs.ui.turnText.textContent = DIR_NAME[m.seat] + (m.seat === MY_SEAT ? T.turnTagMe : '');
+    networkRefs.ui.turnText.textContent = dirLabel(m.seat) + (m.seat === MY_SEAT ? T.turnTagMe : '');
   }
   hideClaimBar();
   updateDiscardBtn();
@@ -243,7 +249,7 @@ function onTurnChange(m: ServerMsg) {
   highlightLastDiscard();
   if (m.seat === MY_SEAT) {
     toast(T.toastYourTurn, 1200);
-    startTurnCountdown();
+    startTurnCountdown(m.remainingMs);
   } else {
     stopTurnCountdown();
   }

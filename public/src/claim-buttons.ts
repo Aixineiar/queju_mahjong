@@ -7,7 +7,7 @@ import { MSG, tileLabel } from './constants.ts';
 import { send } from './network.ts';
 import { hideClaimBar } from './ui.ts';
 import { T } from './i18n/index.ts';
-import { tenpaiHintsSubtitle, claimOfferSubtitle, type TileLike } from './claim-text.ts';
+import { tenpaiHintsSubtitle, claimOfferSubtitle, type TileLike, type ClaimActionKind } from './claim-text.ts';
 
 // 纯文案函数在 claim-text.ts (可在 Node 单测里导入); 这里 re-export 保持旧入口
 export { tenpaiHintsSubtitle, claimOfferSubtitle };
@@ -15,6 +15,8 @@ export { tenpaiHintsSubtitle, claimOfferSubtitle };
 export interface ClaimButtonSpec {
   label: string;
   cls?: string;
+  /** 第三轮: 决策令牌的视觉动作族 (ui.ts 写 data-action, 仅表现层, 不参与发送) */
+  action?: ClaimActionKind;
   onClick: () => void;
 }
 
@@ -22,15 +24,31 @@ export interface ClaimButtonSpec {
 export function buildClaimOfferButtons(options: string[]): ClaimButtonSpec[] {
   const btns: ClaimButtonSpec[] = [];
   if (options.includes('win')) {
-    btns.push({ label: T.claimWin, cls: 'win', onClick: () => send({ type: MSG.CLAIM, action: 'win' }) });
+    btns.push({
+      label: T.claimWin,
+      cls: 'win',
+      action: 'win',
+      onClick: () => send({ type: MSG.CLAIM, action: 'win' }),
+    });
   }
   if (options.includes('kong')) {
-    btns.push({ label: T.claimKong, onClick: () => send({ type: MSG.CLAIM, action: 'kong' }) });
+    // cls 供 feedback.css 做副露动作强调 (#claimBtns .cb-kong); ui.ts 仍以 cb-${cls} 建类
+    btns.push({
+      label: T.claimKong,
+      cls: 'kong',
+      action: 'kong',
+      onClick: () => send({ type: MSG.CLAIM, action: 'kong' }),
+    });
   }
   if (options.includes('pong')) {
-    btns.push({ label: T.claimPong, onClick: () => send({ type: MSG.CLAIM, action: 'pong' }) });
+    btns.push({
+      label: T.claimPong,
+      cls: 'pong',
+      action: 'pong',
+      onClick: () => send({ type: MSG.CLAIM, action: 'pong' }),
+    });
   }
-  btns.push({ label: T.claimPass, cls: 'pass', onClick: () => send({ type: MSG.CLAIM, action: 'pass' }) });
+  btns.push({ label: T.claimPass, cls: 'pass', action: 'pass', onClick: () => send({ type: MSG.CLAIM, action: 'pass' }) });
   return btns;
 }
 
@@ -42,22 +60,26 @@ export function buildSelfOptionButtons(so: {
 }): ClaimButtonSpec[] {
   const btns: ClaimButtonSpec[] = [];
   if (so.canWin) {
-    btns.push({ label: T.claimSelfWin, cls: 'win', onClick: () => send({ type: MSG.CLAIM, action: 'win' }) });
+    btns.push({ label: T.claimSelfWin, cls: 'win', action: 'win', onClick: () => send({ type: MSG.CLAIM, action: 'win' }) });
   }
   for (const t of so.ckong || []) {
     btns.push({
       label: T.claimCkong + tileLabel(t),
+      cls: 'ckong',
+      action: 'ckong',
       onClick: () => send({ type: MSG.CLAIM, action: 'ckong', value: { type: t.type, value: t.value } }),
     });
   }
   for (const t of so.addKong || []) {
     btns.push({
       label: T.claimAddKong + tileLabel(t),
+      cls: 'addkong',
+      action: 'addkong',
       onClick: () => send({ type: MSG.CLAIM, action: 'addKong', value: { type: t.type, value: t.value } }),
     });
   }
   if (btns.length) {
-    btns.push({ label: T.claimPass, cls: 'pass', onClick: () => hideClaimBar() });
+    btns.push({ label: T.claimPass, cls: 'pass', action: 'pass', onClick: () => hideClaimBar() });
   }
   return btns;
 }

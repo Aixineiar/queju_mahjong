@@ -11,28 +11,39 @@ import { MSG, DBG, ROOM_CODE, WS_HOST, safeDecode } from './constants.ts';
 import { T, fmtFill } from './i18n/index.ts';
 import { handleServer } from './handlers/index.ts';
 import { toast } from './ui.ts';
-import { LocalEngine } from './single-player/engine.ts';
+import type { LocalEngine } from './single-player/engine.ts';
 
 let retryDelay = 1000; // 初始 1s
 const MAX_RETRY_DELAY = 30000; // 上限 30s
 let intentionalClose = false; // 区分主动关闭 (page unload) 与被动关闭 (网络断开)
 let reconnectTimerId: any = null;
 let reconnectCountdownId: any = null;
+let reconnectAttempt = 0;
+let reconnectBannerBound = false;
 
 // 单机模式: 由 LocalEngine 接管全部 C→S/S→C 流, 不创建 WebSocket
 let singlePlayerEngine: LocalEngine | null = null;
 
 // 启动单机模式 (替代 connect()): 创建 LocalEngine, 由其通过 onMessage 回调直接派发到 handleServer
 export function startSinglePlayer(yourSeat: number, yourName: string) {
-  singlePlayerEngine = new LocalEngine(yourSeat, yourName, (msg) => {
-    // engine 已注入 seq, 单机无需重连/跳号检测, 直接派发
-    handleServer(msg);
-  });
-  // 暴露到 window 便于调试。必须门控: 该实例持有四家全部暗手牌与牌墙剩余牌,
-  // 生产环境下任何页面脚本都能读到, 等于内置一个作弊接口。
-  if (DBG && typeof window !== 'undefined') {
-    (window as any).__engine = singlePlayerEngine;
-  }
+  // PERF-03: 单机引擎按需加载 — 仅进入 ?mode=single 时才动态 import 引擎 chunk
+  // (含 lib/* 共享内核)。联机等待页/对局不再下载或在线转译单机引擎。
+  void import('./single-player/engine.ts')
+    .then(({ LocalEngine }) => {
+      singlePlayerEngine = new LocalEngine(yourSeat, yourName, (msg) => {
+        // engine 已注入 seq, 单机无需重连/跳号检测, 直接派发
+        handleServer(msg);
+      });
+      // 暴露到 window 便于调试。必须门控: 该实例持有四家全部暗手牌与牌墙剩余牌,
+      // 生产环境下任何页面脚本都能读到, 等于内置一个作弊接口。
+      if (DBG && typeof window !== 'undefined') {
+        (window as any).__engine = singlePlayerEngine;
+      }
+    })
+    .catch((err) => {
+      console.error('[network] 单机引擎按需加载失败:', err);
+      toast(T.errorTitle, 3000);
+    });
 }
 
 // seatToken 鉴权 — 服务端在 WELCOME 消息中返回, 重连时携带防止同名踢人攻击。
@@ -142,6 +153,35 @@ function getPlayerId(): string {
   return id;
 }
 
+// UI-04: 可见的重连横幅 (独立于首次连接后永久隐藏的 loader)。DOM 可能尚未在
+// main 的 UIRefs 里 (main.ts 属 render 线)，因此这里直接按 id 取。
+function ensureReconnectBannerBound(): void {
+  if (reconnectBannerBound || typeof document === 'undefined') return;
+  const btn = document.getElementById('reconnectRetryBtn');
+  if (!btn) return;
+  reconnectBannerBound = true;
+  btn.addEventListener('click', () => {
+    // 立即重试: 取消当前退避等待后直接 connect; 失败时 onclose 继续原退避节奏
+    clearReconnectTimers();
+    connect();
+  });
+}
+
+function setReconnectBanner(text: string): void {
+  if (typeof document === 'undefined') return;
+  ensureReconnectBannerBound();
+  const banner = document.getElementById('reconnectBanner');
+  const node = document.getElementById('reconnectText');
+  if (node) node.textContent = text;
+  if (banner) banner.hidden = false;
+}
+
+function hideReconnectBanner(): void {
+  if (typeof document === 'undefined') return;
+  const banner = document.getElementById('reconnectBanner');
+  if (banner) banner.hidden = true;
+}
+
 function clearReconnectTimers() {
   if (reconnectTimerId) {
     clearTimeout(reconnectTimerId);
@@ -153,25 +193,34 @@ function clearReconnectTimers() {
   }
 }
 
-function updateReconnectUI(message: any, retryInSec: any) {
+function updateReconnectUI(message: any, retryInSec: any, attempt = 1) {
   if (networkRefs.ui.statusText) {
     networkRefs.ui.statusText.textContent = message;
+  }
+  if (reconnectCountdownId) {
+    clearInterval(reconnectCountdownId);
+    reconnectCountdownId = null;
   }
   // 重连倒计时 UI (避免无限等待的焦虑感)
   if (retryInSec !== undefined && retryInSec > 0) {
     let remaining = retryInSec;
-    if (networkRefs.ui.loaderText) {
-      networkRefs.ui.loaderText.textContent = fmtFill(T.loaderReconnectFmt, { msg: message, sec: remaining });
-    }
+    const paint = () => {
+      // 隐藏 loader 里仍保留旧轮次文案 (兼容); 玩家实际看到的是 #reconnectBanner
+      if (networkRefs.ui.loaderText) {
+        networkRefs.ui.loaderText.textContent = fmtFill(T.loaderReconnectFmt, { msg: message, sec: remaining });
+      }
+      setReconnectBanner(fmtFill(T.reconnectBannerFmt, { sec: remaining, n: attempt }));
+    };
+    paint();
     reconnectCountdownId = setInterval(() => {
       remaining--;
       if (remaining <= 0) {
         clearInterval(reconnectCountdownId);
         reconnectCountdownId = null;
-      } else if (networkRefs.ui.loaderText) {
-        networkRefs.ui.loaderText.textContent = fmtFill(T.loaderReconnectFmt, { msg: message, sec: remaining });
-      }
+      } else paint();
     }, 1000);
+  } else {
+    hideReconnectBanner();
   }
 }
 
@@ -188,6 +237,8 @@ function connect() {
   networkRefs.ws.onopen = () => {
     retryDelay = 1000;
     intentionalClose = false;
+    reconnectAttempt = 0;
+    hideReconnectBanner();
     if (networkRefs.ui.loaderText) networkRefs.ui.loaderText.textContent = T.loaderWaiting;
     const params = new URLSearchParams(location.search);
     const seat = parseInt(params.get('seat') ?? '-1', 10);
@@ -240,10 +291,12 @@ function connect() {
     // 被动关闭 (1006, 1001, etc.): 启动指数退避重连
     if (intentionalClose || ev.code === 1000) {
       if (networkRefs.ui.statusText) networkRefs.ui.statusText.textContent = T.statusDisconnected;
+      hideReconnectBanner();
       return;
     }
+    reconnectAttempt += 1;
     const retryInSec = Math.round(retryDelay / 1000);
-    updateReconnectUI(T.statusReconnecting, retryInSec);
+    updateReconnectUI(T.statusReconnecting, retryInSec, reconnectAttempt);
     toast(fmtFill(T.toastDisconnectedFmt, { sec: retryInSec }), 3000);
     reconnectTimerId = setTimeout(connect, retryDelay);
     retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY);

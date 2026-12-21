@@ -11,7 +11,6 @@ import { sceneRefs } from '../state/scene-refs.ts';
 import { interactionState } from '../state/interaction-state.ts';
 import { networkRefs } from '../state/network-refs.ts';
 import {
-  DIR_NAME,
   MY_SEAT,
   STAND_TILE_Y,
   GROUND_Y,
@@ -21,7 +20,7 @@ import {
   slotAlong,
   alongToWorld,
   discardCell,
-  TURN_TIMEOUT_MS,
+  tileSortKey,
 } from '../constants.ts';
 import {
   resetBoard,
@@ -30,6 +29,8 @@ import {
   obtainTileObj,
   setEmissive,
   highlightLastDiscard,
+  syncDiscardLayouts,
+  syncMeldLayouts,
 } from '../board.ts';
 import {
   hideLoader,
@@ -42,10 +43,15 @@ import {
   updateRoundIndicator,
   updateWallMeter,
   setTenpaiHint,
+  startTurnCountdown,
+  stopTurnCountdown,
+  syncTurnClock,
+  autoSortEnabled,
 } from '../ui.ts';
+import { reconnectClaimRemaining, reconnectSelfOptionsRemaining, reconnectTurnRemaining } from '../timing.ts';
 import { layFlatTile, meldAlong } from '../animation/tile-anims.ts';
 import { setWallStart, setDealerMark } from '../scene.ts';
-import { T, phaseName, fmtFill } from '../i18n/index.ts';
+import { T, phaseName, fmtFill, dirLabel } from '../i18n/index.ts';
 import { buildWallMesh } from '../wall-ops.ts';
 import * as interaction from '../interaction.ts';
 import { yawQuat, restBody } from '../geo.ts';
@@ -55,6 +61,7 @@ import {
   tenpaiHintsSubtitle,
   claimOfferSubtitle,
 } from '../claim-buttons.ts';
+import { filterReconnectSelfOptions } from '../claim-text.ts';
 
 // 完整重连状态恢复, 主函数仅是调用序列
 function applyReconnectState(m: ServerMsg) {
@@ -66,6 +73,10 @@ function applyReconnectState(m: ServerMsg) {
   restoreOppHands(m);
   restoreMelds(m);
   restoreDiscards(m);
+  // 第五轮：副露最终统一吸附旧桌角外沿（restoreMelds 初放 + syncMeldLayouts(false) 按实际
+  // 牌数 3/4 列纠正加杠等状态），无动画；弃牌仍按实际张数幂等吸附居中。
+  syncDiscardLayouts(false);
+  syncMeldLayouts(false);
   restoreWallConsumption(m); // 根据已发手牌消耗牌墙
   restoreLastDiscard(m); // 恢复最后弃牌高亮
   restoreUI(m);
@@ -96,20 +107,23 @@ function restoreClaimAndSelfOptions(m: any) {
     showClaimBar(
       buildClaimOfferButtons(m.claimOffer.options || []),
       claimOfferSubtitle(m.claimOffer.fromSeat, m.claimOffer.tile),
-      m.claimOffer.deadline
+      { remainingMs: reconnectClaimRemaining(m.claimOffer), deadline: m.claimOffer.deadline }
     );
   } else if (m.selfOptions) {
-    const so = m.selfOptions;
+    // NEW-001: 即使旧服务端仍把 selfOptions 塞进 mustDiscardOnly 重连包, 也不显示自摸/杠。
+    const so = filterReconnectSelfOptions(m.selfOptions, !!m.mustDiscardOnly);
     const btns = buildSelfOptionButtons(so);
     const hints = tenpaiHintsSubtitle(so.tenpaiHints);
     setTenpaiHint(hints);
     if (btns.length) {
-      // 重连包不携带原始 deadline (服务端计时器从回合开始就在跑), 这里按完整
-      // 回合时长给一个保守倒计时; 服务端一旦代打会立刻下发 DISCARD_BC 收起选项条,
-      // 因此不会出现"计时未到但按钮已被接受"的错觉。
-      showClaimBar(btns, hints ? hints + T.claimActionableSuffix : T.claimActionableOnly, Date.now() + TURN_TIMEOUT_MS);
+      // UI-05: 用服务端发来的剩余毫秒恢复自摸选项倒计时, 不能按完整 60s 重算。
+      // 旧服务端没有 remaining 字段时不编造满时长 (显示无倒计时的操作条)。
+      const remainingMs = reconnectSelfOptionsRemaining(m);
+      showClaimBar(btns, hints ? hints + T.claimActionableSuffix : T.claimActionableOnly, { remainingMs });
     } else if (hints) {
-      showClaimBar([{ label: T.claimContinue, cls: 'pass', onClick: () => hideClaimBar() }], hints, 0);
+      showClaimBar([{ label: T.claimContinue, cls: 'pass', onClick: () => hideClaimBar() }], hints, null, {
+        hintOnly: true,
+      });
     }
   }
 }
@@ -174,12 +188,24 @@ function restoreDice(m: any) {
   renderPlayers();
 }
 
+// 重连/SYNC 恢复手牌时的顺序: 自动理牌开启时按 tileSortKey 稳定排序
+// (与 DEAL_END 开局整理、onDrawBc 摸牌插入的顺序完全一致), 关闭时保持服务端原序。
+// 服务端 yourHand 按发牌+摸牌的原始顺序返回, 不排序的话重连/失步恢复会回到乱序,
+// 直到下一次摸牌才被插回有序 (用户反馈『只有摸牌阶段才生效』的另一条路径)。
+function orderReconnectHand(yourHand: any[], autoSort: boolean): any[] {
+  if (!autoSort) return yourHand;
+  return yourHand.slice().sort((a: any, b: any) => tileSortKey(a) - tileSortKey(b));
+}
+
 // 子函数 3: 恢复自己手牌 (正面朝上)
 function restoreMyHand(m: any) {
   if (!m.yourHand || !m.yourHand.length) return;
   const tr = handTrack(MY_SEAT);
-  const total = m.yourHand.length;
-  m.yourHand.forEach((tile: any, idx: any) => {
+  // 自动理牌开启时: 先按牌序排好再逐张落位 → 重连第一帧就是排序态 (没有先乱后整的闪烁)。
+  // 不修改 m.yourHand 原数组, 也不改 tile.id/引用语义 (createStandTile 仍按 id 建牌)。
+  const ordered = orderReconnectHand(m.yourHand, autoSortEnabled());
+  const total = ordered.length;
+  ordered.forEach((tile: any, idx: any) => {
     const obj = createStandTile(tile.type, tile.value, tile.id);
     sceneRefs.seatPivot!.add(obj.mesh);
     const along = slotAlong(idx, total);
@@ -246,7 +272,8 @@ function restoreDiscards(m: any) {
       const id = tile.id ?? ++handState.myIdCounter;
       const obj = createStandTile(tile.type, tile.value, id);
       sceneRefs.seatPivot!.add(obj.mesh);
-      const cell = discardCell(s, idx);
+      // 第三轮「四方归序」：按该家实际张数 arr.length 精确居中（两参默认 42 会当成满员布局）
+      const cell = discardCell(s, idx, arr.length);
       const tr = handTrack(s);
       const yaw = yawQuat(tr.rotY);
       const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
@@ -281,7 +308,7 @@ function restoreUI(m: any) {
       } else {
         if (networkRefs.ui.diceCenter) networkRefs.ui.diceCenter.classList.remove('show');
         if (networkRefs.ui.diceSub)
-          networkRefs.ui.diceSub!.textContent = fmtFill(T.diceSubWaitFmt, { dir: DIR_NAME[curSeat] });
+          networkRefs.ui.diceSub!.textContent = fmtFill(T.diceSubWaitFmt, { dir: dirLabel(curSeat) });
       }
     }
   } else if (m.phase === 'deal') {
@@ -292,11 +319,17 @@ function restoreUI(m: any) {
       if (networkRefs.ui.dealCenter) networkRefs.ui.dealCenter.classList.remove('show');
     }
   } else if (m.phase === 'play') {
+    // UI-05: 出牌回合重连也恢复回合计时。turnRemainingMs 仅在有在跑的 action timer
+    // 时是非负数 (认领窗/未 turnReady 为 null) — 为 null 时清掉旧计时, 不编造 60s。
+    const turnRemaining = reconnectTurnRemaining(m);
+    stopTurnCountdown();
+    syncTurnClock(turnRemaining ?? null);
     if (networkRefs.ui.turnText) {
-      networkRefs.ui.turnText.textContent = DIR_NAME[m.currentTurn] + (m.currentTurn === MY_SEAT ? T.turnTagMe : '');
+      networkRefs.ui.turnText.textContent = dirLabel(m.currentTurn) + (m.currentTurn === MY_SEAT ? T.turnTagMe : '');
     }
     updateDiscardBtn();
     if (m.isMyTurn) {
+      if (turnRemaining !== undefined) startTurnCountdown(turnRemaining);
       toast(m.mustDiscardOnly ? T.toastPongDiscard : T.toastYourTurn, 2000);
     }
   }
@@ -307,4 +340,4 @@ function restoreUI(m: any) {
   }
 }
 
-export { applyReconnectState };
+export { applyReconnectState, orderReconnectHand };

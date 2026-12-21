@@ -26,6 +26,8 @@ interface SeatInfo {
   name?: string | null;
 }
 let roomSeats: (SeatInfo | null)[] = [null, null, null, null];
+// UI-12: 房间码变化不再静默清座; 只有新房间确实占了我的座才清座并给出可见提示。
+let seatNotice: string | null = null;
 
 // 单人模式不需要 WebSocket 服务端, 直接进入 game.html?mode=single
 const urlParams = new URLSearchParams(location.search);
@@ -83,9 +85,21 @@ function connectPreview() {
     const m = JSON.parse((ev as MessageEvent).data as string) as { type: string; seats: (SeatInfo | null)[] };
     if (m.type === 'roomState') {
       roomSeats = m.seats;
-      // 若我选的座已被别人抢走
-      if (mySeat >= 0 && roomSeats[mySeat] && roomSeats[mySeat]!.name) mySeat = -1;
-      renderSeats();
+      // 若我选的座已被别人抢走: 清座 + 明确文案 + 焦点移到可选座位 (不能静默)。
+      if (mySeat >= 0 && roomSeats[mySeat] && roomSeats[mySeat]!.name) {
+        const dir = elSeatName(mySeat);
+        mySeat = -1;
+        seatNotice = fmtFill(T.lobbySeatTakenFmt, { dir });
+        renderSeats();
+        focusAvailableSeat();
+        updateGo();
+        return;
+      }
+      const focusedSeat = focusedSeatIndex();
+      renderSeats(focusedSeat >= 0 ? focusedSeat : undefined);
+      if (focusedSeat >= 0 && !(document.activeElement as HTMLElement | null)?.closest('#seats')) {
+        focusAvailableSeat();
+      }
       updateGo();
     }
   };
@@ -100,8 +114,10 @@ let roomDebounce: ReturnType<typeof setTimeout> | null = null;
 ui.roomInput.addEventListener('input', () => {
   if (roomDebounce) clearTimeout(roomDebounce);
   roomDebounce = setTimeout(() => {
-    mySeat = -1;
+    // UI-12: 保留座位选择; 只清掉旧房间的座位预览, 新 roomState 到达后再判冲突。
+    seatNotice = null;
     roomSeats = [null, null, null, null];
+    renderSeats();
     connectPreview();
     updateGo();
   }, 400);
@@ -157,6 +173,7 @@ function renderSeats(focusSeat?: number): void {
     el.appendChild(whoDiv);
     el.onclick = () => {
       if (taken) return;
+      seatNotice = null;
       mySeat = i === mySeat ? -1 : i;
       updateGo();
       renderSeats(i);
@@ -172,6 +189,30 @@ function renderSeats(focusSeat?: number): void {
   }
 }
 
+/** 当前焦点是否在某个座位按钮上 (roomState 重绘要尽量保留座位焦点) */
+function focusedSeatIndex(): number {
+  const ae = document.activeElement as HTMLElement | null;
+  if (!ae || !ui.seats.contains(ae)) return -1;
+  return Array.from(ui.seats.querySelectorAll<HTMLButtonElement>('button.seat')).indexOf(ae as HTMLButtonElement);
+}
+
+function focusAvailableSeat(): void {
+  const first = ui.seats.querySelector<HTMLButtonElement>('button.seat:not([disabled])');
+  if (first) {
+    try {
+      first.focus({ preventScroll: true });
+      return;
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    ui.seats.focus({ preventScroll: true });
+  } catch {
+    /* ignore */
+  }
+}
+
 function updateGo(): void {
   const name = ui.name.value.trim();
   const room = normalizeRoom(ui.roomInput.value);
@@ -182,9 +223,14 @@ function updateGo(): void {
   const tipEl = ui.tip;
   if (!name) {
     tipEl.textContent = T.lobbyTip;
+  } else if (seatNotice) {
+    tipEl.textContent = seatNotice;
   } else if (mySeat >= 0 && !roomSeats[mySeat]?.name) {
     tipEl.textContent =
       fmtFill(T.lobbyModeHintFmt, { name, dir: elSeatName(mySeat) }) + (room ? ` · ${T.lobbyRoomTitle} ${room}` : '');
+  } else if (room) {
+    // UI-12: 房间码已填但没选座/刚被清座, 不再误显示“与 3 位 AI 牌友对局”。
+    tipEl.textContent = T.lobbySeatRequired;
   } else {
     tipEl.textContent = T.lobbyModeHintSingle;
   }
@@ -212,7 +258,8 @@ ui.goAi.addEventListener('click', () => {
   location.href = `game.html?mode=single&seat=0&name=${encodeURIComponent(name)}`;
 });
 
-ui.ipnote.textContent = isSingleLobby ? T.singleModeNote : fmtFill(T.serverNoteFmt, { host: location.host });
+// UI-13: 在线模式的服务器 host 已在页脚 info-row 显示, 不再固定重复一遍; 单机才显示提示。
+ui.ipnote.textContent = isSingleLobby ? T.singleModeNote : '';
 if (ui.srvHost) ui.srvHost.textContent = isSingleLobby ? '—' : location.host;
 connectPreview();
 renderSeats();

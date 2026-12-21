@@ -4,25 +4,26 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <link rel="icon" href="data:," />
-<title>雀局 · 雅座</title>
+<title data-i18n="docTitleGame">雀局 · 牌桌</title>
 <!-- 设计令牌 「雅座」(茶室暖调): 与 3D 场景的暖木/绒绿/黄铜呼应。
      Vite dev/build: 作为 HTML 样式依赖打包 (build 产物为哈希外链);
      npm start (server/static.ts): /src/theme/*.css 按扩展名静态服务。 -->
 <link rel="stylesheet" href="/src/theme/tokens.css" />
 <link rel="stylesheet" href="/src/theme/base.css" />
 <link rel="stylesheet" href="/src/theme/game.css" />
+<link rel="stylesheet" href="/src/theme/feedback.css" />
 <link rel="stylesheet" href="/src/theme/perf.css" />
 </head>
 <body>
   <div id="app"></div>
 
   <!-- ============ 顶栏: 全局对局信息 (始终可见) ============ -->
-  <header class="topbar" aria-label="对局状态">
+  <header class="topbar" aria-label="对局状态" data-i18n-aria="ariaMatchStatus">
     <div class="tb-brand">
       <span class="seal" aria-hidden="true">雀</span>
       <span class="tb-brand-name" data-i18n="brandName">雀局</span>
     </div>
-    <div class="tb-room" id="roomChip" hidden aria-label="房间码">
+    <div class="tb-room" id="roomChip" hidden aria-label="房间码" data-i18n-aria="lobbyRoomTitle">
       <i data-i18n="metaRoom">房间</i><b id="roomChipVal">—</b>
     </div>
     <div class="tb-items">
@@ -43,29 +44,38 @@
         <label data-i18n="metaTurn">当前</label><b id="turnText">—</b>
       </div>
     </div>
-    <div class="tb-live" title="实时对局">
+    <div class="tb-live" title="实时对局" data-i18n-title="tipLiveMatch">
       <span class="live-dot" aria-hidden="true"></span>
       <span data-i18n="liveLabel">实时</span>
     </div>
   </header>
 
+  <!-- UI-04: 可见重连横幅 (独立于首次连接后永久隐藏的 loader) -->
+  <div class="reconnect-banner" id="reconnectBanner" role="status" aria-live="polite" hidden>
+    <span class="rb-dot" aria-hidden="true"></span>
+    <span id="reconnectText"></span>
+    <button class="btn ghost small" id="reconnectRetryBtn" type="button" data-i18n="reconnectRetryBtn">立即重试</button>
+  </div>
+
   <!-- ============ 左侧「对局」面板 (常驻; 四行玩家卡) ============ -->
-  <aside class="panel panel-left" id="leftPanel" aria-label="对局">
+  <aside class="panel panel-left" id="leftPanel" role="tabpanel" aria-labelledby="sheetTabLeft" aria-label="对局" data-i18n-aria="panelMatch">
     <header class="panel-head">
       <h2 data-i18n="panelMatch">对局</h2>
       <button class="panel-toggle" id="leftToggle" aria-expanded="true" aria-controls="leftBody"
         data-i18n-title="tipCollapse"><span class="tg-txt" data-i18n="btnCollapse">收起</span><i aria-hidden="true">‹</i></button>
     </header>
-    <div class="panel-body" id="leftBody">
-      <div class="players" id="playersBox" aria-label="对局玩家"></div>
-      <p class="panel-note" data-i18n="panelMatchNote">庄家连庄 · 本场加算 · 当前行动者高亮</p>
+    <!-- 本局赢家明示: 结算弹窗关闭后仍常驻; 新局游戏开始时清空 (ui.ts syncWinnerUI) -->
+    <div class="winner-banner" id="winnerBanner" role="status" aria-live="polite" hidden></div>
+    <div class="panel-body" id="leftBody" tabindex="-1">
+      <div class="players" id="playersBox" aria-label="对局玩家" data-i18n-aria="ariaPlayersBox"></div>
+      <p class="panel-note" data-i18n="panelMatchNote">庄家连庄 · 本场只计数不计分 · 连庄加番另计 · 当前行动者高亮</p>
     </div>
   </aside>
 
   <!-- ============ 右侧「场况」面板 (常驻; 场况 / 余牌统计 双 Tab) ============ -->
-  <aside class="panel panel-right" id="rightPanel" aria-label="场况">
+  <aside class="panel panel-right" id="rightPanel" role="tabpanel" aria-labelledby="sheetTabRight" aria-label="场况" data-i18n-aria="panelSituation">
     <header class="panel-head">
-      <div class="tabs" role="tablist" aria-label="场况与统计">
+      <div class="tabs" role="tablist" aria-label="场况与统计" data-i18n-aria="ariaSituationTabs">
         <button class="tab active" id="tabStatus" role="tab" aria-selected="true" aria-controls="statusPane"
           data-i18n="panelSituation">场况</button>
         <button class="tab" id="tabStats" role="tab" aria-selected="false" aria-controls="statsPane"
@@ -74,7 +84,7 @@
       <button class="panel-toggle" id="rightToggle" aria-expanded="true" aria-controls="rightBody"
         data-i18n-title="tipCollapse"><span class="tg-txt" data-i18n="btnCollapse">收起</span><i aria-hidden="true">›</i></button>
     </header>
-    <div class="panel-body" id="rightBody">
+    <div class="panel-body" id="rightBody" tabindex="-1">
       <!-- 场况 Tab -->
       <section class="tabpane" id="statusPane" role="tabpanel" aria-labelledby="tabStatus">
         <div class="wall-big">
@@ -91,11 +101,6 @@
           <div><dt data-i18n="metaPhase">阶段</dt><dd id="rightPhase">—</dd></div>
           <div><dt data-i18n="metaRoom">房间</dt><dd id="rightRoom">—</dd></div>
         </dl>
-
-        <section class="feed-wrap" aria-labelledby="discardFeedTitle">
-          <h3 id="discardFeedTitle" data-i18n="recentDiscards">最近弃牌</h3>
-          <ol class="discard-feed" id="discardFeed"></ol>
-        </section>
 
         <section class="ops" aria-labelledby="opsTitle">
           <h3 id="opsTitle" data-i18n="opsTitle">操作</h3>
@@ -121,35 +126,33 @@
     </div>
   </aside>
 
-  <!-- ============ 战况日志 (常驻左下, 最近 8 条) ============ -->
-  <section class="panel log-panel" id="logPanel" aria-label="战况记录">
+  <!-- ============ 战况记录 (贴屏幕底边常驻; 最近弃牌已并入这条出牌流) ============ -->
+  <section class="panel log-panel" id="logPanel" role="tabpanel" aria-labelledby="sheetTabLog" aria-label="战况记录" data-i18n-aria="logTitle">
     <header class="panel-head">
       <h2 data-i18n="logTitle">战况记录</h2>
       <span class="log-live"><i aria-hidden="true"></i><span data-i18n="liveLabel">实时</span></span>
+      <button class="panel-toggle log-toggle" id="logToggle" type="button" aria-expanded="false" aria-controls="logFeed" data-i18n-title="tipLogExpand"><span class="tg-txt" data-i18n="btnExpand">展开</span><i aria-hidden="true">⌃</i></button>
     </header>
-    <div class="log-body" id="logFeed" aria-live="polite"></div>
+    <div class="log-body" id="logFeed" aria-live="polite" tabindex="-1"></div>
   </section>
 
   <!-- ============ 移动端: 上拉面板切换条 + 遮罩 ============ -->
-  <div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
-  <nav class="sheet-tabs" id="sheetTabs" aria-label="面板切换">
-    <button data-sheet="left" aria-controls="leftPanel" data-i18n="panelMatch">对局</button>
-    <button data-sheet="right" aria-controls="rightPanel" data-i18n="panelSituation">场况</button>
-    <button data-sheet="log" aria-controls="logPanel" data-i18n="panelLog">战况</button>
+  <div class="sheet-backdrop" id="sheetBackdrop" hidden aria-hidden="true"></div>
+  <nav class="sheet-tabs" id="sheetTabs" role="tablist" aria-label="面板切换" data-i18n-aria="ariaSheetTabs">
+    <button id="sheetTabLeft" role="tab" aria-selected="false" data-sheet="left" aria-controls="leftPanel" data-i18n="panelMatch">对局</button>
+    <button id="sheetTabRight" role="tab" aria-selected="false" data-sheet="right" aria-controls="rightPanel" data-i18n="panelSituation">场况</button>
+    <button id="sheetTabLog" role="tab" aria-selected="false" data-sheet="log" aria-controls="logPanel" data-i18n="panelLog">战况</button>
   </nav>
 
   <!-- ============ 底部行动坞: 常驻; 无行动时显示等待占位 ============ -->
-  <footer class="dock" id="dock" aria-label="行动">
+  <footer class="dock" id="dock" aria-label="行动" data-i18n-aria="ariaDock">
     <div class="dock-idle" id="dockIdle" role="status" aria-live="polite">
       <span class="idle-dot" aria-hidden="true"></span>
       <span id="dockIdleText" data-i18n="dockWaiting">等待其他玩家</span>
     </div>
 
-    <!-- 认领卡 (碰 / 杠 / 胡 / 过) -->
-    <div class="claim" id="claimBar" role="group" aria-label="操作选择">
-      <div class="claim-sub" id="claimSub"></div>
-      <div class="claim-btns" id="claimBtns"></div>
-    </div>
+    <!-- 独立 assertive 播报区: 只在操作条出现/到点时更新, 倒计时数字不逐秒打断读屏 -->
+    <div class="sr-only" id="claimLive" role="alert" aria-live="assertive" aria-atomic="true"></div>
 
     <!-- 投骰子 -->
     <div class="act-card" id="diceCenter">
@@ -162,7 +165,7 @@
       <button class="act-primary" id="dealBtn" data-i18n="btnDeal" data-i18n-title="tipDeal">发牌</button>
       <div class="test-group" id="testDealGroup" hidden>
         <button class="btn ghost small" id="testDealBtn" data-i18n="btnTestDeal" data-i18n-title="tipTestDeal">测试发牌</button>
-        <select id="testScenarioSelect" aria-label="测试发牌场景">
+        <select id="testScenarioSelect" aria-label="测试发牌场景" data-i18n-aria="ariaTestScenario">
           <option value="default">默认 (各家成套)</option>
           <option value="manual-pong">manual-pong (庄家碰)</option>
           <option value="manual-kong">manual-kong (庄家明杠)</option>
@@ -184,6 +187,7 @@
     <div class="restart" id="restartFloat">
       <button class="act-primary" id="restartFloatBtn" data-i18n="btnRestart" data-i18n-title="tipRestart">再来一局</button>
       <div class="act-sub" id="restartFloatInfo" data-i18n="restartInfo">已准备 0/4</div>
+      <button class="btn ghost small" id="winReopenBtn" type="button" data-i18n="winReopenBtn">上局结算</button>
     </div>
 
     <!-- 出牌行: 倒计时 + 选中回显 + 打出 -->
@@ -198,11 +202,21 @@
     </div>
   </footer>
 
+  <!-- ============ 决策舞台「金漆令台」(第三轮): 碰/杠/胡/过、自摸选项、听牌提示+继续 ============ -->
+  <!-- 只在决策时显示; 不占文档流、不参与 .dock 排布; 隐藏时 pointer-events:none 不留残影。
+       #claimBar 仍在 body 级 fixed 舞台内, 底边贴自家手牌上沿 (tokens.css --action-band-*)。 -->
+  <div class="action-stage" id="actionStage">
+    <div class="claim" id="claimBar" role="alertdialog" aria-modal="false" aria-label="操作选择" aria-describedby="claimSub" data-i18n-aria="claimBarLabel">
+      <div class="claim-sub" id="claimSub"></div>
+      <div class="claim-btns" id="claimBtns"></div>
+    </div>
+  </div>
+
   <!-- ============ 帮助弹卡 ============ -->
-  <section class="pop pop-help" id="helpPop" role="dialog" aria-label="操作说明" aria-hidden="true">
+  <section class="pop pop-help" id="helpPop" role="dialog" aria-label="操作说明" aria-hidden="true" data-i18n-aria="helpTitle">
     <header class="pop-head">
       <span data-i18n="helpTitle">操作说明</span>
-      <button class="pop-close" id="helpClose" aria-label="关闭">×</button>
+      <button class="pop-close" id="helpClose" aria-label="关闭" data-i18n-aria="ariaClose">×</button>
     </header>
     <div class="pop-body">
       <ul class="help-list">
@@ -218,24 +232,25 @@
   </section>
 
   <!-- ============ 设置弹卡 ============ -->
-  <section class="pop pop-settings" id="settingsPop" role="dialog" aria-label="设置" aria-hidden="true">
+  <section class="pop pop-settings" id="settingsPop" role="dialog" aria-label="设置" aria-hidden="true" data-i18n-aria="settingsTitle">
     <header class="pop-head">
       <span data-i18n="settingsTitle">设置</span>
-      <button class="pop-close" id="settingsClose" aria-label="关闭">×</button>
+      <button class="pop-close" id="settingsClose" aria-label="关闭" data-i18n-aria="ariaClose">×</button>
     </header>
     <div class="pop-body">
       <div class="set-row">
-        <button id="langBtn" class="btn ghost" title="Language / 语言">EN</button>
+        <button id="langBtn" class="btn ghost" title="Language / 语言" data-i18n-title="langSwitchTitle">EN</button>
       </div>
       <p class="set-note" data-i18n="settingsNote">自动理牌: 摸牌后按花色顺序插入手牌 · 动画速度影响发牌与出牌动画</p>
     </div>
   </section>
 
   <!-- ============ 结算弹窗 (原生 <dialog>: 焦点陷阱 / Esc / 背景 inert) ============ -->
-  <dialog class="dialog" id="winOverlay" aria-labelledby="winTitle">
+  <dialog class="dialog" id="winOverlay" aria-labelledby="winTitle" aria-describedby="winInfo">
     <article class="settle card" id="winCard">
       <h2 id="winTitle" class="settle-title" data-i18n="winTitle">胡牌</h2>
       <div id="winInfo" class="settle-body"></div>
+      <button class="btn brass" id="winCloseBtn" type="button" data-i18n="winCloseBtn">查看牌桌</button>
     </article>
   </dialog>
 
@@ -247,6 +262,9 @@
       <button id="errorBtn" class="btn brass" data-i18n="errorBtn">知道了</button>
     </article>
   </dialog>
+
+  <!-- 手机端: 左栏是对局 sheet (常收起), 对局结束后顶部浮出结果胶囊; 桌面由左栏横幅承载 -->
+  <div class="winner-pill" id="winnerPill" role="status" aria-live="polite" hidden></div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

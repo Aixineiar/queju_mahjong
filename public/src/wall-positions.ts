@@ -34,7 +34,8 @@ export interface WallPosition {
 }
 
 // 牌墙改为「单条合并 mesh + 记录数组」模型, 136 张墙牌合并为 1 个 BufferGeometry,
-// DrawCall 从 136 降到 1。WallRecord 是单一布局源, wallRecords (头序) 与 wallBackRecords (尾序)
+// 并按材质重排成 2 个 group (侧面/牌背) → 主 pass 2 次 draw call (MOD-01≡PERF-05 修复;
+// 旧实现逐牌 6 组, 实为 816 次)。WallRecord 是单一布局源, wallRecords (头序) 与 wallBackRecords (尾序)
 // 引用同一组对象, 标记 taken 即同时影响两条取牌路径。
 export interface WallRecord extends WallPosition {
   taken: boolean;

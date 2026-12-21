@@ -11,6 +11,7 @@ import { MY_SEAT, MY_NAME, MSG, DBG, ROOM_CODE } from './constants.ts';
 import { T, getLocale, setLocale, applyLocaleI18n, fmtFill } from './i18n/index.ts';
 import { unlockAudio, soundEnabled, toggleSound, playSound } from './audio.ts';
 import { initScene, buildWalls, updateOverheadFade } from './scene.ts';
+import { warmupScene } from './scene/init.ts';
 import * as interaction from './interaction.ts';
 import * as board from './board.ts';
 import { connect, send, startSinglePlayer } from './network.ts';
@@ -27,16 +28,19 @@ import {
 import { on, EV } from './events.ts';
 import { frameBegin, section, frameEnd } from './perf.ts';
 import { drainScheduledTasks, offsetScheduledTasks, scheduledTaskCount } from './animation/scheduler.ts';
-import { updateFx, resizeRenderPipeline } from './scene/env/fx.ts';
+import { updateFx, resizeRenderPipeline, renderPipelineInfo } from './scene/env/fx.ts';
+import { requestRender, consumeRenderRequest, decideRender } from './scene/render-clock.ts';
 import { LIGHTS } from './scene/env/layout.ts';
 import { setShadowDirty } from './scene/shadow.ts';
 
 // board 触发事件, interaction / scene 订阅, 互不直接引用
 on(EV.HAND_CHANGED, () => {
+  requestRender();
   interaction.recomputeSlots();
   interaction.relayoutHand(true);
 });
 on(EV.DISCARD_DONE, () => {
+  requestRender();
   interaction.clearSelect();
 });
 // 出牌被拒等失步信号 → 请求服务端重发权威状态 (server/protocol.ts MSG.SYNC)
@@ -44,6 +48,7 @@ on(EV.RESYNC_REQUEST, () => {
   send({ type: MSG.SYNC });
 });
 on(EV.BOARD_RESET, () => {
+  requestRender();
   buildWalls();
 });
 
@@ -198,10 +203,71 @@ function bindButtons() {
 // ============ 主循环 ============
 const startTime = performance.now();
 
+// ---- PERF-08: 按需/空闲降帧渲染 ----
+// rAF 主循环节拍保持不变 (补间动画、编排任务、输入响应与平台 FPS 门禁都依赖每帧 tick),
+// 只把 renderer.render 收为「活跃全速 / 空闲低频」:
+//   · 活跃: 动画前后非空 / 编排任务排队 / 牌桌重整 / 骰子 / dirty body / 阴影脏 /
+//           controls 阻尼窗口 / 最近 INPUT_ACTIVE_MS 内有指针·滚轮·键盘·触控输入 /
+//           强制请求位 (render-clock.requestRender) → 每 rAF 渲染, 行为与旧版一致,
+//           动画/拖拽/选牌/相机/结算/复位不会冻结或掉帧。
+//   · 空闲: 每 IDLE_RENDER_INTERVAL_MS (50ms, 约 20fps) 渲染一次 —— 既维持窗光/灯影
+//           呼吸等慢速氛围动画, 也给未显式标注的异步变化 (WS 事件等) 一个 <=50ms 的
+//           可见兜底。144Hz 下空闲 render 次数约 -86% (3s: ~431 → ~60)。
+const IDLE_RENDER_INTERVAL_MS = 50;
+const INPUT_ACTIVE_MS = 450;
+let _lastInputAt = -Infinity;
+let _lastRenderAt = 0;
+let _frameCount = 0;
+let _renderCount = 0;
+let _activeRenderCount = 0;
+let _idleRenderCount = 0;
+let _forcedRenderCount = 0;
+let _skipRenderCount = 0;
+let _lastRenderReason = 'init';
+
+function _markInput(): void {
+  _lastInputAt = performance.now();
+}
+// 输入活跃窗只读时间戳 (capture+passive), 不拦截/不改变原生事件;
+// 监听 window 以覆盖手牌点击/拖拽、滚轮、键盘、整理/速度等 DOM 按钮与触屏手势。
+for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'keydown', 'keyup', 'touchstart', 'touchmove', 'touchend']) {
+  window.addEventListener(ev, _markInput, { capture: true, passive: true });
+}
+
+/** 只读渲染循环计数 (?dbg=1 暴露): 探针用于对比空闲 render 次数与活跃期是否漏帧 */
+function renderLoopStats(reset = false) {
+  const s = {
+    frames: _frameCount,
+    renders: _renderCount,
+    activeRenders: _activeRenderCount,
+    idleRenders: _idleRenderCount,
+    forcedRenders: _forcedRenderCount,
+    skipped: _skipRenderCount,
+    lastReason: _lastRenderReason,
+    idleIntervalMs: IDLE_RENDER_INTERVAL_MS,
+    inputActiveMs: INPUT_ACTIVE_MS,
+  };
+  if (reset) {
+    _frameCount = 0;
+    _renderCount = 0;
+    _activeRenderCount = 0;
+    _idleRenderCount = 0;
+    _forcedRenderCount = 0;
+    _skipRenderCount = 0;
+  }
+  return s;
+}
+
 function tick() {
   const now = performance.now();
   const elapsed = (now - startTime) / 1000;
+  _frameCount++;
   frameBegin();
+  // 记录本帧开始时的活跃源 (帧内最后一个动画/任务在本帧收尾时仍要画最终帧)
+  const animsAtStart = interactionState.animations.length;
+  const tasksAtStart = scheduledTaskCount();
+  const diceAtStart = sceneRefs._diceActive;
+  const boardAnimAtStart = gameState.boardAnimEndTime > 0;
 
   // 俯视硬隐藏: 相机升到梁上方/贴近天花时隐藏横梁与吊灯 (一次数值比较, 无 GC)
   updateOverheadFade();
@@ -289,14 +355,46 @@ function tick() {
   section('controls');
   // controls.update() 含阻尼计算每帧 ~0.5ms, 无交互时跳过:
   // 每次用户交互 (mousedown/wheel) 重置空闲计数, 连续 30 帧 (500ms) 无交互后跳过
-  if (sceneRefs._controlsDirty || sceneRefs._controlsIdle < 30) {
+  const controlsUpdating = sceneRefs._controlsDirty || sceneRefs._controlsIdle < 30;
+  if (controlsUpdating) {
     sceneRefs.controls?.update();
     sceneRefs._controlsIdle++;
     if (sceneRefs._controlsIdle > 30) sceneRefs._controlsDirty = false;
   }
-  section('render');
-  sceneRefs.renderer!.render(sceneRefs.scene as any, sceneRefs.camera as any);
-  section(null);
+
+  // ---- PERF-08: 渲染决策 (活跃全速 / 空闲 20fps / 强制请求) ----
+  const renderer = sceneRefs.renderer!;
+  const forced = consumeRenderRequest();
+  const shadowDirty = (renderer.shadowMap as { needsUpdate?: boolean }).needsUpdate === true;
+  const inputActive = now - _lastInputAt < INPUT_ACTIVE_MS;
+  const active =
+    animsAtStart > 0 ||
+    interactionState.animations.length > 0 ||
+    tasksAtStart > 0 ||
+    scheduledTaskCount() > 0 ||
+    diceAtStart ||
+    sceneRefs._diceActive ||
+    boardAnimAtStart ||
+    gameState.boardAnimEndTime > 0 ||
+    bodiesMoved ||
+    shadowDirty ||
+    controlsUpdating ||
+    inputActive;
+  const reason = decideRender({ forced, active, sinceLastRenderMs: now - _lastRenderAt, intervalMs: IDLE_RENDER_INTERVAL_MS });
+  (window as any).__renderMode = reason;
+  if (reason !== 'skip') {
+    section('render');
+    renderer.render(sceneRefs.scene as any, sceneRefs.camera as any);
+    section(null);
+    _lastRenderAt = now;
+    _renderCount++;
+    _lastRenderReason = reason;
+    if (reason === 'forced') _forcedRenderCount++;
+    else if (reason === 'active') _activeRenderCount++;
+    else _idleRenderCount++;
+  } else {
+    _skipRenderCount++;
+  }
 
   frameEnd();
   // rAF 前台时跟随显示器 (60/120/144Hz), 后台时自动暂停;
@@ -345,61 +443,95 @@ function main() {
     if (val) val.textContent = ROOM_CODE;
     if (chip) chip.hidden = false;
   }
-  initScene();
-  // 调试通道 (?dbg=1): 把场景引用挂到 window, 供控制台/截图脚本排查 3D 问题
-  if (DBG) {
-    (window as any).__sceneRefs = sceneRefs;
-    (window as any).__updateOverhead = updateOverheadFade;
-    (window as any).__handState = handState;
-    (window as any).__gameState = gameState;
-  }
-  bindButtons();
-  initHud();
-  interaction.bindInteraction();
-
-  // 启动主循环
-  requestAnimationFrame(tick);
-
-  let pauseAt: any = null;
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      pauseAt = performance.now();
-    } else {
-      // 直接调用 tick() 会创建新的 rAF 链 (标签页多次切换后帧率指数级崩溃),
-      // 原 rAF 链在页面恢复可见时自动恢复 — 这里只偏移所有动画的 t0 与编排任务的 startAt,
-      // 让动画与任务无缝继续 (而非 snap 到终点)。
-      if (pauseAt !== null) {
-        const offset = performance.now() - pauseAt;
-        for (const a of interactionState.animations) {
-          if (a.dead) continue; // dead 动画会被下一帧 swap-pop 清除, 偏移其 t0 无意义
-          if (a.t0) a.t0 += offset;
-        }
-        offsetScheduledTasks(offset);
-        // boardAnimEndTime 是墙钟, 动画冻结了它也要跟着顺延, 否则骰子阶段
-        // 的 pendingDiceTurn 判断会误认为重整动画已结束
-        if (gameState.boardAnimEndTime > 0) gameState.boardAnimEndTime += offset;
-        pauseAt = null;
-      }
+  // PERF-06: 先让浏览器把已解析的静态 loader/HUD 画出首帧，再启动重量级 3D 初始化。
+  // 之前 main() 内同步 initScene() 会连同 4.8–9.4s 的着色器编译阻塞 DCL/load 与首绘。
+  // 这里仅调整启动调度：先等一次 rAF，再用宏任务启动 boot3d；场景构建、主循环、
+  // 连接顺序与 ?dbg=1 调试暴露 (4 个句柄 + renderPipelineInfo 等) 均保持原语义。
+  const boot3d = async () => {
+    // PERF-06: 显式就绪标志 — 预热 (compileAsync + 首帧 render) 完成前，自动化门禁/探针
+    // 不应把 compileAsync 期间的 renderer 存在/frame 计数当作可开始测量或截图的就绪点。
+    (sceneRefs as any)._warmupDone = false;
+    initScene({ precompile: false });
+    // 调试通道 (?dbg=1): 把场景引用挂到 window, 供控制台/截图脚本排查 3D 问题
+    if (DBG) {
+      (window as any).__sceneRefs = sceneRefs;
+      // 后期管线只读指标 (MOD-03 验收: 内部 RT 尺寸/MSAA); 仅在 ?dbg=1 暴露
+      (window as any).__pipelineInfo = renderPipelineInfo;
+      // 牌墙重整/预构建路径 (MO-01/MO-02 回归): 仅调试模式暴露, 供探针触发 resetBoard(true)
+      (window as any).__resetBoard = board.resetBoard;
+      (window as any).__forceResetAnim = board.forceCompleteResetAnim;
+      (window as any).__updateOverhead = updateOverheadFade;
+      // PERF-08 渲染循环只读计数 (帧数/实际 render 次数/原因), 供空闲对比与活跃期漏帧探针
+      (window as any).__renderStats = renderLoopStats;
+      (window as any).__handState = handState;
+      (window as any).__gameState = gameState;
     }
-  });
+    bindButtons();
+    initHud();
+    interaction.bindInteraction();
 
-  // 连接服务器或启动单机模式 (?mode=single 由大厅 "开始训练" 按钮触发)
-  const isSingleMode = new URLSearchParams(location.search).get('mode') === 'single';
-  if (isSingleMode) {
-    startSinglePlayer(MY_SEAT, MY_NAME);
-  } else {
-    connect();
-  }
+    // PERF-06: 着色器异步并行编译 (compileAsync, 主线程可继续绘制 loader) + 首帧纹理上传。
+    // 预热完成后再启动主循环与网络，避免首帧在入局后才卡顿/等待。
+    await warmupScene();
+    (sceneRefs as any)._warmupDone = true;
 
-  setTimeout(hideLoader, 3000);
+    // 启动主循环
+    requestAnimationFrame(tick);
 
-  // resize
-  window.addEventListener('resize', () => {
-    sceneRefs.camera!.aspect = innerWidth / innerHeight;
-    sceneRefs.camera!.updateProjectionMatrix();
-    sceneRefs.renderer!.setSize(innerWidth, innerHeight);
-    // 后期管线若已启用, 需要同步 composer 与色调 shader 的分辨率
-    resizeRenderPipeline(innerWidth, innerHeight);
+    let pauseAt: any = null;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        pauseAt = performance.now();
+      } else {
+        // 直接调用 tick() 会创建新的 rAF 链 (标签页多次切换后帧率指数级崩溃),
+        // 原 rAF 链在页面恢复可见时自动恢复 — 这里只偏移所有动画的 t0 与编排任务的 startAt,
+        // 让动画与任务无缝继续 (而非 snap 到终点)。
+        if (pauseAt !== null) {
+          const offset = performance.now() - pauseAt;
+          for (const a of interactionState.animations) {
+            if (a.dead) continue; // dead 动画会被下一帧 swap-pop 清除, 偏移其 t0 无意义
+            if (a.t0) a.t0 += offset;
+          }
+          offsetScheduledTasks(offset);
+          // boardAnimEndTime 是墙钟, 动画冻结了它也要跟着顺延, 否则骰子阶段
+          // 的 pendingDiceTurn 判断会误认为重整动画已结束
+          if (gameState.boardAnimEndTime > 0) gameState.boardAnimEndTime += offset;
+          pauseAt = null;
+        }
+        // 恢复可见: 隐藏期间可能有异步状态/材质变化, 强制下一帧重绘
+        requestRender();
+      }
+    });
+
+    // 连接服务器或启动单机模式 (?mode=single 由大厅 "开始训练" 按钮触发)
+    const isSingleMode = new URLSearchParams(location.search).get('mode') === 'single';
+    if (isSingleMode) {
+      startSinglePlayer(MY_SEAT, MY_NAME);
+    } else {
+      connect();
+    }
+
+    setTimeout(hideLoader, 3000);
+
+    // resize
+    window.addEventListener('resize', () => {
+      sceneRefs.camera!.aspect = innerWidth / innerHeight;
+      sceneRefs.camera!.updateProjectionMatrix();
+      sceneRefs.renderer!.setSize(innerWidth, innerHeight);
+      // 后期管线若已启用, 需要同步 composer 与色调 shader 的分辨率
+      resizeRenderPipeline(innerWidth, innerHeight);
+      // 尺寸变化立即重绘 (空闲降帧窗口不应让画布短暂拉伸/清空)
+      requestRender();
+    });
+  };
+  // rAF 回调在首帧绘制前执行；回调里再排 setTimeout(0) 宏任务，确保至少一次绘制机会
+  // 先呈现 loader/HUD，再进入重量级场景构建与着色器预热。
+  requestAnimationFrame(() => {
+    setTimeout(() => {
+      void boot3d().catch((err) => {
+        console.error('[boot] 3D 初始化失败:', err);
+      });
+    }, 0);
   });
 }
 

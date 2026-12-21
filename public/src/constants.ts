@@ -189,11 +189,54 @@ const SEAT_MELD_TRACK: SeatTrack[] = [
   { axis: 'z', constZ: -MELD_DIST, rotY: Math.PI },
   { axis: 'x', constX: MELD_DIST, rotY: Math.PI / 2 },
 ];
+// ---- 弃牌堆叠布局 (2026-12 第二轮) -----------------------------------------
+// 旧布局「每行固定 6 张 + 行距 1.25」: 第 3 行中心 6.925、外沿 7.475 已经越过
+// 牌墙内沿 7.35; 第 24 张外沿 8.725、第 30 张 9.975、第 40 张 12.475 (已越桌面 11.5)。
+//
+// 新布局 = 向外扩宽的四行「对角扇区」:
+//   · 最内行近边 2.505 (在 FELT_INNER_LIMIT 2.2 之外, 距骰盘铜围 1.9 留 .605);
+//   · 最外行远边 7.25 (距牌墙内沿 7.35 留 .10);
+//   · 相邻家以 |along| = |radial| 的对角线分界, 每张牌整块落在自家一侧并留
+//     .08 余量 — 四家同时满载 42 张 (168 张) 也互不穿模;
+//   · 行越靠外越宽: 4 行分别 6/9/12/15 张 (居中), 列距 .81 (牌宽 .8 + .01),
+//     行距 1.215 (牌长 1.1 + .115)。总容量 42 张/家, 覆盖 24/30/40+ 的极端。
+//
+// discardCell 仍是唯一布局源: 出牌 tossDiscard、重连 restoreDiscards、被碰/杠后
+// 的游标 (服务端 discards[seat] 被吃即 splice, idx 重新贴合数组下标) 都直接按
+// 本表取格, 不另设第二套坐标。索引超过容量 (≥42) 也确定兜底: 叠在末行中央格
+// (index 34) 的 9 个循环微偏移上 (x ±.08 / 向内 z .03–.09), 全部仍落在该格
+// 的原足迹/安全区内 — 牌局总弃牌 ≤70, 单家理论最大 <42, 这是纯防御路径,
+// 绝不重新向外越过牌墙/中央骰盘。
+const DISCARD_ROW_COUNTS = [6, 9, 12, 15] as const;
+const DISCARD_ROW_START = 3.055; // 首行中心距桌心
+const DISCARD_ROW_PITCH = 1.215; // 行心间距 = 牌长 1.1 + .115
+const DISCARD_COL_PITCH = 0.81; // 同行列距 = 牌宽 .8 + .01
+const DISCARD_CAPACITY = DISCARD_ROW_COUNTS.reduce((a, b) => a + b, 0); // 42
+const DISCARD_ROW_CENTERS = DISCARD_ROW_COUNTS.map((_, r) => DISCARD_ROW_START + r * DISCARD_ROW_PITCH);
+const DISCARD_ROW_HALF_SPAN = DISCARD_ROW_COUNTS.map((n) => ((n - 1) * DISCARD_COL_PITCH) / 2 + CFG.tile.w / 2);
+const DISCARD_INNER_EDGE = DISCARD_ROW_START - CFG.tile.h / 2; // 2.505
+const DISCARD_OUTER_EDGE = DISCARD_ROW_CENTERS[DISCARD_ROW_CENTERS.length - 1] + CFG.tile.h / 2; // 7.25
+const DISCARD_MAX_ALONG = DISCARD_ROW_HALF_SPAN[DISCARD_ROW_HALF_SPAN.length - 1]; // 6.07
+// 牌墙站立牌: 局部 x=.8 (沿墙列距 .815) / z=.5 (径向进深), 内沿 = 7.6 − .25 = 7.35
+const DISCARD_WALL_INNER_EDGE = CFG.wall.offset - CFG.tile.d / 2;
+const DISCARD_LAYOUT = {
+  rowCounts: DISCARD_ROW_COUNTS,
+  rowCenters: DISCARD_ROW_CENTERS,
+  rowHalfSpan: DISCARD_ROW_HALF_SPAN,
+  rowPitch: DISCARD_ROW_PITCH,
+  colPitch: DISCARD_COL_PITCH,
+  innerEdge: DISCARD_INNER_EDGE,
+  outerEdge: DISCARD_OUTER_EDGE,
+  maxAlong: DISCARD_MAX_ALONG,
+  wallInnerEdge: DISCARD_WALL_INNER_EDGE,
+  capacity: DISCARD_CAPACITY,
+} as const;
+// 每家的包围盒 (只用于边界断言: 实际占位是切角扇区, 相邻家以对角线分界)。
 const SEAT_DISCARD_ZONE: SeatDiscardZone[] = [
-  { axis: 'z', near: 3.8, far: 7.4, minX: -4, maxX: 4, minZ: 3.8, maxZ: 7.4 },
-  { axis: 'x', near: -3.8, far: -7.4, minX: -7.4, maxX: -3.8, minZ: -4, maxZ: 4 },
-  { axis: 'z', near: -3.8, far: -7.4, minX: -4, maxX: 4, minZ: -7.4, maxZ: -3.8 },
-  { axis: 'x', near: 3.8, far: 7.4, minX: 3.8, maxX: 7.4, minZ: -4, maxZ: 4 },
+  { axis: 'z', near: DISCARD_INNER_EDGE, far: DISCARD_OUTER_EDGE, minX: -DISCARD_MAX_ALONG, maxX: DISCARD_MAX_ALONG, minZ: DISCARD_INNER_EDGE, maxZ: DISCARD_OUTER_EDGE },
+  { axis: 'x', near: -DISCARD_INNER_EDGE, far: -DISCARD_OUTER_EDGE, minX: -DISCARD_OUTER_EDGE, maxX: -DISCARD_INNER_EDGE, minZ: -DISCARD_MAX_ALONG, maxZ: DISCARD_MAX_ALONG },
+  { axis: 'z', near: -DISCARD_INNER_EDGE, far: -DISCARD_OUTER_EDGE, minX: -DISCARD_MAX_ALONG, maxX: DISCARD_MAX_ALONG, minZ: -DISCARD_OUTER_EDGE, maxZ: -DISCARD_INNER_EDGE },
+  { axis: 'x', near: DISCARD_INNER_EDGE, far: DISCARD_OUTER_EDGE, minX: DISCARD_INNER_EDGE, maxX: DISCARD_OUTER_EDGE, minZ: -DISCARD_MAX_ALONG, maxZ: DISCARD_MAX_ALONG },
 ];
 // 相机初始方位角 (deg, setCam 约定): 0°=+x(东) 90°=+z(南) 180°=-x(西) 270°=-z(北)。
 // 座位即罗盘方位 (0南 1西 2北 3东): 进游戏时相机摆在自家方位的正后方, 正对牌桌 —
@@ -201,7 +244,21 @@ const SEAT_DISCARD_ZONE: SeatDiscardZone[] = [
 // 桌面方位字/手牌轨道保持世界罗盘朝向。
 const SEAT_CAM_AZIMUTH = [90, 180, 270, 0];
 const SEAT_LEFT_SIGN = [-1, -1, 1, 1];
+// 2026-12 第三轮：座位本地「屏幕右」方向符号 (0南 +x / 1西 +z / 2北 −x / 3东 −z)。
+// 旧 discardCell 对 0/2 用同一个 +x、对 1/3 用同一个 +z → 对座看自己是镜像的（同一张数
+// 一半座位朝左歪、另一半朝右歪）。乘上本符号后四座在世界里是严格的 90° 旋转对称：
+// 每个座位从自家机位看到的牌河与其它座位完全一致（测试里逐张旋转 90° 相等）。
+const SEAT_ALONG_SIGN = [1, 1, -1, -1];
+function seatAlongSign(seat: number) {
+  return SEAT_ALONG_SIGN[seat] ?? 1;
+}
 
+// ---- 副露落位 (2026-12-21 第五轮：恢复第三轮之前的桌角外沿) ----------------
+// 用户反馈「碰杠的牌别放锅底，放回原来的桌角」：第三轮 meldShelfCells / MELD_SHELF
+// （牌河下一空行带、居中、组间缝 .30）全部退休，不再保留第二套副露坐标。
+// 唯一落点回到 tile-anims.ts 的 meldAlong + flatSlot：径向 10.3（贴桌外沿），
+// 从各自桌角 corner=10.1 起沿切向排，组内 .84 连续（碰 3 张 / 杠 4 张）。
+// 牌河/金线/扇区仍是第三轮实现，未改。
 function handTrack(seat: number) {
   return SEAT_TRACK[seat];
 }
@@ -226,23 +283,59 @@ function alongToWorld(seat: number, along: number): { x: number; z: number } {
   return { x: tr.constX ?? 0, z: along };
 }
 
-// 弃牌格
-function discardCell(seat: number, index: number) {
-  const zone = discardZone(seat);
-  const colSpacing = CFG.tile.w + 0.12; // 列间距 (牌宽 + 间隙)
-  const rowSpacing = CFG.tile.h + 0.15; // 行间距 (牌长 + 间隙, 避免上下层穿模)
-  const perRow = 6;
-  const col = index % perRow,
-    row = Math.floor(index / perRow);
-  if (zone.axis === 'z') {
-    const x = (col - (perRow - 1) / 2) * colSpacing;
-    const z = zone.near + (zone.far > zone.near ? 1 : -1) * (row + 0.5) * rowSpacing;
-    return { x, z };
+// 弃牌格: index 从 0 起按「行内从左到右、再向外一行」的顺序取 (6/9/12/15 张/行)。
+// 同一个 index 永远得到同一个格子 (出牌与重连恢复同源); 每张牌平放占
+// w=.8 × h=1.1, 这里只返回中心点。
+// 2026-12-21 第三轮「四方归序」：**按实际张数精确居中**
+// ---------------------------------------------------------------------------
+// 旧式以“满行容量中心”定行：未满行从容量槽最左起排 → 行心/左右沿朝左歪 1.2–2.8 单位。
+// 前缀稳定的折中（中心开花）仍会让偶数张落在半格偏 .405 上（G1 ≤.05、G2 首张在轴均不过）。
+// 现在：第 r 行当前有 k 张 → along = (j − (k−1)/2)·colPitch（j=0…k−1）→ 每行**严格**以本家
+// 中轴居中（jitter 0）；n=1 首张恰在轴上；列距恒 .81、行心距恒 1.215。
+// 代价：某行张数奇偶变化时该行整排平移半格（.405）。所以**每次弃牌 +1 / 被吃 −1 后要按
+// 新 total 重排该家整条河**（board.syncDiscardLayouts，200ms 原地补间；新牌仍走 tossDiscard）。
+// 第三个参数 total = 该家操作完成后的弃牌总数；**两参调用默认 total=42 → 满载布局
+// （= 旧布局；旧单测 newSpan/容量/扇区断言照旧成立，无需改旧测试）。**
+function discardCell(seat: number, index: number, total: number = DISCARD_CAPACITY) {
+  const zone = SEAT_DISCARD_ZONE[seat] ?? SEAT_DISCARD_ZONE[0];
+  let i = Number.isFinite(index) ? Math.floor(index) : 0;
+  if (i < 0) i = 0;
+  let along: number;
+  let radial: number;
+  if (i >= DISCARD_CAPACITY) {
+    // 超容量兜底: 在末行中央格 (index 34) 的足迹内做 9 个循环微偏移叠放。
+    // x ∈ [-.08,.08], 径向内移 .03/.06/.09 → 最远 z 仍 7.25 (不越墙),
+    // 最近 z 6.06 > 第 2 行远沿 6.035 (不碰前一行)。
+    const over = i - DISCARD_CAPACITY;
+    along = seatAlongSign(seat) * (((over % 3) - 1) * 0.08);
+    radial = DISCARD_ROW_CENTERS[DISCARD_ROW_CENTERS.length - 1] - 0.03 * ((Math.floor(over / 3) % 3) + 1);
   } else {
-    const z = (col - (perRow - 1) / 2) * colSpacing;
-    const x = zone.near + (zone.far > zone.near ? 1 : -1) * (row + 0.5) * rowSpacing;
-    return { x, z };
+    let row = 0;
+    let rowStart = 0;
+    while (row < DISCARD_ROW_COUNTS.length - 1 && i - rowStart >= DISCARD_ROW_COUNTS[row]) {
+      rowStart += DISCARD_ROW_COUNTS[row];
+      row++;
+    }
+    const rowCap = DISCARD_ROW_COUNTS[row];
+    // total 夹在 [i+1, 42]：两参调用=42 → 满载（旧行为）；<42 → 按实际张数，本行张数 k=total−rowStart
+    const t = Number.isFinite(total) ? Math.floor(total) : DISCARD_CAPACITY;
+    const tt = Math.min(DISCARD_CAPACITY, Math.max(i + 1, t));
+    const k = Math.min(rowCap, tt - rowStart);
+    const j = i - rowStart;
+    along = seatAlongSign(seat) * (j - (k - 1) / 2) * DISCARD_COL_PITCH;
+    radial = DISCARD_ROW_CENTERS[row];
   }
+  const sign = zone.far > 0 ? 1 : -1;
+  // z 轴座位: 切向 x / 径向 z; x 轴座位: 切向 z / 径向 x (与旧映射对称同向)
+  if (zone.axis === 'z') return { x: along, z: sign * radial };
+  return { x: sign * radial, z: along };
+}
+
+/** 某家 k 张弃牌的整条居中布局（world x/z，按 index 0..k−1）。= discardCell(seat,i,k)。 */
+function discardCells(seat: number, total: number): { x: number; z: number }[] {
+  const out: { x: number; z: number }[] = [];
+  for (let i = 0; i < total; i++) out.push(discardCell(seat, i, total));
+  return out;
 }
 
 function seatTotal(seat: number, dealerSeat: number) {
@@ -265,11 +358,27 @@ interface TileLike {
   type: string;
   value: number | string;
 }
+// 牌张记法走字典 (UI-09): zh 保持 "1万/東"，en 用 1W/1D/1B 与 E/S/W/N/Red/Green/White。
+// 每个 T.* 在调用时读取当前 locale, 不在模块加载期做快照。
+const TILE_SUIT_KEYS: Record<string, string> = { wan: 'tileWanFmt', tong: 'tileTongFmt', tiao: 'tileTiaoFmt' };
+const TILE_FENG_KEYS: Record<string, string> = {
+  東: 'tileFengEast',
+  南: 'tileFengSouth',
+  西: 'tileFengWest',
+  北: 'tileFengNorth',
+  中: 'tileFengRed',
+  發: 'tileFengGreen',
+  白: 'tileFengWhite',
+};
 function tileLabel(t: TileLike | null | undefined) {
   if (!t) return '';
-  if (t.type === 'feng') return String(t.value);
-  const suit = ({ wan: '万', tong: '筒', tiao: '条' } as Record<string, string>)[t.type] || '';
-  return String(t.value) + suit;
+  if (t.type === 'feng') {
+    const key = TILE_FENG_KEYS[String(t.value)];
+    return key ? T[key] : String(t.value);
+  }
+  const key = TILE_SUIT_KEYS[t.type];
+  if (key) return T[key].replace('{n}', String(t.value));
+  return String(t.value);
 }
 
 export {
@@ -300,7 +409,10 @@ export {
   DRAG_THRESH,
   SEAT_TRACK,
   SEAT_DISCARD_ZONE,
+  DISCARD_LAYOUT,
   SEAT_LEFT_SIGN,
+  SEAT_ALONG_SIGN,
+  seatAlongSign,
   handTrack,
   meldTrack,
   discardZone,
@@ -308,6 +420,7 @@ export {
   leftSign,
   alongToWorld,
   discardCell,
+  discardCells,
   seatTotal,
   slotAlong,
   seatFromRotY,

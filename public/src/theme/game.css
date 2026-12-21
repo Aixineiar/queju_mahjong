@@ -3,9 +3,11 @@
    信息架构 (2026-10 重构):
      顶栏      常驻: 雀印 / 房间码 / 圈局 / 余牌+进度 / 方位 / 阶段 / 当前
      左侧面板  常驻: 4 行玩家 (分数/副露/弃牌/手牌/当前倒计时/听牌提示)
-     右侧面板  常驻: 余牌大进度、庄家/当前/阶段/房间、最近弃牌流、
+     右侧面板  常驻: 余牌大进度、庄家/当前/阶段/房间 (最近弃牌已并入战况流)、
                      整理/自动理牌/速度/音效/帮助/设置 (全部平铺)
-     左下       常驻战况日志 (最近 8 条, 可滚动)
+     底部左下   战况记录: 贴屏幕底边的常驻日志流 (默认最新一条, 「展开」看全部);
+                 出牌流只保留这一条 (旧「最近弃牌」卡与它重复, 已合并)
+     左栏底     本局赢家明示 (名字+方位+自摸/点炮/流局), 重开新局清除
      底部行动坞 常驻: 当前主行动; 无行动时显示"等待其他玩家"
      移动端     顶部压缩 + 底部上拉面板 (对局/场况/战况) + 固定行动坞
    视觉: 只用 tokens.css 的令牌; 面板 = 漆面 + 1px 黄铜边 + 12px 圆角;
@@ -250,13 +252,21 @@
 }
 
 /* 左侧: 对局玩家 */
-.panel-left {
-  top: calc(var(--topbar-h) + var(--safe-t) + 12px);
-  left: calc(14px + var(--safe-l));
-  width: var(--panel-w-left);
-  /* 给左下战况面板留出固定空间: 对局面板底边与战况顶边至少 24px 间距,
-     战况再与手牌保持 20px 以上间距 (见 .log-panel)。 */
-  max-height: min(46vh, calc(100vh - 480px), 430px);
+  .panel-left {
+    top: calc(var(--topbar-h) + var(--safe-t) + 12px);
+    left: calc(14px + var(--safe-l));
+    width: var(--panel-w-left);
+    /* 战况记录已贴屏幕底边 (见 .log-panel), 左栏下方不再为它预留空位。 */
+    /* UI-16: 1280x800 实测需 346.5px 才能容纳 4 行玩家 + 两行底注, 原 480px 留白只给 320px 会裁半行;
+     450px 在 800 高时上限 350px, 800 以下见短桌面 media 隐藏底注并重新限高。 */
+  max-height: min(46vh, calc(100vh - 450px), 430px);
+}
+
+@media (min-width: 768px) {
+  /* 底注留 8px 内边距即可 (1280x800 下四行玩家 + 底注正好完整显示) */
+  .panel-left .panel-body {
+    padding-bottom: 8px;
+  }
 }
 
 /* 右侧: 场况 / 统计 */
@@ -267,12 +277,16 @@
   max-height: calc(100vh - var(--topbar-h) - var(--safe-t) - 110px);
 }
 
-/* 左下: 战况日志 (与手牌之间留出安全距离; 不压牌) */
+/* 战况记录: 贴屏幕底边 (与左下角对齐), 不再悬在左栏下方半空。
+   桌面 ≥768px 默认是「标题 + 最新一条」的贴底日志条 (见下方 @media),
+   高度 ~52px, 落在手牌/行动坞下方的留白里, 不盖手牌也不盖行动坞;
+   点「展开」才向上浮出完整历史 (用户主动的临时浮层)。 */
 .log-panel {
   left: calc(14px + var(--safe-l));
-  bottom: calc(230px + var(--safe-b));
-  width: var(--panel-w-left);
-  max-height: 150px;
+  bottom: calc(6px + var(--safe-b));
+  /* 比左栏窄 16px: 结算后赢家手牌摊开 (tipOver) 时左缘会伸到 x≈260, 留出安全间距不压牌 */
+  width: calc(var(--panel-w-left) - 16px);
+  max-height: none;
 }
 
 .log-body {
@@ -332,6 +346,64 @@
 }
 .log-item.neg .log-msg {
   color: var(--neg);
+}
+
+/* 出牌日志前的花色圆点 (旧「最近弃牌」流的视觉编码, 仅装饰, aria-hidden) */
+.log-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  align-self: center;
+  background: var(--suit-feng);
+}
+.log-dot.wan { background: var(--suit-wan); }
+.log-dot.tong { background: var(--suit-tong); }
+.log-dot.tiao { background: var(--suit-tiao); }
+.log-dot.feng { background: var(--suit-feng); }
+
+/* 贴底日志条 (桌面 768+): 收起态 = 标题 + 最新一条; 展开态向上滚动完整历史 */
+@media (min-width: 768px) {
+  .log-panel .panel-head {
+    justify-content: flex-start;
+    gap: 6px;
+    padding: 4px 10px;
+    min-height: 28px;
+  }
+  .log-panel .panel-head h2 {
+    font-size: var(--fs-sm);
+    letter-spacing: 0.16em;
+  }
+  .log-panel .log-live {
+    margin-left: auto;
+  }
+  .log-panel .log-toggle {
+    padding: 2px 5px;
+  }
+  .log-panel .log-toggle i {
+    font-size: var(--fs-md);
+  }
+  .log-panel .log-body {
+    gap: 1px;
+    max-height: 25px;
+    padding: 2px 10px 4px;
+    overflow-y: hidden;
+  }
+  .log-panel .log-item {
+    padding: 1px 4px;
+    line-height: 1.4;
+  }
+  .log-panel.expanded .log-body {
+    max-height: min(180px, 30vh);
+    padding: 6px 10px 8px;
+    overflow-y: auto;
+  }
+  .log-panel.expanded .log-toggle i {
+    transform: rotate(180deg);
+  }
+  .log-panel.expanded {
+    border-color: var(--brass-line);
+  }
 }
 
 /* ============ 玩家行 (左侧 4 行) ============ */
@@ -624,7 +696,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.feed-wrap h3,
 .ops h3 {
   font-family: var(--font-serif);
   font-size: var(--fs-sm);
@@ -632,70 +703,6 @@
   color: var(--paper-dim);
   letter-spacing: 0.18em;
   margin-bottom: 6px;
-}
-
-.discard-feed {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  max-height: 138px;
-  overflow-y: auto;
-}
-
-.discard-feed li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 3px 6px;
-  border-radius: 6px;
-  font-size: var(--fs-sm);
-  background: var(--paper-veil);
-  color: var(--paper-dim);
-}
-
-.discard-feed li:first-child {
-  border: 1px solid var(--brass-line);
-  color: var(--paper);
-}
-
-.discard-feed .dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: none;
-  background: var(--suit-feng);
-}
-
-.discard-feed .dot.wan {
-  background: var(--suit-wan);
-}
-.discard-feed .dot.tong {
-  background: var(--suit-tong);
-}
-.discard-feed .dot.tiao {
-  background: var(--suit-tiao);
-}
-.discard-feed .dot.feng {
-  background: var(--suit-feng);
-}
-
-.discard-feed .d-seat {
-  font-family: var(--font-serif);
-  color: var(--brass-bright);
-  flex: none;
-}
-
-.discard-feed .d-tile {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.discard-feed-empty {
-  font-size: var(--fs-xs);
-  color: var(--paper-faint);
-  padding: 4px 2px;
 }
 
 .ops-grid {
@@ -747,7 +754,7 @@
 }
 
 .stats-cell .stats-tile {
-  font-size: 10px;
+  font-size: var(--fs-xs);
   line-height: 1;
   color: var(--paper-dim);
   white-space: nowrap;
@@ -768,7 +775,10 @@
 }
 
 .stats-cell.gone {
-  opacity: 0.42;
+  /* UI-15: 不用整体 opacity 淡化; 换深底 + 朱砂边框/删除线, 保持牌名/数字 ≥4.5:1 */
+  opacity: 1;
+  background: var(--ink-0);
+  border-color: var(--cinnabar-line);
 }
 
 .stats-cell.gone .stats-num {
@@ -1039,6 +1049,17 @@
   box-shadow:
     var(--card-shadow),
     0 0 24px var(--brass-glow);
+}
+
+/* 倒计时到点: 只做视觉禁用, 等权威消息 (DISCARD_BC/TURN_CHANGE/WIN) 再收起 */
+.claim.expired {
+  opacity: 0.72;
+}
+
+.claim.expired .claim-btns button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  filter: grayscale(0.35);
 }
 
 .claim-sub {
@@ -1585,7 +1606,8 @@ body.right-collapsed #rightToggle i {
     right: calc(8px + var(--safe-r));
     bottom: calc(156px + var(--safe-b));
     width: auto;
-    max-height: 56vh;
+    /* 固定 56vh 在 375x667 装不下「场况」内容 (帮助/设置被裁); 允许贴到顶栏下方 24px 内 */
+    max-height: calc(100vh - var(--topbar-h) - var(--safe-t) - 156px - var(--safe-b) - 24px);
     z-index: var(--z-pop);
     transform: translateY(calc(100% + 140px));
     opacity: 0;
@@ -1613,6 +1635,11 @@ body.right-collapsed #rightToggle i {
     min-height: 42px;
   }
 
+  /* 移动端 sheet 已是完整战况列表, 不需要「展开」按钮 */
+  .log-toggle {
+    display: none;
+  }
+
   /* 手机上折叠按钮 = 关闭 sheet */
   body.left-collapsed .panel-left,
   body.right-collapsed .panel-right {
@@ -1625,6 +1652,33 @@ body.right-collapsed #rightToggle i {
   body.left-collapsed .panel-left .panel-body,
   body.right-collapsed .panel-right .panel-body {
     display: block;
+  }
+
+  /* 手机 sheet 的默认态 (loadCollapsed 在 <768 返回 collapsed) 会带 body.left/right-collapsed;
+     桌面折叠态的 46px 表头 / 100% 关闭钮 / 隐藏 .tg-txt 不能套到 sheet 上:
+     否则 .tabs 被 rightToggle 盖住 → 余牌统计 tab 点不到 (375 实测 elementFromPoint=rightToggle)。
+     这里把 sheet 表头恢复成普通布局。 */
+  body.left-collapsed .panel-left .panel-head,
+  body.right-collapsed .panel-right .panel-head {
+    justify-content: space-between;
+    min-height: 42px;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--brass-faint);
+  }
+  body.left-collapsed .panel-left .panel-head .panel-toggle,
+  body.right-collapsed .panel-right .panel-head .panel-toggle {
+    width: auto;
+    height: auto;
+    min-height: 0;
+    justify-content: flex-start;
+    gap: 4px;
+    padding: 3px 6px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+  }
+  body.left-collapsed .panel-left .panel-toggle .tg-txt,
+  body.right-collapsed .panel-right .panel-toggle .tg-txt {
+    display: inline;
   }
 
   .sheet-tabs {
@@ -1760,8 +1814,17 @@ body.right-collapsed #rightToggle i {
     grid-template-columns: 1fr 1fr;
   }
 
-  .discard-feed {
-    max-height: 118px;
+}
+
+/* UI-16: 768–799px 高的桌面 (如 1024x768) 无法同时容纳 4 行玩家和底注/日志;
+   允许的“完整显示或整个隐藏”选择整个隐藏底注, 并限制最大高度不与战况日志重叠。 */
+@media (max-height: 799px) and (min-height: 521px) and (min-width: 768px) {
+  .panel-left {
+    max-height: min(46vh, calc(100vh - 460px), 430px);
+  }
+
+  .panel-left .panel-note {
+    display: none;
   }
 }
 
@@ -2003,13 +2066,13 @@ body.right-collapsed #rightToggle i {
     font-size: var(--fs-sm);
   }
 
-  /* 战况一行 ticker (只显示最新一条) */
+  /* 战况一行 ticker (只显示最新一条): 贴屏幕左下角, 避开中间行动坞 */
   .log-panel {
-    top: calc(var(--topbar-h) + var(--safe-t) + 70px);
+    top: auto;
     left: calc(8px + var(--safe-l));
     right: auto;
-    bottom: auto;
-    width: 260px;
+    bottom: calc(6px + var(--safe-b));
+    width: 200px;
     max-height: 26px;
     border-radius: 8px;
   }
@@ -2019,6 +2082,12 @@ body.right-collapsed #rightToggle i {
   }
 
   .log-panel .log-body {
+    max-height: 24px;
+    padding: 2px 8px;
+    overflow: hidden;
+  }
+
+  .log-panel.expanded .log-body {
     max-height: 24px;
     padding: 2px 8px;
     overflow: hidden;
@@ -2080,5 +2149,217 @@ body.right-collapsed #rightToggle i {
   .log-panel {
     bottom: calc(112px + var(--safe-b));
     max-height: 62vh;
+  }
+}
+
+/* ============ UI-04: 可见重连横幅 (独立于 loader; 带倒计时与立即重试) ============ */
+.reconnect-banner {
+  position: fixed;
+  top: calc(var(--topbar-h) + var(--safe-t) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: calc(var(--z-toast) + 1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 10px;
+  max-width: calc(100vw - 16px);
+  padding: 8px 12px;
+  background: var(--card-bg-solid);
+  border: 1px solid var(--cinnabar-line);
+  border-radius: 14px;
+  box-shadow: var(--card-shadow-soft);
+  color: var(--paper);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  text-align: center;
+}
+
+.reconnect-banner .rb-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cinnabar-bright);
+  flex: none;
+  animation: rbPulse 1s ease-in-out infinite;
+}
+
+@keyframes rbPulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.reconnect-banner .btn {
+  padding: 4px 10px;
+  font-size: var(--fs-xs);
+}
+
+/* ============ UI-03: 结算弹窗不再自动关; 卡内按钮 / 重看入口 ============ */
+#winCloseBtn {
+  margin-top: 16px;
+  min-height: 44px;
+}
+
+.restart #winReopenBtn {
+  padding: 5px 12px;
+}
+
+/* ============ 本局赢家明示 (fix-hud) ============
+   结算弹窗关闭后, 左栏「对局」持续写明本局赢家 (名字 + 方位 + 自摸/点炮/流局);
+   赢家玩家行有文字徽标「赢家」+ aria-label, 不只靠颜色/高亮。 */
+.winner-banner {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 8px 10px 0;
+  padding: 7px 9px 8px;
+  border: 1px solid var(--brass-line);
+  border-radius: 9px;
+  background: linear-gradient(180deg, var(--brass-soft), transparent);
+}
+.winner-banner[hidden] {
+  display: none;
+}
+.wb-kicker {
+  flex: none;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.14em;
+  color: var(--brass-bright);
+}
+.wb-name {
+  min-width: 0;
+  font-family: var(--font-serif);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--paper);
+  overflow-wrap: anywhere;
+}
+.wb-seat,
+.wb-method {
+  flex: none;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  padding: 0 6px;
+  border: 1px solid var(--brass-line);
+  border-radius: 999px;
+  color: var(--paper-dim);
+}
+.wb-method {
+  color: var(--brass-bright);
+}
+
+.prow.winner {
+  border-color: var(--brass-line);
+  border-left-color: var(--brass-bright);
+  background: var(--brass-soft);
+}
+.tag-win {
+  color: var(--ink-0);
+  background: linear-gradient(180deg, var(--brass-bright), var(--brass));
+  font-weight: 700;
+}
+
+/* 折叠成图标时左栏没有空间放横幅 (玩家列表本身也隐藏了) */
+body.left-collapsed .panel-left .winner-banner {
+  display: none;
+}
+
+/* 手机: 左栏是 sheet, 平时收起; 用顶部浮出的结果胶囊保证赢家持续可见 (sheet 打开时让位) */
+.winner-pill {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  body.game-ended .winner-pill:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    position: fixed;
+    top: calc(var(--topbar-h) + var(--safe-t) + 8px);
+    left: calc(8px + var(--safe-l));
+    right: calc(8px + var(--safe-r));
+    z-index: calc(var(--z-pop) + 1);
+    padding: 7px 10px 8px;
+    border: var(--card-border);
+    border-radius: 10px;
+    background: var(--card-bg-solid);
+    box-shadow: var(--card-shadow-soft);
+  }
+  body.ui-sheet-open .winner-pill {
+    display: none;
+  }
+}
+
+/* 赢家横幅出现时允许左栏略长高 (仍是左栏, 不压下方贴底战况条) */
+@media (min-width: 768px) and (min-height: 521px) {
+  body.game-ended .panel-left {
+    max-height: min(60vh, calc(100vh - 330px), 480px);
+  }
+}
+
+/* 矮横屏 (<=520px 高): 左栏是单行条, 赢家压缩成一行紧贴其下 */
+@media (max-height: 520px) and (min-width: 768px) {
+  .winner-banner {
+    margin: 3px 6px 0;
+    padding: 2px 6px;
+    gap: 0 6px;
+    border-radius: 6px;
+  }
+  .wb-kicker {
+    font-size: 10px;
+  }
+  .wb-name {
+    font-size: var(--fs-sm);
+  }
+.wb-seat,
+.wb-method {
+  font-size: 10px;
+  line-height: 1.4;
+}
+}
+
+/* ============ 认领条: 桌面单行化, 不与出牌行堆叠 (fix-hud) ============
+   1440x900 手牌静息底 ≈823, 行动坞 bottom=14; 旧竖排认领条 (副标题+按钮) 高 ≈98 → top≈788 盖手牌;
+   桌面 (≥768 宽, >520 高) 改一整行: 副标题最多 2 行 + 按钮同行 → 高 ≈47, top≈839 (>823)。
+   认领条显示时出牌行让位 (ui.ts syncDock 切 body.claim-open), 收起后自动恢复。 */
+body.claim-open .dock #playRow {
+  display: none;
+}
+
+@media (min-width: 768px) and (min-height: 521px) {
+  .claim {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 12px 4px 16px;
+    max-width: 100%;
+    border-radius: 999px;
+  }
+  .claim-sub {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    max-width: min(260px, 34vw);
+    text-align: left;
+    font-size: var(--fs-sm);
+    line-height: 1.35;
+  }
+  .claim-btns {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .claim-btns button {
+    min-width: 60px;
+    padding: 6px 16px;
+    font-size: var(--fs-md);
+    letter-spacing: 0.16em;
+    text-indent: 0.16em;
+    border-radius: 10px;
   }
 }

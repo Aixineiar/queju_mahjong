@@ -3,7 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>雀局 · 战报回放</title>
+    <link rel="icon" href="data:," />
+    <title data-i18n="docTitleReplay">雀局 · 战报回放</title>
     <link rel="stylesheet" href="/src/theme/tokens.css" />
     <link rel="stylesheet" href="/src/theme/base.css" />
     <style>
@@ -101,6 +102,22 @@
         cursor: pointer;
         font-size: var(--fs-sm);
       }
+      button.back-link {
+        background: transparent;
+        border: 0;
+        padding: 0;
+        font: inherit;
+        font-size: var(--fs-sm);
+      }
+      .row-link {
+        color: var(--brass-bright);
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .row-link:hover,
+      .row-link:focus-visible {
+        text-decoration: underline;
+      }
       .empty {
         color: var(--paper-dim);
         text-align: center;
@@ -170,9 +187,9 @@
   </head>
   <body>
     <main class="wrap">
-      <h1>雀局 · 战报回放</h1>
-      <p class="sub">每局结算自动落盘的 JSON 战报 — 番型明细 / 各家手牌 / 总分, 用于复盘与计分仲裁</p>
-      <div id="view"><div class="empty">加载中…</div></div>
+      <h1 data-i18n="docTitleReplay">雀局 · 战报回放</h1>
+      <p class="sub" data-i18n="replaySubtitle">每局结算自动落盘的 JSON 战报 — 番型明细 / 各家手牌 / 总分, 用于复盘与计分仲裁</p>
+      <div id="view"><div class="empty" data-i18n="replayLoading">加载中…</div></div>
     </main>
     <script type="module" src="/src/replay.ts"></script>
   </body>

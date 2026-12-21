@@ -13,14 +13,15 @@ import type { ServerMsg } from './index.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { interactionState } from '../state/interaction-state.ts';
 import { networkRefs } from '../state/network-refs.ts';
-import { DIR_NAME, MSG, MY_SEAT, STAND_TILE_Y, CFG, EMISSIVE, handTrack, alongToWorld } from '../constants.ts';
-import { T, fmtFill } from '../i18n/index.ts';
+import { MSG, MY_SEAT, STAND_TILE_Y, CFG, EMISSIVE, handTrack, alongToWorld, tileLabel } from '../constants.ts';
+import { T, fmtFill, dirLabel, fanName } from '../i18n/index.ts';
+import { renderWinReport } from '../feedback-ui.ts';
 import { createStandTile, setEmissive } from '../board.ts';
 import {
   hideClaimBar,
   renderPlayers,
   stopTurnCountdown,
-  armWinOverlayAutoDismiss,
+  armWinOverlayDismiss,
   showWinOverlay,
   pushLog,
 } from '../ui.ts';
@@ -41,6 +42,8 @@ function onWinBc(m: ServerMsg): void {
   stopTurnCountdown(); // 本局结束, 停止回合倒计时
   gameState.gameEnded = true;
   gameState.winnerSeat = m.seat;
+  // 结算前的累计分快照: 用于在结算里显示「本局分差」(零和校验通过才显示)
+  const prevScores = gameState.playerInfo.map((p) => p.score);
 
   // 同步累计计分快照 (服务器附带各家总分)
   if (Array.isArray(m.scores)) {
@@ -106,137 +109,79 @@ function onWinBc(m: ServerMsg): void {
   if (card) card.classList.toggle('draw', !!m.draw);
   if (networkRefs.ui.winTitle)
     networkRefs.ui.winTitle.textContent = m.draw ? T.winDraw : m.selfDraw ? T.winSelfDraw : T.winTitle;
-  renderSettlement(m);
+  renderSettlement(m, prevScores);
 
   // 战况日志
   if (m.draw) {
     pushLog(T.winInfoDraw, 'vio');
   } else {
-    const who = m.seat === MY_SEAT ? T.winYou : DIR_NAME[m.seat];
+    const who = m.seat === MY_SEAT ? T.winYou : dirLabel(m.seat);
     pushLog(fmtFill(T.logWinFmt, { who, fan: m.score?.fan ?? '?' }), 'acc');
   }
 
   showWinOverlay();
 
-  // 4 秒后自动关闭 (原 2 秒阅读时间不足), 同时支持点击遮罩立即关闭。
-  // 定时器的生命周期管理放在 ui.ts —— 发牌、牌桌重置、重开新局都要取消它, 而
-  // win.ts 不能反向被 board.ts 依赖 (board.ts 是 win.ts 的上游, 会形成循环)。
-  armWinOverlayAutoDismiss(showRestartFloat);
+  // UI-03: 不再 4 秒自动关、不点任意处关; 关闭按钮/遮罩/Esc 关闭后显示
+  // “再来一局 + 上局结算”浮卡, 可再次打开结算。生命周期管理在 ui.ts。
+  armWinOverlayDismiss(showRestartFloat);
 }
 
 /**
  * 渲染结构化结算报告:
- *   副标题 (谁胡/点炮) → 番型明细表 (逐行点线引导) → 合计番数
- *   → 各家总分网格 (方位/总分) → 连庄提示
- * 全部用 DOM API 构建, 玩家名/番型名不经过 innerHTML, 无注入面。
+ *   印章赢家揭示 (座位+名+胡牌方式) → 点炮关系 (点炮者 → 胡牌者) → 赢家手牌
+ *   → 番型明细表 (逐行点线引导) → 合计番数 → 各家总分 (+ 本局分差) → 连庄提示
+ * 具体 DOM 构建在 feedback-ui.ts (独立表现层); 这里只把 WIN_BC 载荷规范化。
+ * 玩家名/番型名不经过 innerHTML, 无注入面。
  */
-function renderSettlement(m: ServerMsg): void {
-  const info = networkRefs.ui.winInfo;
-  if (!info) return;
-  info.textContent = '';
+function renderSettlement(m: ServerMsg, prevScores: number[] = []): void {
+  const winnerSeat = typeof m.seat === 'number' ? m.seat : -1;
+  const fromSeat = typeof m.fromSeat === 'number' ? m.fromSeat : -1;
+  const bd: { name?: string; fan?: number }[] = Array.isArray(m.score?.breakdown) ? m.score.breakdown : [];
 
-  if (m.draw) {
-    // 流局: 副标题 + 各家总分 + 听牌状态
-    const sub = document.createElement('div');
-    sub.className = 'winSub';
-    sub.textContent = T.winInfoDraw;
-    info.appendChild(sub);
-
-    if (Array.isArray(m.tenpai)) {
-      const ten = document.createElement('div');
-      ten.className = 'winNote';
-      const parts: string[] = [];
-      for (let s = 0; s < 4 && s < m.tenpai.length; s++) {
-        parts.push(`${DIR_NAME[s]} ${m.tenpai[s] ? T.tenpaiYes : T.tenpaiNo}`);
+  // 赢家手牌 (WIN_BC 已公开全家手牌): 用 tileLabel 本地化, 标出和牌张
+  let handTiles: { label: string; win?: boolean }[] | null = null;
+  const hands = m.hands as Record<number, { type: string; value: number | string; id: number }[]> | undefined;
+  const winnerHand = !m.draw && winnerSeat >= 0 && hands ? hands[winnerSeat] : null;
+  if (Array.isArray(winnerHand) && winnerHand.length > 0) {
+    handTiles = winnerHand.map((t) => ({ label: tileLabel(t), win: false }));
+    const winId = m.tile && typeof m.tile.id === 'number' ? m.tile.id : null;
+    let idx = winId !== null ? winnerHand.findIndex((t) => t.id === winId) : -1;
+    if (idx < 0 && m.tile) {
+      const label = tileLabel(m.tile);
+      if (!m.selfDraw) {
+        // 点炮/抢杠: WIN_BC.hands[赢家] 只有 13 张暗手 (弃牌不入暗手), 把和牌张补在末尾
+        handTiles.push({ label, win: true });
+        idx = -2;
+      } else {
+        for (let i = handTiles.length - 1; i >= 0; i--) {
+          if (handTiles[i].label === label) {
+            idx = i;
+            break;
+          }
+        }
       }
-      ten.textContent = `${T.tenpaiLabel} ${parts.join(' · ')}`;
-      info.appendChild(ten);
     }
-  } else {
-    // 副标题: 谁胡 + 点炮者
-    const sub = document.createElement('div');
-    sub.className = 'winSub';
-    const who = m.seat === MY_SEAT ? T.winYou : DIR_NAME[m.seat];
-    let subText = fmtFill(T.winWhoFmt, { who });
-    if (m.fromSeat !== undefined && m.fromSeat >= 0 && !m.selfDraw) {
-      subText += ' ' + fmtFill(T.winPointFmt, { dir: DIR_NAME[m.fromSeat] });
-    }
-    sub.textContent = subText;
-    info.appendChild(sub);
-
-    // 算番异常提示
-    if ((m as any).scoreError) {
-      const err = document.createElement('div');
-      err.className = 'winErr';
-      err.textContent = T.winScoreError;
-      info.appendChild(err);
-    }
-
-    // 番型明细表
-    const bd = m.score?.breakdown;
-    if (Array.isArray(bd) && bd.length > 0) {
-      const table = document.createElement('div');
-      table.className = 'winFan';
-      for (const b of bd) {
-        const row = document.createElement('div');
-        row.className = 'winFanRow';
-        const name = document.createElement('span');
-        name.className = 'fname';
-        name.textContent = b.name;
-        const leader = document.createElement('span');
-        leader.className = 'leader';
-        const fan = document.createElement('span');
-        fan.className = 'ffan';
-        fan.textContent = `${b.fan} ${T.fanUnit}`;
-        row.appendChild(name);
-        row.appendChild(leader);
-        row.appendChild(fan);
-        table.appendChild(row);
-      }
-      const total = document.createElement('div');
-      total.className = 'winFanTotal';
-      const label = document.createElement('span');
-      label.textContent = T.winTotalLabel;
-      const val = document.createElement('b');
-      val.textContent = `${m.score?.fan ?? 0} ${T.fanUnit}`;
-      total.appendChild(label);
-      total.appendChild(val);
-      table.appendChild(total);
-      info.appendChild(table);
-    }
+    if (idx >= 0) handTiles[idx].win = true;
   }
 
-  // 各家总分网格 (带正负配色; 点炮场景 delta 即 -fan, 无逐家明细数据, 只展示总分)
-  if (Array.isArray(m.scores)) {
-    const grid = document.createElement('div');
-    grid.className = 'winScores';
-    for (let s = 0; s < 4 && s < m.scores.length; s++) {
-      const cell = document.createElement('div');
-      cell.className = 'wsCell' + (s === MY_SEAT ? ' me' : '');
-      const d = document.createElement('span');
-      d.className = 'd';
-      d.textContent = DIR_NAME[s];
-      const total = document.createElement('span');
-      total.className = 'delta' + (m.scores[s] > 0 ? ' pos' : m.scores[s] < 0 ? ' neg' : '');
-      total.textContent = (m.scores[s] > 0 ? '+' : '') + m.scores[s];
-      cell.appendChild(d);
-      cell.appendChild(total);
-      grid.appendChild(cell);
-    }
-    info.appendChild(grid);
-  }
-
-  // 下局庄家提示 (newDealer / isRepeatDealer 由 WIN_BC 附带)
-  const nd = (m as any).newDealer;
-  if (typeof nd === 'number' && nd >= 0 && !m.draw) {
-    const note = document.createElement('div');
-    note.className = 'winNote';
-    note.textContent = fmtFill(T.winNextDealerFmt, {
-      dir: DIR_NAME[nd],
-      repeat: (m as any).isRepeatDealer ? T.winRepeatDealer : T.winMoveDealer,
-    });
-    info.appendChild(note);
-  }
+  renderWinReport(networkRefs.ui.winInfo, {
+    draw: !!m.draw,
+    selfDraw: !!m.selfDraw,
+    winnerSeat,
+    fromSeat,
+    mySeat: MY_SEAT,
+    scores: Array.isArray(m.scores) ? m.scores : null,
+    prevScores,
+    fan: typeof m.score?.fan === 'number' ? m.score.fan : 0,
+    breakdown: bd.map((b) => ({ name: fanName(b.name || ''), fan: b.fan })),
+    winningTile: m.tile ? tileLabel(m.tile) : '',
+    scoreError: !!m.scoreError,
+    tenpai: Array.isArray(m.tenpai) ? m.tenpai : null,
+    nextDealer: typeof m.newDealer === 'number' ? m.newDealer : null,
+    repeatDealer: !!m.isRepeatDealer,
+    names: gameState.playerInfo.map((p) => p.name || ''),
+    handTiles,
+  });
 }
 
 const RESTART_CONFIRM_WINDOW_MS = 3000;

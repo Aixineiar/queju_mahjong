@@ -12,26 +12,24 @@
 // 只在零副露时成立, 碰/杠之后单机模式永远判不出自摸胡。现在两端共用
 // GameCore, 任何单点修复都会同时生效于联机与单机。
 //
-// '/lib/*.ts' 是绝对 URL 而非相对路径。原因: vite root=public/, 跨出 root 的
-// 相对 import 在 vite build 时会被当成外部 URL 而不打包, 运行时浏览器 fetch
-// '/lib/mahjong.ts' 却找不到 public/lib/。故由 server/static.ts 提供 /lib/ 路由
-// 映射到项目根 lib/, 并由 vite.config.mjs 的 serveLibInDev 插件让 npm run dev
-// 也能 serve; 同时这些路径须列入 vite 的 rollupOptions.external。
-//
-// 注: /proto/ 走相对路径 —— 它在 public/ 内, 无需外部路由。
+// PERF-03: 共享内核位于项目根 lib/（server 与单机共用）。这里用相对路径 import，
+// Vite 构建会把它正常打包进单机按需 chunk（由 network.ts 动态 import 触发），
+// 不再走运行期 /lib/*.ts 在线转译；Node 测试经相对路径同样可解析。
+// 注: /proto/ 本就在 public/ 内，走相对路径。
 // ------------------------------------------------------------
-import { canWin, tileKey, type Tile, type Meld as LibMeld } from '/lib/mahjong.ts';
-import type { ClaimResponse } from '/lib/game-flow.ts';
-import { classifyClaimMsg, takeDiscardTile } from '/lib/claim-flow.ts';
-import { enumerateDiscardWaits, countVisibleTiles } from '/lib/self-options.ts';
+import { canWin, tileKey, type Tile, type Meld as LibMeld } from '../../../lib/mahjong.ts';
+import type { ClaimResponse } from '../../../lib/game-flow.ts';
+import { classifyClaimMsg, takeDiscardTile } from '../../../lib/claim-flow.ts';
+import { enumerateDiscardWaits, countVisibleTiles } from '../../../lib/self-options.ts';
 import {
   GameCore,
+  selfOptionsTimeFields,
   type GameHost,
   type GameProtocol,
   type GameRules,
   type GameTiming,
   type Meld,
-} from '/lib/game-core.ts';
+} from '../../../lib/game-core.ts';
 // 相对路径而非 '/proto/protocol.mjs': 根绝对路径在浏览器可用 (由 server/static.ts
 // 从 public/ 提供), 但在 Node 下会解析到文件系统根目录, 让本模块无法被测试导入。
 import { DICE_ORDER, PHASE, MSG } from '../../proto/protocol.mjs';
@@ -157,13 +155,27 @@ class LocalEngine {
       offerClaim: (seat, tile, fromSeat, options, deadline) => {
         // 只邀请人类点按钮; AI 走内部决策
         if (seat === this.humanSeat) {
-          this.emit({ type: MSG.CLAIM_OFFER, tile, fromSeat, options, deadline });
+          this.emit({
+            type: MSG.CLAIM_OFFER,
+            tile,
+            fromSeat,
+            options,
+            deadline,
+            remainingMs: Math.max(0, deadline - Date.now()),
+          });
         } else {
           this.aiDecideClaim(seat, options, tile, fromSeat);
         }
       },
       offerSelfOptions: (seat, opts, deadline) => {
-        if (seat === this.humanSeat) this.emit({ type: MSG.SELF_OPTIONS, ...opts, deadline: deadline ?? 0 });
+        if (seat === this.humanSeat) {
+          this.emit({
+            type: MSG.SELF_OPTIONS,
+            ...opts,
+            // NEW-002: dl<=0 (无 turnTimeout 的假设配置) 时省略 remainingMs, 只留 deadline:0
+            ...selfOptionsTimeFields(deadline),
+          });
+        }
       },
       // AI 不需要听牌提示 (只需 canWin/ckong/addKong): 跳过枚举可省每回合
       // 数百次递归 canWin, 单机 AI 决策不再卡主线程
@@ -264,9 +276,10 @@ class LocalEngine {
       if (c.gameOver || c.phase !== PHASE.PLAY || c.currentTurn !== this.humanSeat || c.claim) return;
       const hand = c.hands[this.humanSeat];
       if (!hand.length) return;
-      // 摸切: 优先打刚摸进的那张 (刚摸的牌被副露取走时回退到第一张)
+      // 摸切: 优先打刚摸进的那张; 无 lastDrawnTileId (如碰后/旧状态) 时回退到
+      // 手牌末张 —— 手牌按摸入顺序追加, 末张通常就是最后到手的那张 (RULE-06)。
       let idx = hand.findIndex((t) => t.id === c.lastDrawnTileId[this.humanSeat]);
-      if (idx < 0) idx = 0;
+      if (idx < 0) idx = hand.length - 1;
       const tile = hand.splice(idx, 1)[0];
       c.performDiscard(this.humanSeat, tile, true);
     }, LOCAL_TIMING.actionTimeout);
@@ -334,11 +347,20 @@ class LocalEngine {
   // AI 在轮到自己出牌后, 选择: 自摸胡 / 暗杠 / 续杠 / 出牌
   private maybeAiActAfterDraw() {
     if (this.core.gameOver || this.core.phase !== PHASE.PLAY) return;
+    // 认领窗口/延时摸牌窗口期间不行动 (与协议层同一守卫语义)
+    if (this.core.claim || !this.core.turnReady) return;
     const seat = this.core.currentTurn;
     if (seat === this.humanSeat) return;
     const delay = randInt(LOCAL_TIMING.aiThinkMin, LOCAL_TIMING.aiThinkMax);
     setTimeout(() => {
       if (this.core.gameOver || this.core.phase !== PHASE.PLAY || this.core.currentTurn !== seat) return;
+      if (this.core.claim || !this.core.turnReady) return;
+      // RULE-04: 碰后必须先出牌 (mustDiscardOnly) —— 与人类/协议层 classifyClaimMsg 同一门禁。
+      // 不得在碰后未出牌时自摸/暗杠/续杠; 直接走 AI 出牌分支。
+      if (this.core.mustDiscardOnly) {
+        this.aiDiscard(seat);
+        return;
+      }
       // AI 决策只用 canWin/ckong/addKong, 不需要听牌提示 (省一次全量枚举)
       const opts = this.core.computeSelfOptions(seat, { wantHints: false });
       // 1) 自摸胡优先
@@ -506,7 +528,8 @@ class LocalEngine {
       m.tileId,
       this.core.currentTurn,
       bySeat,
-      !!this.core.claim
+      !!this.core.claim,
+      this.core.turnReady
     );
     if (!outcome.ok || !outcome.tile) {
       // code: 机器可读错误码, 客户端按它做失步恢复/弹窗分级 (与联机协议层同一契约)
@@ -529,6 +552,7 @@ class LocalEngine {
         claimOfferActions: (this.core.claim && this.core.claim.offers[seat]) || [],
         isMyTurn: seat === this.core.currentTurn,
         mustDiscardOnly: !!this.core.mustDiscardOnly,
+        turnReady: this.core.turnReady,
         claimWindowOpen: !!this.core.claim,
       },
       m as { action?: unknown; value?: unknown }

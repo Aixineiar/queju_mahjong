@@ -100,6 +100,48 @@ const PHASE_KEYS: Record<string, string> = {
   deal: 'phaseDeal',
   play: 'phasePlay',
 };
+/** 座位方位 (0=南,1=西,2=北,3=东) → 当前 locale 的方位名 (英文桌面文本也本地化) */
+const DIR_KEYS = ['windSouth', 'windWest', 'windNorth', 'windEast'];
+export function dirLabel(seat: number): string {
+  const key = DIR_KEYS[seat];
+  return (key && activeDict()[key]) || '';
+}
+
+/** 计分番型名 (lib/mahjong.ts 的 breakdown.name 中文原值) → 当前 locale 的展示名。
+ * 只做展示翻译, 不改任何计分/规则数据; 未知名字原样回退。 */
+const FAN_NAME_KEYS: Record<string, string> = {
+  自摸: 'fanSelfDraw',
+  七对: 'fanSevenPairs',
+  平和: 'fanAllChows',
+  碰碰胡: 'fanAllPungs',
+  断幺: 'fanAllSimples',
+  缺一门: 'fanMissingSuit',
+  清一色: 'fanFullFlush',
+  混一色: 'fanHalfFlush',
+  字一色: 'fanAllHonors',
+  庄家: 'fanDealer',
+  门前清: 'fanConcealedHand',
+  无字: 'fanNoHonors',
+  抢杠胡: 'fanRobbingKong',
+  杠上开花: 'fanAfterKong',
+  海底捞月: 'fanLastTile',
+  单钓将: 'fanSingleWait',
+  坎张: 'fanClosedWait',
+  边张: 'fanEdgeWait',
+  三色三同顺: 'fanMixedTripleChow',
+  一气通贯: 'fanPureStraight',
+  三暗刻: 'fanThreeConcealedPungs',
+  双暗刻: 'fanTwoConcealedPungs',
+  三色三节高: 'fanMixedShiftedChows',
+  全求人: 'fanAllClaimed',
+  不求人: 'fanConcealedSelfDraw',
+  五门齐: 'fanFiveGates',
+};
+export function fanName(name: string): string {
+  const key = FAN_NAME_KEYS[name];
+  return (key && activeDict()[key]) || name;
+}
+
 export function phaseName(p: string): string {
   const key = PHASE_KEYS[p];
   return (key && activeDict()[key]) || p;
@@ -125,6 +167,7 @@ const HAND_KEYS: Record<number, string> = {
  * 圈风/局数/本场的胶囊文案 (中文: '东圈一局·本0'; 英文: 'East · Round 1 · Honba 0')。
  * 服务端 PHASE / RECONNECT_STATE 消息附带 roundWind/handNumber/honba 三个字段,
  * 此处只做纯展示拼接, 模板取自当前 locale 字典。
+ * D-04 / RULE-07: honba 只计数不计分; 连庄加番由 consecutiveDealerWins 另行加成。
  */
 export function roundMetaText(roundWind: string, handNumber: number, honba: number): string {
   const D = activeDict();

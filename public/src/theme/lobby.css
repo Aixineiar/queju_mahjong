@@ -88,6 +88,7 @@ body.lobby-body {
 /* 输入框 */
 .field {
   width: 100%;
+  min-height: 44px;
   padding: 11px 14px;
   font-size: var(--fs-md);
   letter-spacing: 0.05em;
@@ -126,6 +127,7 @@ body.lobby-body {
 
 .room-row .btn {
   flex: none;
+  min-height: 44px;
   letter-spacing: 0.1em;
 }
 
@@ -314,6 +316,9 @@ body.lobby-body {
 
 .lobby-foot summary {
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   letter-spacing: 0.22em;
   list-style: none;
   user-select: none;
@@ -340,36 +345,103 @@ body.lobby-body {
   color: var(--paper-dim);
 }
 
-/* 底部说明 (单机提示 / 服务器地址) */
+/* 底部说明: UI-13 已移入 .lobby 正常文档流 (不再 fixed 压页脚); 在线模式置空, :empty 隐藏 */
 .ipnote {
-  position: fixed;
-  bottom: calc(10px + var(--safe-b));
-  left: 0;
-  right: 0;
   text-align: center;
   font-size: var(--fs-xs);
   letter-spacing: 0.12em;
   color: var(--paper-faint);
-  pointer-events: none;
+}
+.ipnote:empty {
+  display: none;
+}
+
+/* UI-14: 回放链接最少 44px 高触控目标 (宽度随文字) */
+.lobby-foot .hint a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
 }
 
 /* 窄屏: 座位格保持两列, 品牌略收 */
 @media (max-width: 480px) {
   .lobby {
-    padding-top: calc(24px + var(--safe-t));
+    padding-top: calc(10px + var(--safe-t));
+    padding-bottom: calc(12px + var(--safe-b));
+    gap: 8px;
   }
 
-  .brand h1 {
-    font-size: 27px;
+  .brand {
+    gap: 6px;
+    margin-bottom: 0;
   }
 
   .brand-seal {
-    width: 56px;
-    height: 56px;
-    font-size: 32px;
+    display: none;
+  }
+
+  .brand h1 {
+    font-size: 22px;
+    letter-spacing: 0.32em;
+    text-indent: 0.32em;
+  }
+
+  .brand .tagline {
+    display: none;
+  }
+
+  .lobby-card {
+    padding: 10px 14px;
+  }
+
+  .microlabel {
+    margin-bottom: 5px;
+  }
+
+  .field + .microlabel {
+    margin-top: 8px;
+  }
+
+  .hint {
+    margin-top: 5px;
+  }
+
+  .seats-head {
+    margin-bottom: 6px;
+  }
+
+  .seats {
+    gap: 8px;
+  }
+
+  .seat {
+    padding: 8px 10px 7px;
+    gap: 1px;
+  }
+
+  .seat .dir {
+    font-size: 22px;
   }
 
   .actions {
     flex-direction: column;
+    gap: 8px;
+  }
+
+  .actions .btn {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .lobby-foot {
+    gap: 4px;
+    margin-top: 0;
+    padding: 8px 12px;
+  }
+
+  .rules-text {
+    margin-top: 4px;
+    line-height: 1.6;
   }
 }

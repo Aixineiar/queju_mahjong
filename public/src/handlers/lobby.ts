@@ -6,8 +6,7 @@
 // PLAYER_LEFT, PLAYER_DISCONNECTED, PLAYER_RECONNECTED
 import { gameState } from '../state/game-state.ts';
 import { networkRefs } from '../state/network-refs.ts';
-import { DIR_NAME } from '../constants.ts';
-import { T, fmtFill } from '../i18n/index.ts';
+import { T, fmtFill, dirLabel } from '../i18n/index.ts';
 import type { ServerMsg } from './index.ts';
 import { toast, showError, handleServerError, renderPlayers, hideLoader, pushLog } from '../ui.ts';
 
@@ -25,15 +24,15 @@ function syncSeat(i: number, s: RoomSeat | undefined | null) {
 }
 
 function onWelcome(m: ServerMsg): void {
-  if (networkRefs.ui.seatText) networkRefs.ui.seatText.textContent = DIR_NAME[m.yourSeat];
+  if (networkRefs.ui.seatText) networkRefs.ui.seatText.textContent = dirLabel(m.yourSeat);
   for (let i = 0; i < 4; i++) {
     syncSeat(i, m.roomSeats[i]);
   }
   if (networkRefs.ui.playersBox) networkRefs.ui.playersBox.classList.add('on');
   renderPlayers();
   hideLoader();
-  toast(fmtFill(T.toastSeatAtFmt, { dir: DIR_NAME[m.yourSeat] }), 2000);
-  pushLog(fmtFill(T.toastSeatAtFmt, { dir: DIR_NAME[m.yourSeat] }), 'acc');
+  toast(fmtFill(T.toastSeatAtFmt, { dir: dirLabel(m.yourSeat) }), 2000);
+  pushLog(fmtFill(T.toastSeatAtFmt, { dir: dirLabel(m.yourSeat) }), 'acc');
 }
 
 function onRoomState(m: ServerMsg): void {

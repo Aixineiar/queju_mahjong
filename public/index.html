@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>雀局 · 雅座</title>
+<link rel="icon" href="data:," />
+<title data-i18n="docTitleLobby">雀局 · 雅座</title>
 <!-- 设计令牌 「雅座」(茶室暖调): 与 game.html 共享 tokens/base -->
 <link rel="stylesheet" href="/src/theme/tokens.css" />
 <link rel="stylesheet" href="/src/theme/base.css" />
@@ -22,12 +23,12 @@
     <section class="lobby-card">
       <label class="microlabel" for="name" data-i18n="lobbyNameLabel">输入你的名字</label>
       <input class="field" id="name" maxlength="12" placeholder="你的名字" value=""
-        autocomplete="off" aria-label="你的名字" data-i18n-ph="lobbyNamePh" />
+        autocomplete="off" aria-label="你的名字" data-i18n-aria="lobbyNameLabel" data-i18n-ph="lobbyNamePh" />
 
       <label class="microlabel" for="roomInput" data-i18n="lobbyRoomTitle">房间码</label>
       <div class="room-row">
         <input class="field" id="roomInput" maxlength="8" placeholder="留空进大厅 / 输入码加入"
-          autocomplete="off" spellcheck="false" aria-label="房间码" data-i18n-ph="lobbyRoomPh" />
+          autocomplete="off" spellcheck="false" aria-label="房间码" data-i18n-aria="lobbyRoomTitle" data-i18n-ph="lobbyRoomPh" />
         <button class="btn ghost" id="roomCreate" data-i18n="lobbyRoomCreate">创建新房间</button>
       </div>
       <p class="hint" data-i18n="lobbyRoomHint">同一房间码的玩家同桌; 创建后把码分享给牌友</p>
@@ -39,7 +40,7 @@
         <span data-i18n="lobbySeatLabel">选择座位（联机）</span>
         <b class="num" id="seatCount">0/4</b>
       </div>
-      <div class="seats" id="seats" role="group" aria-label="选择座位"></div>
+      <div class="seats" id="seats" role="group" aria-label="选择座位" data-i18n-aria="lobbySeatLabel" tabindex="-1"></div>
     </section>
 
     <!-- ============ 行动 ============ -->
@@ -63,9 +64,9 @@
       </details>
       <p class="hint"><a href="/replay.html" data-i18n="replayLink">战报回放</a></p>
     </footer>
+    <!-- UI-13: 原先 fixed 的 #ipnote 与页脚重叠; 现在正常文档流内, 在线模式由 lobby.ts 置空不重复 host -->
+    <div class="ipnote" id="ipnote"></div>
   </main>
-
-  <div class="ipnote" id="ipnote"></div>
 
 <script type="module" src="/src/lobby.ts"></script>
 </body>

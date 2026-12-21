@@ -5,6 +5,14 @@
 // 而 nonce 由服务端按请求随机生成, 内联脚本无法事先持有 —— 只有外链模块
 // 能同时满足 CSP 与"可执行"。页面样式与结构留在 replay.html。
 // ------------------------------------------------------------
+import { T, applyLocaleI18n, fanName, fmtFill, getLocale, roundMetaText } from './i18n/index.ts';
+import { tileLabel } from './constants.ts';
+
+// UI-10: 回放页和牌桌/大厅共享 mj_locale；静态标题/说明/加载态走 data-i18n，
+// 动态列表/详情/错误/toast 一律取 T 字典，同时设置 <html lang>。
+applyLocaleI18n();
+document.documentElement.lang = getLocale() === 'en' ? 'en' : 'zh-CN';
+
 interface RecordMeta {
   id: string;
   room?: string | null;
@@ -18,8 +26,8 @@ interface RecordMeta {
 
 interface TileLike {
   id?: number;
-  type?: string;
-  value?: string | number;
+  type: string;
+  value: string | number;
 }
 
 interface MeldLike {
@@ -48,7 +56,13 @@ interface RecordDetail {
 }
 
 const VIEW = document.getElementById('view') as HTMLElement;
-const DIR = ['南', '西', '北', '东'];
+const SEAT_KEYS = ['windSouth', 'windWest', 'windNorth', 'windEast'];
+function seatLabel(i: number): string {
+  return (i >= 0 && i < 4 && T[SEAT_KEYS[i]]) || '?';
+}
+function localeTag(): string {
+  return getLocale() === 'en' ? 'en-US' : 'zh-CN';
+}
 
 /** 战报深链: #record=<encodeURIComponent(day/file.json)> */
 function recordIdFromHash(): string | null {
@@ -93,13 +107,15 @@ async function copyText(text: string): Promise<boolean> {
 
 function toast(msg: string): void {
   const node = el('div', 'toast', msg);
+  node.setAttribute('role', 'status');
+  node.setAttribute('aria-live', 'polite');
   document.body.appendChild(node);
   setTimeout(() => node.remove(), 1800);
 }
 
 async function shareRecord(id: string): Promise<void> {
   const ok = await copyText(recordUrl(id));
-  toast(ok ? '链接已复制' : '复制失败, 请手动复制地址栏链接');
+  toast(ok ? T.replayCopied : T.replayCopyFail);
 }
 
 /** 下载该战报的原始 JSON (内容与 /api/records/<id>.json 完全一致) */
@@ -120,7 +136,7 @@ function downloadRecord(id: string): void {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
     })
-    .catch((e: Error) => showError('战报下载失败: ' + e.message));
+    .catch((e: Error) => showError(fmtFill(T.replayDownloadFailFmt, { err: e.message })));
 }
 
 function el(tag: string, cls?: string | null, text?: string | number | null): HTMLElement {
@@ -140,37 +156,52 @@ function fmtScore(v: number): HTMLElement {
 function renderList(records: RecordMeta[]): void {
   VIEW.textContent = '';
   if (!records.length) {
-    VIEW.appendChild(el('div', 'empty', '暂无战报 — 完成一局胡牌或流局后自动生成'));
+    VIEW.appendChild(el('div', 'empty', T.replayEmpty));
     return;
   }
   const card = el('div', 'card');
   const table = el('table');
+  table.appendChild(el('caption', 'sr-only', T.replayTableCaption));
   const thead = el('thead');
   const hr = el('tr');
-  ['时间', '房间', '结果', '番数', '各家总分', ''].forEach((h) => {
-    hr.appendChild(el('th', null, h));
-  });
+  [T.replayColTime, T.replayColRoom, T.replayColResult, T.replayColFan, T.replayColScores, T.replayColShare].forEach(
+    (h) => {
+      const th = el('th', null, h);
+      th.setAttribute('scope', 'col');
+      hr.appendChild(th);
+    }
+  );
   thead.appendChild(hr);
   table.appendChild(thead);
   const tbody = el('tbody');
   records.forEach((r) => {
     const tr = el('tr', 'click');
     const d = r.endedAt ? new Date(r.endedAt) : null;
-    tr.appendChild(el('td', null, d ? d.toLocaleString() : '—'));
-    tr.appendChild(el('td', null, r.room || 'default'));
+    const timeText = d ? d.toLocaleString(localeTag()) : '—';
+    // UI-11: 结果格是真 <a href="#record=…">，Tab 可达、Enter 触发 click 冒泡到行。
+    const rowLink = el('a', 'badge row-link') as HTMLAnchorElement;
+    rowLink.href = '#record=' + encodeURIComponent(r.id);
     if (r.reason === 'draw') {
-      tr.appendChild(el('td', null, '流局'));
+      rowLink.textContent = T.winDraw;
+      tr.appendChild(el('td', null, timeText));
+      tr.appendChild(el('td', null, r.room || 'default'));
+      const resTd = el('td');
+      resTd.appendChild(rowLink);
+      tr.appendChild(resTd);
       tr.appendChild(el('td', null, '—'));
     } else {
-      const winner = typeof r.winner === 'number' && r.winner >= 0 ? DIR[r.winner] : '—';
+      const winner = typeof r.winner === 'number' && r.winner >= 0 ? seatLabel(r.winner) : '—';
+      rowLink.textContent = fmtFill(T.replayWinBadgeFmt, { seat: winner });
+      tr.appendChild(el('td', null, timeText));
+      tr.appendChild(el('td', null, r.room || 'default'));
       const resTd = el('td');
-      resTd.appendChild(el('span', 'badge', winner + ' 胡'));
+      resTd.appendChild(rowLink);
       tr.appendChild(resTd);
-      tr.appendChild(el('td', null, r.fan != null ? r.fan + ' 番' : '—'));
+      tr.appendChild(el('td', null, r.fan != null ? fmtFill(T.replayFanFmt, { n: r.fan }) : '—'));
     }
     const scoreTd = el('td');
     (r.playerNames || []).forEach((name, i) => {
-      const s: HTMLElement = el('span', null, (name || DIR[i]) + ' ');
+      const s: HTMLElement = el('span', null, (name || seatLabel(i)) + ' ');
       s.appendChild(fmtScore((r.scores || [])[i] || 0));
       scoreTd.appendChild(s);
       if (i < (r.playerNames || []).length - 1) scoreTd.appendChild(document.createTextNode(' · '));
@@ -178,9 +209,10 @@ function renderList(records: RecordMeta[]): void {
     tr.appendChild(scoreTd);
     // 行内分享: 复制深链, 不触发行点击 (详情) 的冒泡
     const shareTd = el('td');
-    const share = el('button', 'share-icon', '⇗');
-    share.title = '复制该战报链接';
-    share.setAttribute('aria-label', '复制该战报链接');
+    const share = el('button', 'share-icon', '⇗') as HTMLButtonElement;
+    share.type = 'button';
+    share.title = T.replayShareLink;
+    share.setAttribute('aria-label', T.replayShareLink);
     share.addEventListener('click', (ev) => {
       ev.stopPropagation();
       void shareRecord(r.id);
@@ -201,14 +233,16 @@ function renderList(records: RecordMeta[]): void {
 function renderDetail(rec: RecordDetail, id?: string): void {
   VIEW.textContent = '';
   const actions = el('div', 'detail-actions');
-  const back = el('div', 'back-link', '← 返回列表');
+  // UI-11: 返回列表改成真 <button>, 键盘 Tab/Enter 可达。
+  const back = el('button', 'back-link', T.replayBack) as HTMLButtonElement;
+  back.type = 'button';
   back.addEventListener('click', loadList);
   actions.appendChild(back);
   if (id) {
-    const copyBtn = el('button', 'act-btn', '复制链接');
+    const copyBtn = el('button', 'act-btn', T.replayCopyLink);
     copyBtn.addEventListener('click', () => void shareRecord(id));
     actions.appendChild(copyBtn);
-    const dlBtn = el('button', 'act-btn', '下载 JSON');
+    const dlBtn = el('button', 'act-btn', T.replayDownloadJson);
     dlBtn.addEventListener('click', () => downloadRecord(id));
     actions.appendChild(dlBtn);
   }
@@ -220,34 +254,39 @@ function renderDetail(rec: RecordDetail, id?: string): void {
   const title = el(
     'h2',
     null,
-    rec.reason === 'draw' ? '流局' : (DIR[seat] || '?') + ' 胡牌 · ' + (lastWin.score ? lastWin.score.fan : '?') + ' 番'
+    rec.reason === 'draw'
+      ? T.winDraw
+      : fmtFill(T.replayDetailWinFmt, {
+          seat: seat >= 0 ? seatLabel(seat) : '?',
+          fan: lastWin.score?.fan ?? '?',
+        })
   );
   title.style.marginTop = '0';
   head.appendChild(title);
   const meta = el('div', 'sub');
   const d = rec.endedAt ? new Date(rec.endedAt) : null;
   const metaParts: string[] = [];
-  if (rec.room) metaParts.push('房间 ' + rec.room);
-  if (rec.meta) {
-    metaParts.push((rec.meta.roundWind || '') + '圈' + (rec.meta.handNumber || '') + '局 · 本' + (rec.meta.honba || 0));
+  if (rec.room) metaParts.push(fmtFill(T.replayRoomFmt, { room: rec.room }));
+  if (rec.meta && rec.meta.roundWind) {
+    metaParts.push(roundMetaText(rec.meta.roundWind, rec.meta.handNumber || 1, rec.meta.honba || 0));
   }
-  if (d) metaParts.push(d.toLocaleString());
+  if (d) metaParts.push(d.toLocaleString(localeTag()));
   if (rec.version) metaParts.push('v' + rec.version);
   meta.textContent = metaParts.join(' · ');
   head.appendChild(meta);
   if (lastWin.score && Array.isArray(lastWin.score.breakdown)) {
     lastWin.score.breakdown.forEach((b) => {
       const row = el('div', 'fan-row');
-      row.appendChild(el('span', null, b.name));
+      row.appendChild(el('span', null, fanName(b.name || '')));
       row.appendChild(el('span', 'dots'));
-      row.appendChild(el('span', null, (b.fan ?? 0) + ' 番'));
+      row.appendChild(el('span', null, fmtFill(T.replayFanFmt, { n: b.fan ?? 0 })));
       head.appendChild(row);
     });
     const total = el('div', 'fan-row');
     total.style.fontWeight = '700';
-    total.appendChild(el('span', null, '合计'));
+    total.appendChild(el('span', null, T.winTotalLabel));
     total.appendChild(el('span', 'dots'));
-    total.appendChild(el('span', null, (lastWin.score.fan || 0) + ' 番'));
+    total.appendChild(el('span', null, fmtFill(T.replayFanFmt, { n: lastWin.score.fan || 0 })));
     head.appendChild(total);
   }
   VIEW.appendChild(head);
@@ -259,38 +298,33 @@ function renderDetail(rec: RecordDetail, id?: string): void {
     const card = el('div', 'card');
     const head1 = el('div', null);
     head1.style.marginBottom = '6px';
-    head1.appendChild(el('span', 'badge', DIR[s] + (players[s] && players[s].name ? ' · ' + players[s].name : '')));
+    head1.appendChild(
+      el('span', 'badge', seatLabel(s) + (players[s] && players[s].name ? ' · ' + players[s].name : ''))
+    );
     if (players[s] && typeof players[s].score === 'number') {
       const sp = el('span');
       sp.style.marginLeft = '10px';
       sp.appendChild(fmtScore(players[s].score as number));
       head1.appendChild(sp);
     }
-    if (rec.dealer === s) head1.appendChild(el('span', 'badge', ' 庄'));
+    if (rec.dealer === s) head1.appendChild(el('span', 'badge', ' ' + T.dealerTag));
     card.appendChild(head1);
     const hand = el('div', 'hand');
-    hand.appendChild(el('span', 'lbl', '暗手'));
+    hand.appendChild(el('span', 'lbl', T.replayHand));
     (hands[s] || []).forEach((t) => {
       hand.appendChild(el('span', null, tileLabel(t) + ' '));
     });
     card.appendChild(hand);
     if ((melds[s] || []).length) {
       const mrow = el('div', 'hand');
-      mrow.appendChild(el('span', 'lbl', '副露'));
+      mrow.appendChild(el('span', 'lbl', T.replayMeld));
       (melds[s] || []).forEach((md) => {
-        mrow.appendChild(el('span', 'meld', (md.tiles || []).map(tileLabel).join('') + ' '));
+        mrow.appendChild(el('span', 'meld', (md.tiles || []).map(tileLabel).join(' ') + ' '));
       });
       card.appendChild(mrow);
     }
     VIEW.appendChild(card);
   }
-}
-
-function tileLabel(t: TileLike | null | undefined): string {
-  if (!t) return '';
-  if (t.type === 'feng') return String(t.value ?? '');
-  const suit = ({ wan: '万', tong: '筒', tiao: '条' } as Record<string, string>)[t.type || ''] || '';
-  return String(t.value ?? '') + suit;
 }
 
 function showError(msg: string): void {
@@ -303,7 +337,7 @@ function loadList(): void {
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   fetch('/api/records?limit=200')
     .then((r) => {
-      if (r.status === 401) throw new Error('需要鉴权: 服务端已设置 ROOMS_API_TOKEN');
+      if (r.status === 401) throw new Error(T.replayLoadAuth);
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     })
@@ -311,7 +345,7 @@ function loadList(): void {
       renderList(j.records || []);
     })
     .catch((e: Error) => {
-      showError('战报列表加载失败: ' + e.message);
+      showError(fmtFill(T.replayListFailFmt, { err: e.message }));
     });
 }
 
@@ -325,7 +359,7 @@ function openDetail(id: string): void {
     })
     .then((rec: RecordDetail) => renderDetail(rec, id))
     .catch((e: Error) => {
-      showError('战报加载失败: ' + e.message);
+      showError(fmtFill(T.replayDetailFailFmt, { err: e.message }));
     });
 }
 
