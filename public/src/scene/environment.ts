@@ -3,7 +3,7 @@
 // ------------------------------------------------------------
 // 本文件**只做编排**, 不再内联任何几何 —— 这是 2026-09 场景重构的核心变化:
 //
-//   env/room.ts      房间建筑 (地板/地毯/墙裙/格栅窗/顶棚梁架/角柱)
+//   env/room-building.ts 房间建筑 (地板/地毯/墙裙/格栅窗/顶棚梁架/角柱)
 //   env/props.ts     家具道具 (屏风/茶席/圆凳/盆景几/矮柜/香几/行灯/宫灯/四角宫灯)
 //   env/plants.ts    程序化植物 (盆景/大盆栽)
 //   env/wall-art.ts  墙面字画 (横卷 + 立轴)
@@ -22,7 +22,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Tex } from '../tex.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { IS_MOBILE, dlog } from '../constants.ts';
-import { buildRoom } from './env/room.ts';
+import { buildRoom } from './env/room-building.ts';
 import { buildProps } from './env/props.ts';
 import { buildWallArt } from './env/wall-art.ts';
 import { buildFx } from './env/fx.ts';

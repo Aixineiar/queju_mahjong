@@ -3,11 +3,11 @@
 // ============================================================
 // 弃牌认领窗口 (CLAIM_OFFER) 与自摸选项 (SELF_OPTIONS) 在实时消息与
 // 重连恢复两条路径上都需要构建同一组按钮, 统一在此实现。
-import { MSG, tileLabel } from './constants.ts';
-import { send } from './network.ts';
-import { hideClaimBar } from './ui.ts';
-import { T } from './i18n/index.ts';
-import { tenpaiHintsSubtitle, claimOfferSubtitle, type TileLike, type ClaimActionKind } from './claim-text.ts';
+import { MSG, tileLabel } from '../constants.ts';
+import { send } from '../network.ts';
+import { hideClaimBar } from '../ui.ts';
+import { T } from '../i18n/index.ts';
+import { tenpaiHintsSubtitle, claimOfferSubtitle, type TileLike, type ClaimActionKind } from '../core/claim-text.ts';
 
 // 纯文案函数在 claim-text.ts (可在 Node 单测里导入); 这里 re-export 保持旧入口
 export { tenpaiHintsSubtitle, claimOfferSubtitle };
@@ -48,7 +48,12 @@ export function buildClaimOfferButtons(options: string[]): ClaimButtonSpec[] {
       onClick: () => send({ type: MSG.CLAIM, action: 'pong' }),
     });
   }
-  btns.push({ label: T.claimPass, cls: 'pass', action: 'pass', onClick: () => send({ type: MSG.CLAIM, action: 'pass' }) });
+  btns.push({
+    label: T.claimPass,
+    cls: 'pass',
+    action: 'pass',
+    onClick: () => send({ type: MSG.CLAIM, action: 'pass' }),
+  });
   return btns;
 }
 
@@ -60,7 +65,12 @@ export function buildSelfOptionButtons(so: {
 }): ClaimButtonSpec[] {
   const btns: ClaimButtonSpec[] = [];
   if (so.canWin) {
-    btns.push({ label: T.claimSelfWin, cls: 'win', action: 'win', onClick: () => send({ type: MSG.CLAIM, action: 'win' }) });
+    btns.push({
+      label: T.claimSelfWin,
+      cls: 'win',
+      action: 'win',
+      onClick: () => send({ type: MSG.CLAIM, action: 'win' }),
+    });
   }
   for (const t of so.ckong || []) {
     btns.push({

@@ -9,7 +9,7 @@ import { networkRefs } from '../state/network-refs.ts';
 import { T, fmtFill, dirLabel } from '../i18n/index.ts';
 import type { ServerMsg } from './index.ts';
 import { toast, showError, handleServerError, renderPlayers, hideLoader, pushLog } from '../ui.ts';
-import { asArray, asSeat } from '../net-guard.ts';
+import { asArray, asSeat } from '../core/net-guard.ts';
 
 interface RoomSeat {
   name?: string | null;

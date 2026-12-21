@@ -3,7 +3,7 @@
 // ============================================================
 // 包含所有"牌从 A 飞到 B"的动画.
 import * as THREE from 'three';
-import * as CANNON from '../physics.ts';
+import * as CANNON from '../core/physics.ts';
 import {
   STAND_TILE_Y,
   GROUND_Y,
@@ -16,8 +16,8 @@ import {
   FELT_OUTER_LIMIT,
   leftSign,
 } from '../constants.ts';
-import { yawQuat, restBody } from '../geo.ts';
-import type { BodyWithUserData } from '../geo.ts';
+import { yawQuat, restBody } from '../core/geo.ts';
+import type { BodyWithUserData } from '../core/geo.ts';
 import { tweenBody, markDirty, _X_AXIS } from './core.ts';
 import type { TileObject } from '../types';
 

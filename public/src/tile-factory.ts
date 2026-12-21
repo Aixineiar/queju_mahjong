@@ -59,7 +59,10 @@ const UV_SAMPLE_MARGIN = 0.004;
  * 顶点数据与法线/UV 原样复制 (仅改变排列与分组), 因此光照/UV/包围体/射线拾取与
  * 源几何完全等价; 手牌/弃牌每牌 6→3 calls, 对手暗牌/重整飞行牌 2 calls。
  */
-function buildRenderGeometries(baseGeo: THREE.BufferGeometry): { renderGeo: THREE.BufferGeometry; backGeo: THREE.BufferGeometry } {
+function buildRenderGeometries(baseGeo: THREE.BufferGeometry): {
+  renderGeo: THREE.BufferGeometry;
+  backGeo: THREE.BufferGeometry;
+} {
   const pos = baseGeo.getAttribute('position') as THREE.BufferAttribute;
   const nor = baseGeo.getAttribute('normal') as THREE.BufferAttribute;
   const uv = baseGeo.getAttribute('uv') as THREE.BufferAttribute;
@@ -73,8 +76,10 @@ function buildRenderGeometries(baseGeo: THREE.BufferGeometry): { renderGeo: THRE
   for (const g of baseGeo.groups) {
     const item = { start: g.start, count: g.count };
     const mi = g.materialIndex ?? 0;
-    if (mi === 4) face.push(item); // +Z 牌面
-    else if (mi === 5) back.push(item); // -Z 牌背
+    if (mi === 4)
+      face.push(item); // +Z 牌面
+    else if (mi === 5)
+      back.push(item); // -Z 牌背
     else side.push(item); // 0..3: +X/-X/+Y/-Y 侧面
   }
   const sum = (a: { count: number }[]) => a.reduce((s, g) => s + g.count, 0);
@@ -173,7 +178,8 @@ const TileFactory: TileFactoryState = {
     _faceMatCache.clear();
   },
   create(type: string, value: number | string) {
-    if (!this.sideMat || !this.backMat || !this.geo || !this.renderGeo) throw new Error('TileFactory.create called before init()');
+    if (!this.sideMat || !this.backMat || !this.geo || !this.renderGeo)
+      throw new Error('TileFactory.create called before init()');
 
     const key = `${type}|${value}`;
     let faceMat = _faceMatCache.get(key);
@@ -216,7 +222,8 @@ const TileFactory: TileFactoryState = {
     return mesh;
   },
   createBack() {
-    if (!this.sideMat || !this.backMat || !this.geo || !this.backGeo) throw new Error('TileFactory.createBack called before init()');
+    if (!this.sideMat || !this.backMat || !this.geo || !this.backGeo)
+      throw new Error('TileFactory.createBack called before init()');
     // MO-02: 2 组重排几何 [侧面, 双面雀纹牌背] → 每牌 2 calls (原 6)
     const mats = [this.sideMat, this.backMat];
     const mesh = new THREE.Mesh(this.backGeo, mats);

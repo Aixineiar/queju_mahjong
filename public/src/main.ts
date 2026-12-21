@@ -9,7 +9,7 @@ import { networkRefs } from './state/network-refs.ts';
 import { sceneRefs } from './state/scene-refs.ts';
 import { MY_SEAT, MY_NAME, MSG, DBG, ROOM_CODE } from './constants.ts';
 import { T, getLocale, setLocale, applyLocaleI18n, fmtFill } from './i18n/index.ts';
-import { unlockAudio, soundEnabled, toggleSound, playSound } from './audio.ts';
+import { unlockAudio, soundEnabled, toggleSound, playSound } from './core/audio.ts';
 import { initScene, buildWalls, updateOverheadFade } from './scene.ts';
 import { warmupScene } from './scene/init.ts';
 import * as interaction from './interaction.ts';
@@ -26,8 +26,8 @@ import {
   showError,
   initHud,
 } from './ui.ts';
-import { on, EV } from './events.ts';
-import { frameBegin, section, frameEnd } from './perf.ts';
+import { on, EV } from './core/events.ts';
+import { frameBegin, section, frameEnd } from './core/perf.ts';
 import { drainScheduledTasks, offsetScheduledTasks, scheduledTaskCount } from './animation/scheduler.ts';
 import { updateFx, renderPipelineInfo } from './scene/env/fx.ts';
 import { requestRender, consumeRenderRequest, decideRender } from './scene/render-clock.ts';

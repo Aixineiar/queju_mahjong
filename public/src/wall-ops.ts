@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { TileFactory } from './tile-factory.ts';
 import { sceneRefs } from './state/scene-refs.ts';
 import { CFG, IS_MOBILE } from './constants.ts';
-import { generateWallPositions, generateWallBackPositions, type WallRecord } from './wall-positions.ts';
+import { generateWallPositions, generateWallBackPositions, type WallRecord } from './core/wall-positions.ts';
 import { requestRender } from './scene/render-clock.ts';
 
 // 复用 Object3D 计算位姿矩阵, 避免逐张 new

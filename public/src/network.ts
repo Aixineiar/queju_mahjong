@@ -19,7 +19,7 @@ import {
   createPendingSend,
   enqueuePendingSend,
   drainPendingSend,
-} from './net-guard.ts';
+} from './core/net-guard.ts';
 
 let retryDelay = 1000; // 初始 1s
 const MAX_RETRY_DELAY = 30000; // 上限 30s

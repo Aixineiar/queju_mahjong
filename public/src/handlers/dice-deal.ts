@@ -46,10 +46,10 @@ import {
   setDealerMark,
 } from '../scene.ts';
 import { flyTileTo } from '../animation/tile-anims.ts';
-import { world } from '../physics.ts';
+import { world } from '../core/physics.ts';
 import * as interaction from '../interaction.ts';
-import { playSound } from '../audio.ts';
-import { asSeat, asInteger } from '../net-guard.ts';
+import { playSound } from '../core/audio.ts';
+import { asSeat, asInteger } from '../core/net-guard.ts';
 
 function onPhase(m: ServerMsg) {
   setPhaseUI(m.phase);

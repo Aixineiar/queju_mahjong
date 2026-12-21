@@ -7,7 +7,7 @@
 // 本文件保留牌实例创建/高亮/出牌/副露渲染/重置编排职责.
 import * as THREE from 'three';
 import { TileFactory } from './tile-factory.ts';
-import { world, matTile } from './physics.ts';
+import { world, matTile } from './core/physics.ts';
 import { gameState } from './state/game-state.ts';
 import { handState, myTotalTiles } from './state/hand-state.ts';
 import { interactionState } from './state/interaction-state.ts';
@@ -32,13 +32,17 @@ import { _X_AXIS, tweenBody } from './animation/core.ts';
 import { scheduleAt, cancelTask, type ScheduledTask } from './animation/scheduler.ts';
 import { toast, hideClaimBar, updateDiscardBtn, hideWinOverlay } from './ui.ts';
 import { T } from './i18n/index.ts';
-import { emit, EV } from './events.ts';
+import { emit, EV } from './core/events.ts';
 import { send as wsSend } from './network.ts';
-import { makeTileBody, yawQuat, restBody } from './geo.ts';
+import { makeTileBody, yawQuat, restBody } from './core/geo.ts';
 import { setShadowDirty } from './scene/shadow.ts';
 import { requestRender } from './scene/render-clock.ts';
-import { playSound } from './audio.ts';
-import { generateWallPositions, generateWallBackPositions, generateQuadrantGridPositions } from './wall-positions.ts';
+import { playSound } from './core/audio.ts';
+import {
+  generateWallPositions,
+  generateWallBackPositions,
+  generateQuadrantGridPositions,
+} from './core/wall-positions.ts';
 import {
   dissolveWallToMeshes,
   resetWallToCanonical,

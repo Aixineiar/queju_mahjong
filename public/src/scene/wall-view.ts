@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { CFG, LAYER_Y, dlog } from '../constants.ts';
-import { generateWallPositions, generateWallBackPositions, type WallRecord } from '../wall-positions.ts';
+import { generateWallPositions, generateWallBackPositions, type WallRecord } from '../core/wall-positions.ts';
 import { buildWallMesh, takeWallRecord } from '../wall-ops.ts';
 import { setShadowDirty } from './shadow.ts';
 

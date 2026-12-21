@@ -7,9 +7,9 @@
 // LocalEngine 内部的 core.hands —— 单机模式下那份数据包含三家暗手, 读了就是作弊。
 // 面板由右上工具簇打开, 与底部认领卡/出牌行动坞不重叠。
 // ------------------------------------------------------------
-import { handState } from './state/hand-state.ts';
-import { tileLabel } from './constants.ts';
-import { T, fmtFill } from './i18n/index.ts';
+import { handState } from '../state/hand-state.ts';
+import { tileLabel } from '../constants.ts';
+import { T, fmtFill } from '../i18n/index.ts';
 
 interface TileLike {
   type: string;

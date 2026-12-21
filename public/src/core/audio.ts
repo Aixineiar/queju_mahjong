@@ -11,7 +11,7 @@
 //   · 与 prefers-reduced-motion 无关: 那是动效偏好, 关掉它不该静音。
 //   · 每次播放都是短促的 one-shot 节点, 播完即断开; 不挂在每帧 tick 上。
 // ------------------------------------------------------------
-import { IS_MOBILE } from './constants.ts';
+import { IS_MOBILE } from '../constants.ts';
 
 export type SoundName = 'discard' | 'draw' | 'dice' | 'meld' | 'win' | 'tick' | 'select';
 

@@ -3,7 +3,7 @@
 // ============================================================
 // 处理 RECONNECT_STATE 消息: applyReconnectState (主) + restore* 恢复子函数
 import * as THREE from 'three';
-import * as CANNON from '../physics.ts';
+import * as CANNON from '../core/physics.ts';
 import { gameState } from '../state/game-state.ts';
 import type { ServerMsg } from './index.ts';
 import { handState } from '../state/hand-state.ts';
@@ -48,21 +48,21 @@ import {
   syncTurnClock,
   autoSortEnabled,
 } from '../ui.ts';
-import { reconnectClaimRemaining, reconnectSelfOptionsRemaining, reconnectTurnRemaining } from '../timing.ts';
+import { reconnectClaimRemaining, reconnectSelfOptionsRemaining, reconnectTurnRemaining } from '../core/timing.ts';
 import { layFlatTile, meldAlong } from '../animation/tile-anims.ts';
 import { setWallStart, setDealerMark } from '../scene.ts';
 import { T, phaseName, fmtFill, dirLabel } from '../i18n/index.ts';
 import { buildWallMesh } from '../wall-ops.ts';
 import * as interaction from '../interaction.ts';
-import { yawQuat, restBody } from '../geo.ts';
+import { yawQuat, restBody } from '../core/geo.ts';
 import {
   buildClaimOfferButtons,
   buildSelfOptionButtons,
   tenpaiHintsSubtitle,
   claimOfferSubtitle,
-} from '../claim-buttons.ts';
-import { filterReconnectSelfOptions } from '../claim-text.ts';
-import { asSeat } from '../net-guard.ts';
+} from '../ui/claim-buttons.ts';
+import { filterReconnectSelfOptions } from '../core/claim-text.ts';
+import { asSeat } from '../core/net-guard.ts';
 
 // 完整重连状态恢复, 主函数仅是调用序列
 function applyReconnectState(m: ServerMsg) {

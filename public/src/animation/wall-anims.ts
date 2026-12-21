@@ -2,7 +2,7 @@
 // animation/wall-anims.ts — 牌墙动画 (重整牌墙: 飞到天上矩阵 → 飞回新牌墙)
 // ============================================================
 import * as THREE from 'three';
-import { yawQuat } from '../geo.ts';
+import { yawQuat } from '../core/geo.ts';
 import { flyAlongParabola, _X_AXIS } from './core.ts';
 import type { TileObject } from '../types';
 

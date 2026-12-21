@@ -5,8 +5,8 @@
 // Node 单测里直接导入 (claim-buttons 依赖 network/ui, 会拖进浏览器模块)。
 // callers 仍可从 claim-buttons 导入 (那边 re-export, 签名不变)。
 // ============================================================
-import { tileLabel } from './constants.ts';
-import { T, dirLabel } from './i18n/index.ts';
+import { tileLabel } from '../constants.ts';
+import { T, dirLabel } from '../i18n/index.ts';
 
 export interface TileLike {
   type: string;

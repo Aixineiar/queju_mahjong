@@ -5,8 +5,8 @@
 // 这些字段在 scene / board / main 中读写.
 import type * as THREE from 'three';
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type * as CANNON from '../physics.ts';
-import type { WallRecord } from '../wall-positions.ts';
+import type * as CANNON from '../core/physics.ts';
+import type { WallRecord } from '../core/wall-positions.ts';
 
 interface LightsRefs {
   key: THREE.Light;

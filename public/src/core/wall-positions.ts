@@ -8,7 +8,7 @@
 // 这些函数不依赖任何运行时状态, 输入 count/everything → 输出位置数组.
 // 单元测试可独立验证, 不需要 Three.js 场景.
 // ------------------------------------------------------------
-import { CFG, LAYER_Y } from './constants.ts';
+import { CFG, LAYER_Y } from '../constants.ts';
 
 // 4 个方位的基础定义 (南/西/北/东, 与 seat 顺序一致)
 const WALL_SIDES = [

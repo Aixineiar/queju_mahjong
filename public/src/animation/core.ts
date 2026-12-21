@@ -6,11 +6,11 @@
 //   - tweenBody 通用骨架 (8 个飞牌动画的统一模板)
 //   - _X_AXIS / _tmpQ 共享对象 (减少 GC)
 import * as THREE from 'three';
-import * as CANNON from '../physics.ts';
+import * as CANNON from '../core/physics.ts';
 import { interactionState } from '../state/interaction-state.ts';
 import { STAND_TILE_Y } from '../constants.ts';
-import { yawQuat, restBody } from '../geo.ts';
-import type { BodyWithUserData } from '../geo.ts';
+import { yawQuat, restBody } from '../core/geo.ts';
+import type { BodyWithUserData } from '../core/geo.ts';
 import type { Animation } from '../types';
 
 // 共享 X 轴单位向量 (替代 5 处重复的 new THREE.Vector3(1, 0, 0))

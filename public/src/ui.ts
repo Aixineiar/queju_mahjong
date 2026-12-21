@@ -17,12 +17,12 @@
 // ------------------------------------------------------------
 import { PHASE, CFG, TURN_TIMEOUT_MS, MY_SEAT, ROOM_CODE, SINGLE_MODE } from './constants.ts';
 import { T, phaseName, roundMetaText, fmtFill, dirLabel } from './i18n/index.ts';
-import { playSound } from './audio.ts';
+import { playSound } from './core/audio.ts';
 import { gameState } from './state/game-state.ts';
 import { handState, myTotalTiles } from './state/hand-state.ts';
 import { interactionState } from './state/interaction-state.ts';
-import { emit, EV } from './events.ts';
-import { renderVisibleStats } from './visible-stats.ts';
+import { emit, EV } from './core/events.ts';
+import { renderVisibleStats } from './core/visible-stats.ts';
 import {
   anchorDeadline,
   countdownPercent,
@@ -30,8 +30,8 @@ import {
   legacyRemainingMs,
   readRemainingMs,
   remainingUntil,
-} from './timing.ts';
-import { claimActionKey, isLongClaimLabel } from './claim-text.ts';
+} from './core/timing.ts';
+import { claimActionKey, isLongClaimLabel } from './core/claim-text.ts';
 
 function $<T extends HTMLElement = HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;

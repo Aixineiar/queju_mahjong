@@ -32,20 +32,20 @@ import {
   setTenpaiHint,
   renderPlayers,
 } from '../ui.ts';
-import { playSound } from '../audio.ts';
+import { playSound } from '../core/audio.ts';
 import { flyTileTo, flyToFlat, layFlatTile, meldAlong, tossDiscard } from '../animation/tile-anims.ts';
 import { popWallTile, popWallTileBack } from '../scene.ts';
-import { world } from '../physics.ts';
+import { world } from '../core/physics.ts';
 import * as interaction from '../interaction.ts';
-import { emit, EV } from '../events.ts';
+import { emit, EV } from '../core/events.ts';
 import {
   buildClaimOfferButtons,
   buildSelfOptionButtons,
   tenpaiHintsSubtitle,
   claimOfferSubtitle,
-} from '../claim-buttons.ts';
-import { showMeldCallout } from '../feedback-ui.ts';
-import { asSeat, asArray, hasMeldGroup } from '../net-guard.ts';
+} from '../ui/claim-buttons.ts';
+import { showMeldCallout } from '../ui/feedback-ui.ts';
+import { asSeat, asArray, hasMeldGroup } from '../core/net-guard.ts';
 
 function onDiscardBc(m: ServerMsg) {
   // 任何一次出牌落地都意味着上一轮的自摸选项/认领窗口已失效:

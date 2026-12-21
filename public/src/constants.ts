@@ -15,7 +15,7 @@ const params = new URLSearchParams(typeof location !== 'undefined' ? location.se
 const MY_SEAT = parseInt(params.get('seat') ?? '-1', 10);
 
 // 房间码 (多房间支持): URL ?room= 携带, WS 连接与 JOIN 路由到对应房间。
-// 规范化规则与服务端 normalizeRoomCode (server/rooms.ts) 一致:
+// 规范化规则与服务端 normalizeRoomCode (server/room-registry.ts) 一致:
 // 大写字母数字, 最长 8 位; 空串 = 默认房间。
 // 本函数是浏览器端唯一实现 (lobby 页与本文件共用), 不要再内联第四份。
 export function normalizeRoom(raw: unknown): string {

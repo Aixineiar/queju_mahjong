@@ -3,7 +3,7 @@
 // ============================================================
 // 持有选牌/拖拽/ghost/弃牌高亮 + 动画队列, 在 interaction / animation / board / main 中读写.
 import type * as THREE from 'three';
-import type * as CANNON from '../physics.ts';
+import type * as CANNON from '../core/physics.ts';
 import type { Animation, TileObject } from '../types';
 
 export const interactionState: {

@@ -11,7 +11,7 @@
 
 // === Three.js / cannon-es 简化引用类型 ===
 import type * as THREE from 'three';
-import type * as CANNON from './physics.ts';
+import type * as CANNON from './core/physics.ts';
 
 // === 牌实例 (前端含 mesh/body 引用) ===
 export interface TileObject {

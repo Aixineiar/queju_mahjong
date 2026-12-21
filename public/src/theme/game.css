@@ -252,12 +252,12 @@
 }
 
 /* 左侧: 对局玩家 */
-  .panel-left {
-    top: calc(var(--topbar-h) + var(--safe-t) + 12px);
-    left: calc(14px + var(--safe-l));
-    width: var(--panel-w-left);
-    /* 战况记录已贴屏幕底边 (见 .log-panel), 左栏下方不再为它预留空位。 */
-    /* UI-16: 1280x800 实测需 346.5px 才能容纳 4 行玩家 + 两行底注, 原 480px 留白只给 320px 会裁半行;
+.panel-left {
+  top: calc(var(--topbar-h) + var(--safe-t) + 12px);
+  left: calc(14px + var(--safe-l));
+  width: var(--panel-w-left);
+  /* 战况记录已贴屏幕底边 (见 .log-panel), 左栏下方不再为它预留空位。 */
+  /* UI-16: 1280x800 实测需 346.5px 才能容纳 4 行玩家 + 两行底注, 原 480px 留白只给 320px 会裁半行;
      450px 在 800 高时上限 350px, 800 以下见短桌面 media 隐藏底注并重新限高。 */
   max-height: min(46vh, calc(100vh - 450px), 430px);
 }
@@ -357,10 +357,18 @@
   align-self: center;
   background: var(--suit-feng);
 }
-.log-dot.wan { background: var(--suit-wan); }
-.log-dot.tong { background: var(--suit-tong); }
-.log-dot.tiao { background: var(--suit-tiao); }
-.log-dot.feng { background: var(--suit-feng); }
+.log-dot.wan {
+  background: var(--suit-wan);
+}
+.log-dot.tong {
+  background: var(--suit-tong);
+}
+.log-dot.tiao {
+  background: var(--suit-tiao);
+}
+.log-dot.feng {
+  background: var(--suit-feng);
+}
 
 /* 贴底日志条 (桌面 768+): 收起态 = 标题 + 最新一条; 展开态向上滚动完整历史 */
 @media (min-width: 768px) {
@@ -1813,7 +1821,6 @@ body.right-collapsed #rightToggle i {
   .facts {
     grid-template-columns: 1fr 1fr;
   }
-
 }
 
 /* UI-16: 768–799px 高的桌面 (如 1024x768) 无法同时容纳 4 行玩家和底注/日志;
@@ -2316,11 +2323,11 @@ body.left-collapsed .panel-left .winner-banner {
   .wb-name {
     font-size: var(--fs-sm);
   }
-.wb-seat,
-.wb-method {
-  font-size: 10px;
-  line-height: 1.4;
-}
+  .wb-seat,
+  .wb-method {
+    font-size: 10px;
+    line-height: 1.4;
+  }
 }
 
 /* ============ 认领条: 桌面单行化, 不与出牌行堆叠 (fix-hud) ============

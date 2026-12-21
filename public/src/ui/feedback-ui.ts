@@ -1,5 +1,6 @@
 // ============================================================
-// feedback-ui.ts — 关键时刻表现层: 胡牌结算 / 点炮归属 / 碰杠 callout
+// ui/feedback-ui.ts — 关键时刻表现层: 胡牌结算 / 点炮归属 / 碰杠 callout
+// L-08 约定: 模块在 ui/，对应样式统一在 theme/feedback.css（主题 CSS 层），由 game.html 引入。
 // ------------------------------------------------------------
 // 仅做 DOM 表现, 不读写规则/协议; 全部 createElement + textContent (无 innerHTML)。
 // 与 ui.ts / game.css 解耦: 样式全部在 theme/feedback.css, 作用域限定到
@@ -12,7 +13,7 @@
 //   · 所有动效只做入场, 结束态即自然状态; prefers-reduced-motion 下静态可读。
 // ============================================================
 
-import { T, dirLabel, getLocale, fmtFill } from './i18n/index.ts';
+import { T, dirLabel, getLocale, fmtFill } from '../i18n/index.ts';
 
 // ------------------------------------------------------------------
 // 文案 (不新增 i18n 文件: 模块内置中英双语, 跟随 i18n 的 active locale)
@@ -121,7 +122,11 @@ export function feedbackLabels(): FeedbackLabels {
 // ------------------------------------------------------------------
 type Child = Node | string | null | undefined | false;
 
-function mk<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+function mk<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string
+): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text != null) node.textContent = text;
@@ -222,7 +227,11 @@ function buildHero(d: WinReportInput, L: FeedbackLabels, method: string): HTMLEl
   add(copy, mk('div', 'fb-kicker', mine ? L.winnerKicker + ' · ' + T.winYou : L.winnerKicker));
 
   const winner = mk('div', 'fb-winner');
-  add(winner, mk('span', 'fb-seat-chip', dirLabel(d.winnerSeat)), mk('span', 'fb-winner-name', resolveName(d, d.winnerSeat)));
+  add(
+    winner,
+    mk('span', 'fb-seat-chip', dirLabel(d.winnerSeat)),
+    mk('span', 'fb-winner-name', resolveName(d, d.winnerSeat))
+  );
   add(copy, winner);
 
   const methodRow = mk('div', 'fb-method-row');
@@ -289,7 +298,11 @@ function buildFan(d: WinReportInput, L: FeedbackLabels): HTMLElement | null {
   if (rows.length === 0) return null;
   const sec = mk('section', 'fb-section fb-fan-sec');
   const head = mk('div', 'fb-section-head');
-  add(head, mk('h3', 'fb-section-title', L.fanTitle), mk('span', 'fb-section-meta', fmtFill(L.fanCount, { n: rows.length })));
+  add(
+    head,
+    mk('h3', 'fb-section-title', L.fanTitle),
+    mk('span', 'fb-section-meta', fmtFill(L.fanCount, { n: rows.length }))
+  );
   add(sec, head);
 
   const table = mk('div', 'winFan');
@@ -303,7 +316,11 @@ function buildFan(d: WinReportInput, L: FeedbackLabels): HTMLElement | null {
     add(table, row);
   });
   const total = mk('div', 'winFanTotal');
-  add(total, mk('span', 'winTotalLabel', T.winTotalLabel), mk('b', 'winTotalVal', (Number(d.fan) || 0) + ' ' + T.fanUnit));
+  add(
+    total,
+    mk('span', 'winTotalLabel', T.winTotalLabel),
+    mk('b', 'winTotalVal', (Number(d.fan) || 0) + ' ' + T.fanUnit)
+  );
   add(table, total);
   add(sec, table);
   return sec;
@@ -343,7 +360,10 @@ function buildScores(d: WinReportInput, L: FeedbackLabels, method: string): HTML
     add(cell, mk('span', 'delta' + (v > 0 ? ' pos' : v < 0 ? ' neg' : ''), (v > 0 ? '+' : '') + v));
     if (deltas) {
       const dv = deltas[s];
-      add(cell, mk('span', 'ws-sub' + (dv > 0 ? ' pos' : dv < 0 ? ' neg' : ''), L.roundDelta + ' ' + (dv > 0 ? '+' : '') + dv));
+      add(
+        cell,
+        mk('span', 'ws-sub' + (dv > 0 ? ' pos' : dv < 0 ? ' neg' : ''), L.roundDelta + ' ' + (dv > 0 ? '+' : '') + dv)
+      );
     }
     const aria = [dirLabel(s), resolveName(d, s), (v > 0 ? '+' : '') + String(v)];
     if (tag) aria.push(tag);
@@ -361,7 +381,10 @@ function buildTenpai(d: WinReportInput): HTMLElement | null {
   add(wrap, mk('span', 'fb-tenpai-title', T.tenpaiLabel));
   for (let s = 0; s < 4 && s < d.tenpai.length; s++) {
     const yes = !!d.tenpai[s];
-    add(wrap, mk('span', 'fb-tenpai-chip ' + (yes ? 'is-yes' : 'is-no'), dirLabel(s) + ' ' + (yes ? T.tenpaiYes : T.tenpaiNo)));
+    add(
+      wrap,
+      mk('span', 'fb-tenpai-chip ' + (yes ? 'is-yes' : 'is-no'), dirLabel(s) + ' ' + (yes ? T.tenpaiYes : T.tenpaiNo))
+    );
   }
   return wrap;
 }

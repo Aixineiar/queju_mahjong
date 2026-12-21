@@ -5,12 +5,12 @@
 // showDiceResult 的实现在 animation/dice-anims.ts。
 // ------------------------------------------------------------
 import * as THREE from 'three';
-import * as CANNON from '../physics.ts';
+import * as CANNON from '../core/physics.ts';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { Tex } from '../tex.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { CFG, IS_MOBILE } from '../constants.ts';
-import { world } from '../physics.ts';
+import { world } from '../core/physics.ts';
 
 export function buildDice() {
   const size = CFG.dice.size;

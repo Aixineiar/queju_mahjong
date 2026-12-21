@@ -26,8 +26,8 @@ import { setEmissive, finalizeThrow } from './board.ts';
 import { toast, updateDiscardBtn, claimBarActive } from './ui.ts';
 import { T, fmtFill } from './i18n/index.ts';
 import { animateTo } from './animation/tile-anims.ts';
-import { yawQuatCached, restBody, _Y_AXIS } from './geo.ts';
-import { playSound } from './audio.ts';
+import { yawQuatCached, restBody, _Y_AXIS } from './core/geo.ts';
+import { playSound } from './core/audio.ts';
 import { CAMERA } from './scene/env/layout.ts';
 
 const raycaster = new THREE.Raycaster();

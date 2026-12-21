@@ -6,7 +6,7 @@
 // - showRestartFloat: 显示浮动"再来一局"按钮
 // - onRestartProgress: 更新准备进度
 // - hideWinOverlay: 统一的关闭入口 (同时取消自动关闭定时器), 供发牌/重置流程调用
-import * as CANNON from '../physics.ts';
+import * as CANNON from '../core/physics.ts';
 import { gameState } from '../state/game-state.ts';
 import { handState } from '../state/hand-state.ts';
 import type { ServerMsg } from './index.ts';
@@ -15,8 +15,8 @@ import { interactionState } from '../state/interaction-state.ts';
 import { networkRefs } from '../state/network-refs.ts';
 import { MSG, MY_SEAT, STAND_TILE_Y, CFG, EMISSIVE, handTrack, alongToWorld, tileLabel } from '../constants.ts';
 import { T, fmtFill, dirLabel, fanName } from '../i18n/index.ts';
-import { resolveRestartProgress } from '../net-guard.ts';
-import { renderWinReport } from '../feedback-ui.ts';
+import { resolveRestartProgress } from '../core/net-guard.ts';
+import { renderWinReport } from '../ui/feedback-ui.ts';
 import { createStandTile, setEmissive } from '../board.ts';
 import {
   hideClaimBar,
@@ -27,10 +27,10 @@ import {
   pushLog,
 } from '../ui.ts';
 import { tipOverTile } from '../animation/tile-anims.ts';
-import { world } from '../physics.ts';
+import { world } from '../core/physics.ts';
 import { send } from '../network.ts';
-import { yawQuat, restBody } from '../geo.ts';
-import { playSound } from '../audio.ts';
+import { yawQuat, restBody } from '../core/geo.ts';
+import { playSound } from '../core/audio.ts';
 
 interface ProtocolTile {
   type: string;

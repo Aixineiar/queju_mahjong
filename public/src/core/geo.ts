@@ -5,7 +5,7 @@
 // 几何布局函数 (alongToWorld / discardCell / seatFromRotY / tileLabel) 的唯一所有者是 constants.ts。
 import * as THREE from 'three';
 import * as CANNON from './physics.ts';
-import { IS_MOBILE } from './constants.ts';
+import { IS_MOBILE } from '../constants.ts';
 
 // 共享 Y 轴单位向量 (避免每次 new THREE.Vector3(0, 1, 0))
 export const _Y_AXIS = new THREE.Vector3(0, 1, 0);

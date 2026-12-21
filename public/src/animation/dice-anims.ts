@@ -4,11 +4,11 @@
 // 两个骰子从初始位置旋转飞到目标点数姿态; 动画期间置 sceneRefs._diceActive,
 // 主循环仅在该标记为真时做 mesh↔body 同步。
 import * as THREE from 'three';
-import * as CANNON from '../physics.ts';
+import * as CANNON from '../core/physics.ts';
 import { CFG } from '../constants.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { interactionState } from '../state/interaction-state.ts';
-import { _Y_AXIS } from '../geo.ts';
+import { _Y_AXIS } from '../core/geo.ts';
 import { cancelAnimsFor } from './core.ts';
 
 // 点数 → 朝上的面法线 (世界系)
