@@ -38,6 +38,20 @@ function timed<T>(label: string, fn: () => T): T {
 }
 
 /**
+ * 当前挂到 scene.environment 的环境贴图 (占位 DataTexture 或 PMREM 输出纹理)。
+ * 替换前先释放旧引用, 避免旧纹理随 scene.environment 留存而泄漏; disposeEnvironmentTextures 统一释放。
+ */
+let _envTexture: THREE.Texture | null = null;
+
+/** 释放当前环境贴图 (场景销毁/重装配用); 清空引用但不动 scene 本身。 */
+export function disposeEnvironmentTextures(): void {
+  if (_envTexture) {
+    _envTexture.dispose();
+    _envTexture = null;
+  }
+}
+
+/**
  * 背景天幕 + IBL 环境贴图 + 雾。与几何构建拆开（PERF-06 第二步）：
  * 气氛/环境贴图必须在材质并行编译前就位（scene.environment 会改变 PBR program 变体），
  * 而房间/道具几何构建可以随后与 GPU 并行编译重叠。
@@ -61,7 +75,10 @@ export function setupEnvironmentAtmosphere(): void {
   try {
     renderer.debug.checkShaderErrors = false;
     // PERF-06: 128 面预滤波 (原 256 面首启同步生成较慢)；PMREM_SIZE*4 与占位环境贴图高度一致。
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04, 0.1, 100, { size: PMREM_SIZE }).texture;
+    disposeEnvironmentTextures(); // 释放上一版占位/旧 PMREM 输出纹理
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04, 0.1, 100, { size: PMREM_SIZE }).texture;
+    _envTexture = envTex;
+    scene.environment = envTex;
     scene.environmentIntensity = LIGHTS.intensity.environment;
   } finally {
     renderer.debug.checkShaderErrors = prevCheckShaderErrors;
@@ -70,7 +87,7 @@ export function setupEnvironmentAtmosphere(): void {
   dlog(`[perf]   env/pmrem(IBL): ${(performance.now() - tPmrem).toFixed(1)}ms`);
 
   // ---- 轻雾: 让 3780 mm 见方厅堂的远角自然沉暗, 增加进深 ----
-  // 起点 74 单位 (2.6 m) / 终点 200 单位: 相机最远 44, 房间对角 ≈ 152,
+  // 起点 74 单位 (2.6 m) / 终点 200 单位: 相机最远 30, 房间对角 ≈ 152,
   // 远处墙面刚好被雾压暗, 又不会把牌桌 (半径 ~11.5) 染上雾色。
   scene.fog = new THREE.Fog(FOG.color, FOG.near, FOG.far);
 }
@@ -96,6 +113,8 @@ export function setupPlaceholderEnvironmentForWarmup(): void {
     height: PMREM_SIZE * 4,
   };
   tex.needsUpdate = true;
+  disposeEnvironmentTextures(); // 释放上一版占位/旧 PMREM 输出纹理
+  _envTexture = tex;
   scene.environment = tex;
   scene.environmentIntensity = LIGHTS.intensity.environment;
   // fog 也参与材质 program 参数：提前设置与正式 atmosphere 相同的雾，

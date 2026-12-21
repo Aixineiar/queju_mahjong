@@ -113,6 +113,20 @@ export function texCommon(): any {
       return set;
     },
 
+    /** 释放 common 域缓存的全部纹理 (场景销毁/重装配; 由门面 dispose 统一调用)。 */
+    _disposeCaches() {
+      for (const tex of this._texCache.values()) tex.dispose();
+      this._texCache.clear();
+      for (const set of this._texSetCache.values()) {
+        if (set && typeof set === 'object') {
+          for (const v of Object.values(set)) {
+            if (v && typeof (v as THREE.Texture).dispose === 'function') (v as THREE.Texture).dispose();
+          }
+        }
+      }
+      this._texSetCache.clear();
+    },
+
     /** 给灰度画布叠加逐像素细噪 (模拟砂粒 / 绢面 / 毛面), 直接改 ImageData */
     _speckle(ctx: any, W: number, H: number, amount: number, alpha = 1) {
       const img = ctx.getImageData(0, 0, W, H);

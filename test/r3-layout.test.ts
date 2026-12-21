@@ -26,7 +26,12 @@ const HD = CFG.tile.d / 2; // .25
 const PITCH = DISCARD_LAYOUT.colPitch; // .81
 const ALL = Array.from({ length: DISCARD_LAYOUT.capacity }, (_, i) => i);
 
-interface Rect { x0: number; x1: number; z0: number; z1: number; }
+interface Rect {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
 function overlaps(a: Rect, b: Rect, eps = 1e-9): boolean {
   return Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > eps && Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0) > eps;
 }
@@ -51,7 +56,14 @@ const wallRects: Rect[] = generateWallPositions(136).map((p) => {
 });
 
 // ---------- ① 弃牌河：按实际张数精确居中 ----------
-interface RowStat { row: number; k: number; as: number[]; ctr: number; left: number; right: number; }
+interface RowStat {
+  row: number;
+  k: number;
+  as: number[];
+  ctr: number;
+  left: number;
+  right: number;
+}
 function rowStats(seat: number, n: number): RowStat[] {
   const byRow = new Map<number, number[]>();
   for (let i = 0; i < n; i++) {
@@ -105,7 +117,10 @@ test('r3 弃牌河 G1: 用户张数 [12,10,11,10] 四座每行严格居中 (left
       assert.ok(Math.abs(r.left + r.right) < 1e-9, `seat${seat} row${r.row} 左右沿不对称`);
     }
     // 行分布: 12→6/6; 10→6/4; 11→6/5
-    assert.deepEqual(j.rows.map((r) => r.k), counts[seat] === 12 ? [6, 6] : counts[seat] === 11 ? [6, 5] : [6, 4]);
+    assert.deepEqual(
+      j.rows.map((r) => r.k),
+      counts[seat] === 12 ? [6, 6] : counts[seat] === 11 ? [6, 5] : [6, 4]
+    );
   }
 });
 
@@ -127,8 +142,16 @@ test('r3 弃牌河: n=0..42 × 四座，每一行都「连续 + 精确居中」�
       // 行分布 = 6/9/12/15 顺序填
       const expK: number[] = [];
       let left = n;
-      for (const c of DISCARD_LAYOUT.rowCounts) { const k = Math.min(c, left); if (k > 0) expK.push(k); left -= k; }
-      assert.deepEqual(rows.map((r) => r.k), expK, `seat${seat} n${n} 行分布`);
+      for (const c of DISCARD_LAYOUT.rowCounts) {
+        const k = Math.min(c, left);
+        if (k > 0) expK.push(k);
+        left -= k;
+      }
+      assert.deepEqual(
+        rows.map((r) => r.k),
+        expK,
+        `seat${seat} n${n} 行分布`
+      );
       for (let r = 0; r < rows.length; r++) {
         const st = rows[r];
         assert.ok(Math.abs(st.ctr) < 1e-9, `seat${seat} n${n} row${st.row} 质心 ${st.ctr}`);
@@ -136,7 +159,11 @@ test('r3 弃牌河: n=0..42 × 四座，每一行都「连续 + 精确居中」�
           assert.ok(Math.abs(st.as[i] - st.as[i - 1] - PITCH) < 1e-9, `seat${seat} n${n} 列距`);
         }
         // 行心在 rowCenters[row]
-        const c0 = discardCell(seat, st.row === 0 ? 0 : DISCARD_LAYOUT.rowCounts.slice(0, st.row).reduce((x, y) => x + y, 0), n);
+        const c0 = discardCell(
+          seat,
+          st.row === 0 ? 0 : DISCARD_LAYOUT.rowCounts.slice(0, st.row).reduce((x, y) => x + y, 0),
+          n
+        );
         assert.ok(Math.abs(seatLocal(seat, c0.x, c0.z).r - DISCARD_LAYOUT.rowCenters[st.row]) < 1e-9);
       }
     }
@@ -147,13 +174,25 @@ test('r3 弃牌河: 两条关键样例 — n=12 → 6/6 完美矩形; n=11 → 6
   const a10 = rowStats(0, 10)[1].as;
   const a11 = rowStats(0, 11)[1].as;
   const a12 = rowStats(0, 12)[1].as;
-  assert.deepEqual(a10.map((x) => +x.toFixed(3)), [-1.215, -0.405, 0.405, 1.215]);
-  assert.deepEqual(a11.map((x) => +x.toFixed(3)), [-1.62, -0.81, 0, 0.81, 1.62]);
-  assert.deepEqual(a12.map((x) => +x.toFixed(3)), [-2.025, -1.215, -0.405, 0.405, 1.215, 2.025]);
+  assert.deepEqual(
+    a10.map((x) => +x.toFixed(3)),
+    [-1.215, -0.405, 0.405, 1.215]
+  );
+  assert.deepEqual(
+    a11.map((x) => +x.toFixed(3)),
+    [-1.62, -0.81, 0, 0.81, 1.62]
+  );
+  assert.deepEqual(
+    a12.map((x) => +x.toFixed(3)),
+    [-2.025, -1.215, -0.405, 0.405, 1.215, 2.025]
+  );
   // 两参调用默认 = 满载 42 布局（旧行为，旧测试依赖）
   for (let i = 0; i < 42; i++) assert.deepEqual(discardCell(0, i), discardCell(0, i, 42));
   // discardCells 便捷数组与逐张一致
-  assert.deepEqual(discardCells(0, 12), Array.from({ length: 12 }, (_, i) => discardCell(0, i, 12)));
+  assert.deepEqual(
+    discardCells(0, 12),
+    Array.from({ length: 12 }, (_, i) => discardCell(0, i, 12))
+  );
   // 满载 42 = 旧规则（各行为满容量居中）: 例如行1 index 6..14 沿 −3.24..3.24
   const full1 = rowStats(0, 42)[1].as;
   assert.equal(full1[0].toFixed(2), '-3.24');
@@ -171,14 +210,21 @@ test('r3 弃牌河: 任意 n (0..52) × 四座 — 安全扇区 / 同座不重�
         assert.ok(Math.abs(p.a) + HW <= p.r - HH + 1e-9, `seat${seat} n${n} i${i} 越对角分界 a=${p.a}`);
       }
       const rs = cells.map((c) => flatRect(seat, c.x, c.z));
-      for (let x = 0; x < rs.length; x++) for (let y = x + 1; y < rs.length; y++) assert.ok(!overlaps(rs[x], rs[y]), `seat${seat} n${n} 重叠 ${x}×${y}`);
+      for (let x = 0; x < rs.length; x++)
+        for (let y = x + 1; y < rs.length; y++) assert.ok(!overlaps(rs[x], rs[y]), `seat${seat} n${n} 重叠 ${x}×${y}`);
       for (const r of rs) for (const w of wallRects) assert.ok(!overlaps(r, w), `seat${seat} n${n} 压墙`);
     }
   }
   // 42 满载四家同屏: 168 张两两不重叠
   const all: Array<{ seat: number; i: number; r: Rect }> = [];
-  for (let seat = 0; seat < 4; seat++) for (const i of ALL) { const c = discardCell(seat, i, 42); all.push({ seat, i, r: flatRect(seat, c.x, c.z) }); }
-  for (let x = 0; x < all.length; x++) for (let y = x + 1; y < all.length; y++) assert.ok(!overlaps(all[x].r, all[y].r), `42 跨座 ${all[x].seat}#${all[x].i}×${all[y].seat}#${all[y].i}`);
+  for (let seat = 0; seat < 4; seat++)
+    for (const i of ALL) {
+      const c = discardCell(seat, i, 42);
+      all.push({ seat, i, r: flatRect(seat, c.x, c.z) });
+    }
+  for (let x = 0; x < all.length; x++)
+    for (let y = x + 1; y < all.length; y++)
+      assert.ok(!overlaps(all[x].r, all[y].r), `42 跨座 ${all[x].seat}#${all[x].i}×${all[y].seat}#${all[y].i}`);
 });
 
 test('r3 弃牌河: >42 张仍走原末行中央格 9 微偏移兜底 (不越墙/不碰前行, total=52)', () => {
@@ -204,13 +250,19 @@ test('r3 弃牌河: >42 张仍走原末行中央格 9 微偏移兜底 (不越墙
 
 test('r3 四座位旋转对称: discardCell 旋转 90° 后逐张相等', () => {
   const rot = (p: { x: number; z: number }, k: number) => {
-    let x = p.x, z = p.z;
-    for (let i = 0; i < k; i++) { const nx = -z; z = x; x = nx; }
+    let x = p.x,
+      z = p.z;
+    for (let i = 0; i < k; i++) {
+      const nx = -z;
+      z = x;
+      x = nx;
+    }
     return { x, z };
   };
   for (let seat = 0; seat < 4; seat++) {
     for (let i = 0; i < 42; i++) {
-      const a = discardCell(0, i), b = discardCell(seat, i);
+      const a = discardCell(0, i),
+        b = discardCell(seat, i);
       const ra = rot(a, seat);
       assert.ok(Math.abs(ra.x - b.x) < 1e-9 && Math.abs(ra.z - b.z) < 1e-9, `discardCell seat${seat} i${i}`);
     }
@@ -225,5 +277,5 @@ test('r3 source: 取消旧“左缩进”表达式, 且不再有未走前端的 
   // 第五轮：第三轮副露架已退休（constants 不再有 MELD_SHELF/meldShelfCells 的生产定义）
   assert.ok(!/const MELD_SHELF\b/.test(src) && !/function meldShelfCells\b/.test(src));
   // 手牌轨道/副露旧轨道常量未动
-  assert.equal(handTrack(0).constZ, 9.2);
+  assert.equal(handTrack(0).constZ, 9.1);
 });

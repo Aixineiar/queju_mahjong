@@ -380,7 +380,7 @@ function buildFloor(batch: PartBatch): void {
 function buildRug(batch: PartBatch): void {
   const w = RUG.w;
   const h = RUG.h;
-  const t = 0.5; // 毯体厚 17 mm
+  const t = 0.5; // 毯体厚 17.5 mm (0.5 单位 × 35 mm)
   const topY = RUG.y + t;
 
   // 毯体 (薄圆角盒, 不是平面 → 有真实的边缘厚度与倒角高光)

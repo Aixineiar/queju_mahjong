@@ -5,7 +5,7 @@
 // 庄家标记 ("庄" 金底圆牌) 由 setDealerMark 随 PHASE.DEAL / 重连恢复定位。
 // 2026-12-20 第二轮: 弃牌区改为从 2.505 起的对角扇区后, 旧方位字 (r2.5, 1.0 方块)
 // 与庄标 (r3.35, .7) 会被第 0 行弃牌压住。两者缩小并收进 1.9 (骰盘铜围外沿) 到
-// 2.505 (弃牌区内沿) 之间的绒布窄带: 方位字 .56 方块 @ r2.2 (径向 1.92..2.48),
+// 2.505 (弃牌区内沿) 之间的绒布窄带: 方位字 .6 方块 @ r2.2025 (径向 1.90..2.50),
 // 庄标 .42 圆牌 @ r2.2 沿切向偏 .62 (共 1.99..2.41 深, 不再与弃牌行重叠)。
 // ------------------------------------------------------------
 import * as THREE from 'three';
@@ -19,7 +19,12 @@ const SEAT_MARK_SIZE = 0.6;
 const DEALER_MARK_SIZE = 0.42;
 // 庄标沿「该座位视角的右手方向」偏一个牌宽: seat0 +x, seat1 +z, seat2 +x, seat3 −z
 const DEALER_MARK_OFFSET = 0.62;
-const DEALER_TANGENT: ReadonlyArray<readonly [number, number]> = [[1, 0], [0, 1], [1, 0], [0, -1]];
+const DEALER_TANGENT: ReadonlyArray<readonly [number, number]> = [
+  [1, 0],
+  [0, 1],
+  [1, 0],
+  [0, -1],
+];
 // 平贴姿态: 先绕自身法线自旋 (rotation.z / group rotation.y), 再绕 X 放平
 // seat 0=南(z+) 1=西(x-) 2=北(z-) 3=东(x+), 与 SEAT_TRACK 方位一致
 const SEAT_MARK_ROT = [0, -Math.PI / 2, Math.PI, Math.PI / 2];

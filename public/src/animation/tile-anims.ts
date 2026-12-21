@@ -8,7 +8,7 @@ import {
   STAND_TILE_Y,
   GROUND_Y,
   HALF_D,
-  HALF_W,
+  HALF_H,
   CFG,
   handTrack,
   meldTrack,
@@ -82,8 +82,10 @@ export function tossDiscard(obj: TileObject, cx: number, cz: number, rotY: numbe
 // 副露区某格的局部落点 + 平放姿态
 export function flatSlot(seat: number, alongPos: number): { x: number; y: number; z: number; q: THREE.Quaternion } {
   const tr = meldTrack(seat); // 用副露轨道 (MELD_DIST), 与手牌拉开距离
-  // 贴桌边: 用 FELT_OUTER_LIMIT 减去半个牌宽, 让副露牌的外边贴桌沿
-  const edge = FELT_OUTER_LIMIT - HALF_W * 0.5;
+  // 平放后牌长 HALF_H 落径向: 外沿 = edge + HALF_H = FELT_OUTER_LIMIT = 10.5 (绒布设计界),
+  // 内沿 = 10.5 - 2*HALF_H = 9.40; 站立手牌带 = HAND_DIST(9.1) ± HALF_D(.25) = 8.85..9.35,
+  // 两者留 .05 净空且均不越界 (V-05)。
+  const edge = FELT_OUTER_LIMIT - HALF_H;
   let x: number, z: number;
   if (tr.axis === 'z') {
     x = alongPos;
@@ -165,7 +167,7 @@ export function meldAlong(seat: number, slot: number, col: number, prevKinds: st
 // 副露落位 = 第三轮之前的「桌角外沿」(2026-12-21 第五轮恢复)
 // ------------------------------------------------------------
 // 用户反馈「碰杠的牌别放锅底，就放原来的桌角」：第三轮 meldShelf 的牌河下一行带已退休；
-// meldTargets 唯一目标 = 旧 meldAlong + flatSlot（径向 10.3、各自桌角 10.1 起排、组内 .84）。
+// meldTargets 唯一目标 = 旧 meldAlong + flatSlot（径向 9.95、各自桌角 10.1 起排、组内 .84）。
 // prevKinds 由每组实际 objs.length 推导：3 张=碰，4 张=明杠/暗杠/补杠/续杠后的组；
 // 加杠 3→4 列时整家重排，后续组自然顺延 .84。弃牌张数不再影响副露落点。
 // 调用方只拿“每家全部副露按组序+列序展开”的目标位姿数组；重排统一走 board.syncMeldLayouts。
@@ -227,4 +229,3 @@ export function snapToMeldTarget(obj: TileObject, target: MeldTarget): void {
   obj.mesh.quaternion.copy(target.q);
   markDirty(obj.body);
 }
-

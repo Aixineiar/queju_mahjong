@@ -380,9 +380,11 @@ export function cancelWallPrebuild(p: WallPrebuild) {
 // 启动预构建: 记录生成逻辑与 resetWallToCanonical 完全一致
 // (generateWallPositions(FULL) 映射 {…p,taken:false}、byPosKey 映射 backRecords、游标 0),
 // 保证 finalize 采用预构建结果时与同步重建路径牌墙位置零偏差。
-// 几何构建分帧: 每 tick (setTimeout(0) 链) 处理 ~10 条记录, 把每张牌变换后的顶点
-// 直接写入与 buildWallMesh 相同的「侧面段 + 背面段」两块预分配 Float32Array
-// (不再逐牌 clone/mergeGeometries, 也避免逐牌 6 组); 全部完成后一次建成 2 组几何。
+// 几何构建分帧 (离线几何分块, scheduler 约束的显式例外): 每 tick (setTimeout(0)
+// 链) 处理 ~10 条记录, 把每张牌变换后的顶点直接写入与 buildWallMesh 相同的
+// 「侧面段 + 背面段」两块预分配 Float32Array (不再逐牌 clone/mergeGeometries,
+// 也避免逐牌 6 组); 全部完成后一次建成 2 组几何。此路径不产生动画位姿/状态补间,
+// 不依赖 rAF 时间轴, 故不纳入 scheduleAt 编排。
 export function startWallPrebuild(): WallPrebuild {
   const FULL = CFG.wall.perSide * CFG.wall.layers * 4;
   const positions = generateWallPositions(FULL);

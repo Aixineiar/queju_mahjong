@@ -16,11 +16,11 @@ export interface FaceUV {
 
 export interface TexApi {
   // ---- 牌面图集 ----
-  getAtlasTexture(): THREE.CanvasTexture;
   /** 逐格独立牌面贴图 (256×384, mipmap + 各向异性; MOD-02/MO-04) */
   getFaceTexture(type: string, value: string | number): THREE.CanvasTexture;
   /** 尽早启动牌面图集加载 (TileFactory.init) */
   prepareFaceAtlas(): void;
+  /** 内部/测试专用纯数据辅助 (UV offset/repeat), 不在生产渲染路径上 */
   getFaceUV(type: string, value: string | number): FaceUV;
   makeBack(): THREE.CanvasTexture;
   makeDiceFace(n: number): THREE.CanvasTexture;
@@ -79,7 +79,6 @@ export interface TexApi {
  * 运行期拿到 undefined —— 单测据此逐项断言。
  */
 export const TEX_PUBLIC_METHODS = [
-  'getAtlasTexture',
   'getFaceTexture',
   'prepareFaceAtlas',
   'getFaceUV',

@@ -43,7 +43,7 @@ const BASE = { pool: 0.34, shaft: 0.14 };
 let _fxBuilt = false;
 
 /**
- * 光池离地高度: 必须**高于地毯顶面** —— 房间放大后地毯有 17 mm 厚度,
+ * 光池离地高度: 必须**高于地毯顶面** —— 房间放大后地毯厚 17.5 mm（0.5 单位）,
  * 旧的 (FLOOR_Y + 0.03) 会被毯体整个挡住, 四个方向都看不到窗光了。
  */
 const POOL_Y = RUG.y + RUG.thickness + 0.04;
@@ -223,6 +223,8 @@ export function updateFx(t: number): void {
 // ------------------------------------------------------------
 let _composer: EffectComposer | null = null;
 let _gradePass: ShaderPass | null = null;
+/** 管线绑定的 renderer (resize 时据此重算当前 DPR, 不沿用构造时的旧值) */
+let _renderer: THREE.WebGLRenderer | null = null;
 /**
  * 后期管线的像素比上限 (MOD-03/MO-03 修复)。EffectComposer 需要 2 张全屏 RT + 3 个 pass,
  * 旧值 1.5 让 DPR2/1400×900 的内部 RT 变成 2100×1350 (HDR HalfFloat + 4×MSAA)。
@@ -305,6 +307,7 @@ const GradeShader = {
 export function setupRenderPipeline(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
   if (IS_MOBILE || _pipelineOn) return;
   try {
+    _renderer = renderer;
     const size = renderer.getSize(new THREE.Vector2());
     // 抗锯齿: EffectComposer 自带的 RenderTarget 不开 MSAA —— 一旦接管 renderer.render,
     // WebGLRenderer 构造参数里的 antialias 就完全失效 (它只作用于画布默认帧缓冲)。
@@ -375,8 +378,9 @@ export function setupRenderPipeline(renderer: THREE.WebGLRenderer, scene: THREE.
 /** 窗口尺寸变化时同步 composer 与 shader 分辨率 (init.ts 的 resize 里调用) */
 export function resizeRenderPipeline(w: number, h: number): void {
   if (!_pipelineOn || !_composer) return;
-  // 像素比上限同样在 resize 路径生效 (窗口在 DPI 不同的显示器间移动时,
-  // EffectComposer 不会自己重新取 renderer 的 pixelRatio)
+  // 像素比在 resize 路径按当前 renderer 重算: 窗口跨到不同 DPI 显示器时,
+  // EffectComposer 不会自己重新取 renderer 的 pixelRatio, 沿用构造期旧值会导致 RT 分辨率错配。
+  _pipelinePixelRatio = _renderer ? Math.min(_renderer.getPixelRatio(), MAX_PIPELINE_PIXEL_RATIO) : _pipelinePixelRatio;
   _composer.setPixelRatio(_pipelinePixelRatio);
   _composer.setSize(w, h);
   if (_gradePass) _gradePass.uniforms.uResolution.value.set(w, h);
@@ -385,6 +389,40 @@ export function resizeRenderPipeline(w: number, h: number): void {
 /** 后期管线实际使用的像素比 (调试/验收用; 未启用时返回 0) */
 export function renderPipelinePixelRatio(): number {
   return _pipelineOn ? _pipelinePixelRatio : 0;
+}
+
+/**
+ * 释放后期管线资源 (场景销毁/重装配用): 还原被接管的 renderer.render,
+ * 释放 composer 内部 HDR RT 与调色 pass 材质, 清空模块级状态。
+ */
+export function disposeRenderPipeline(): void {
+  if (_renderer && _rawRender) {
+    _renderer.render = _rawRender as typeof _renderer.render;
+  }
+  if (_gradePass) {
+    const mat = _gradePass.material as THREE.Material | null;
+    if (mat) mat.dispose();
+    _gradePass = null;
+  }
+  if (_composer) {
+    try {
+      if (typeof _composer.dispose === 'function') {
+        _composer.dispose();
+      } else {
+        _composer.readBuffer?.dispose();
+        _composer.writeBuffer?.dispose();
+      }
+    } catch {
+      /* 释放期忽略, 避免阻断后续清理 */
+    }
+    _composer = null;
+  }
+  _renderer = null;
+  _rawRender = null;
+  _pipelineOn = false;
+  _pipelineSamples = 0;
+  _pipelinePixelRatio = 1;
+  _lastFrameMs = 0;
 }
 
 /**

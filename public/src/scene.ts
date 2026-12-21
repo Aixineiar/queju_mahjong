@@ -3,10 +3,11 @@
 // ============================================================
 // 视觉重做说明 (2026-09):
 //   桌子 — 分层线脚木框 + 绒布压边 + 黄铜包角/骰盘围边 + 车削桌腿 +
-//           牙板/罗锅枨, 几何与 CFG 尺寸锚点 (牌墙 7.6 / 手牌 9.2 /
+//           牙板/罗锅枨, 几何与 CFG 尺寸锚点 (牌墙 7.6 / 手牌 9.1 /
 //           副露 10.2 / 骰盘 3.4) 完全一致, 不影响任何玩法布局。
 //   环境 — 茶室房间: 墙裙板 + 格栅窗 + 字画卷轴 + 屏风 + 茶几茶具 +
-//           盆景 + 灯笼吊灯; 不开 shadowMap, 用径向渐变假接触阴影落地。
+//           盆景 + 灯笼吊灯; 桌面端开启实时阴影 (PCFSoft), 移动端关闭,
+//           另用径向渐变假接触阴影落地。
 //   材质 — 程序化木纹/绒布附 Sobel 法线图, 绒布用 sheen 布料高光。
 //
 // 职责拆分: 原单文件 (1523 行) 承担 5 类不相关职责, 现拆为
@@ -37,5 +38,6 @@ export {
 } from './scene/wall-view.ts';
 export { buildLights } from './scene/lights.ts';
 export { buildEnvironment } from './scene/environment.ts';
+export { disposeScene } from './scene/dispose-scene.ts';
 export { updateOverheadFade } from './scene/overhead.ts';
 export { showDiceResult } from './animation/dice-anims.ts';

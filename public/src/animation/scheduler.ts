@@ -9,6 +9,9 @@
 // 这里把编排任务放进同一张 performance.now() 时间轴, 由主循环 tick 驱动:
 //   - 后台时 rAF 暂停 → 任务自然冻结; 恢复时统一偏移 startAt 无缝续播;
 //   - 任务异常被捕获, 不会打断整个主循环。
+// 显式例外: wall-ops.ts 的牌墙预构建 (startWallPrebuild) 用 setTimeout(0)
+// 做离线几何分块, 它不产生动画状态/位姿补间, 只把 136 张牌的顶点写进预分配
+// buffer; 与本文件约束的「运行时动画编排定时器」不是同一类, 不属于退回 setTimeout 链。
 
 export interface ScheduledTask {
   startAt: number; // performance.now() 时间轴上的执行时刻

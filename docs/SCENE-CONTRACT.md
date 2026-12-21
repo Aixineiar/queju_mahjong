@@ -17,16 +17,19 @@ public/src/
 ├── wall-positions.ts       牌墙坐标与记录布局
 └── scene/
     ├── geom.ts             建模工具箱（挤出线脚 / 车削 / 管道 / 起鼓板 / 格栅 / 实例化兼容工具）
-    ├── init.ts             场景装配：renderer/相机/灯光/环境/后期；initScene + warmupScene（PERF-06）
+    ├── init.ts             场景装配：renderer/相机/灯光/环境/后期；initScene + warmupScene（PERF-06）；resize 单注册与清理
     ├── warmup-compile.ts   PERF-06 线性口径并行预编译队列（beginLinearCompile / takePendingCompiles）
+    ├── render-clock.ts     PERF-08 按需渲染请求位（requestRender / consumeRenderRequest / decideRender）
     ├── lights.ts           三段式布光 + 阴影灯配置
     ├── shadow.ts           阴影按需更新唯一触发点 setShadowDirty()
     ├── overhead.ts         俯视硬隐藏注册表（只切 visible）
     ├── table.ts            牌桌（截面扫掠线脚 + 车削腿 + 黄铜包角 + 单张绒布 + 骰盘）
     ├── dice.ts / marks.ts  骰子与桌面方位标记
     ├── wall-view.ts        牌墙可视化几何/材质与构建
+    ├── river-guides.ts     四方河界黄铜细线（仅图样，不改碰撞/位置）
     ├── shared.ts           场景共享小工具
-    ├── environment.ts      环境纯编排层（不含几何定义）
+    ├── environment.ts      环境纯编排层（不含几何定义）；占位/PMREM 环境贴图释放
+    ├── dispose-scene.ts    场景级资源释放编排（resize/后期管线/环境贴图/材质库/场景树/牌工厂 + Tex 缓存）
     └── env/
         ├── layout.ts       全部尺寸/机位/道具锚点（唯一数值源）
         ├── materials.ts    场景 PBR 材质总库（DETAIL=!IS_MOBILE 控制法线/粗糙度细节）
@@ -88,11 +91,11 @@ three 的 `finalColor = map.rgb × material.color`。贴图已烘入木色/灰�
 
 ### 3.7 俯视硬隐藏（`public/src/scene/overhead.ts`）
 
-天花板横梁/井口/吊灯/牌桌本身不参与透明淡出，使用 `registerOverheadGroup` 硬隐藏并整组切换 `visible`；阈值来自相机 `position.y > 34.5` 且极角贴近顶视（旧经验值，布局改动须与 `layout.ts` 同步核对）。四角宫灯与墙面字画**不**在隐藏子树内；点光源计数保持恒定。旧文档写的 `scene/env/overhead.ts` 路径已过时，实际文件为 `scene/overhead.ts`。
+天花板横梁/井口/吊灯/牌桌本身不参与透明淡出，使用 `registerOverheadGroup` 硬隐藏并整组切换 `visible`；阈值来自相机 `position.y > CEIL_Y − 0.25`（≈63.58，`overhead.ts` 常量）且极角贴近顶视（旧经验值，布局改动须与 `layout.ts` 同步核对）。四角宫灯与墙面字画**不**在隐藏子树内；点光源计数保持恒定。旧文档写的 `scene/env/overhead.ts` 路径已过时，实际文件为 `scene/overhead.ts`。
 
 ### 3.8 2026-10 场景与 UI 重构要点（场景部分仍有效；UI 已按后续修复更新）
 
-- **相机取景（第六轮更新，当前口径；详见 `layout.ts` CAMERA 注释）**：桌面 `minDist 9.5 / maxDist 30 / minPolar 0.08π / maxPolar 0.37π(66.6°)`，默认 `dist 21.5 / polarDeg 39 / fov 45 / targetY -3.0` → 相机 `[0,16.709,13.530]`、等效极角 34.47°、到目标 23.91；竖屏 <768 档 `fov 74 / dist 30.5 / polarDeg 53 / maxDistance 38 / targetY 5.2`（等效 61.63°）；横屏矮窗档 `fov 60 / dist 24 / polarDeg 47 / maxDistance 40 / targetY -3.5`（等效 41.46°）。`dist` 是距世界原点（`setCam` 生成 `pos=(dist·sinPolar·cosAzi, dist·cosPolar, dist·sinPolar·sinAzi)`），不是距 `target`。`layout.ts` 为唯一数值源；`init.ts`/`refreshViewportCamera` 仅在档位切换时重置；桌面手牌顶 88.55vh → `--action-band-bottom: calc(11.45vh + 8px)`（令台底距手牌上沿 ≈8px）。历史：第二轮 `dist21.5/polar44/maxDist44`，第五轮 `polar41/maxPolar 0.37π`（初版 dist20/polar50 等效 44.02°）。
+- **相机取景（第六轮更新，当前口径；详见 `layout.ts` CAMERA 注释）**：桌面 `minDist 9.5 / maxDist 30 / minPolar 0.08π / maxPolar 0.37π(66.6°)`，默认 `dist 21.5 / polarDeg 39 / fov 45 / targetY -3.0` → 相机 `[0,16.709,13.530]`、等效极角 34.47°、到目标 23.91；竖屏 <768 档 `fov 74 / dist 30.5 / polarDeg 53 / maxDistance 38 / targetY 5.2`（等效 61.63°）；横屏矮窗档 `fov 60 / dist 24 / polarDeg 47 / maxDistance 40 / targetY -3.5`（等效 41.46°）。`dist` 是距世界原点（`setCam` 生成 `pos=(dist·sinPolar·cosAzi, dist·cosPolar, dist·sinPolar·sinAzi)`），不是距 `target`。`layout.ts` 为唯一数值源；`init.ts`/`refreshViewportCamera` 仅在档位切换时重置；桌面手牌顶 88.55vh → `--action-band-bottom: calc(11.45vh + 8px)`（令台底距手牌上沿 ≈8px）。历史：第二轮 `dist21.5/polar44/maxDist44`，第五轮 `polar41/maxPolar 0.37π`（初版 dist20/polar50 等效 44.02°）；当前 `maxDist` 已收紧为 30，以 `layout.ts` 为准。
 - **天花**：4 根主梁（z=±40.5/±13.5）+ **4×4 井口**（cell=27，5+5 道格条）+ 单道檐口；无椽头、无满屏细格；俯视硬隐藏。
 - **绒布**：单张 22×22 `ExtrudeGeometry` 中挖 3.4×3.4 骰盘孔，单一 `M.felt`（暖白 tint、方形 7×7 UV）；骰盘内衬/盘壁/盘底复用同一绿色材质（`M.trayFelt` 为 clone + 微自发光），无拼色/接缝压条/回纹压边，仅保留细黄铜口沿；玻璃盖移除。
 - **宫灯**：`env/lantern.ts` 的 `lanternParts({R,H})` 生成 16 段灯体 + 12 根等角竖骨 + 圆铜盖/流苏；吊灯与四角宫灯仅 R/H/吊绳参数不同。吊灯光晕 = `PENDANT.radius × 3.2`，视觉体 `castShadow=false`。
@@ -115,17 +118,17 @@ three 的 `finalColor = map.rgb × material.color`。贴图已烘入木色/灰�
 | 吊灯                  | R 0.95 / H 1.5                  | **R 240 / H 460 mm，灯底 1960 mm**                                |
 | 四角宫灯              | 贴墙 4 盏                       | **四角 4 盏，吊在主梁交叉点下（灯心 2560 mm，直径 220 mm）**      |
 | 圆凳                  | 直径 4.4                        | **直径 340 mm，坐高 450 mm，环 r=595 mm**                         |
-| 地毯 / 地板拼板       | 26×21 / 1.35×7.2                | **2800×2600 mm 厚 17 mm / 120×1200 mm**                           |
+| 地毯 / 地板拼板       | 26×21 / 1.35×7.2                | **2800×2600 mm 厚 17.5 mm / 120×1200 mm**                           |
 | 家具                  | 局部单位                        | 全部 × `PROP_SCALE`(8.3)                                          |
-| 相机                  | dist 20 / polar 50 / targetY −3 | 第二轮：桌面 dist 21.5 / polar 44 / targetY −3（范围仍 `minDist 9.5 / maxDist 44`）；竖屏/矮横屏档见 §3.8/§3.14 |
-| 雾 / 阴影框           | 32–80 / ±24                     | **74–200 / ±55**（`layout.ts` 为准）                              |
+| 相机                  | dist 20 / polar 50 / targetY −3 | 第二轮：桌面 dist 21.5 / polar 44 / targetY −3（当前范围 `minDist 9.5 / maxDist 30`，见 §3.8）；竖屏/矮横屏档见 §3.8/§3.14 |
+| 雾 / 阴影框           | 32–80 / ±24                     | **74–200 / ±70**（`layout.ts` 为准）                              |
 
 改尺寸时必须同步的约束：
 
-1. `ROOM_HALF`(54) 与相机 `maxDistance`(44) 留 ≥6 单位余量；`CEIL_Y` 高于相机最高点（`environment.ts` 自检）。
+1. `ROOM_HALF`(54) 与相机 `maxDistance`(30) 留 ≥6 单位余量；`CEIL_Y` 高于相机最高点（`environment.ts` 自检）。
 2. `FLOOR_Y` = 绒面 0.4 − 桌高 720 mm；桌腿在 `table.ts` 用 `legY()` 分段映射拉长。
 3. 家具几何 UV 在 `Batch.add` 里乘 `1/PROP_SCALE`，否则木纹被拉粗 8 倍。
-4. 窗光光池 `POOL_Y` 高于地毯顶面（17 mm）。
+4. 窗光光池 `POOL_Y` 高于地毯顶面（17.5 mm）。
 5. 所有落地件接触阴影区分“地板面 / 地毯面”两种高度。
 
 ### 3.10 2026-10 第二轮：圆凳 UV / 边界闪烁 / 拉远视角
@@ -164,9 +167,9 @@ three 的 `finalColor = map.rgb × material.color`。贴图已烘入木色/灰�
 
 ### 3.14 第二轮体验优化（2026-12-20 晚，当前口径）
 
-- **相机**：见 §3.8 的当前口径。桌面 `CAMERA.dist 20→21.5`、`polarDeg 50→44`；竖屏 `27.5→30.5`、`polarDegMobile 64→56`；矮横屏 `22→24`、`polarDegShort 55→51`。独立验证：四座位（南/西/北/东）相机方位正确；1280×800、1440×900、1920×1080、1024×768、844×390 下 14 张手牌 NDC `outCorners=0`；范围/极角约束未改。
+- **相机**：见 §3.8 的当前口径。桌面 `CAMERA.dist 20→21.5`、`polarDeg 50→44→39`；竖屏 `27.5→30.5`、`polarDegMobile 53`；矮横屏 `22→24`、`polarDegShort 47`。独立验证：四座位（南/西/北/东）相机方位正确；1280×800、1440×900、1920×1080、1024×768、844×390 下 14 张手牌 NDC `outCorners=0`；范围/极角约束未改。
 - **盆景/盆栽盆土**：根因是盆口车削封盖（盆景／大盆栽 `latheGeo` profile 末段补轴心），土面 CircleGeometry 被 celadon 盖住。`env/props.ts` 盆景内壁下挖至 `y=.24`、土面 `r=.34` 置于 `y=.29`、树基点同步到 `standY+.29`；`env/plants.ts` 大盆栽内壁到 `potH−.16`、土面 `y=.52`。`M.soil` 色 `#241a12`；独立同机位盆内亮度均值 53（基线 184.6），盆沿仍青瓷。
-- **弃牌堆叠**：`constants.ts` 导出 `DISCARD_LAYOUT`：4 行 `[6,9,12,15]` 张对角扇区，行心 `3.055/4.27/5.485/6.70`，列距 `.81`、行距 `1.215`，容量 42 张/家；内沿 2.505、外沿 **7.25**，牌墙内沿 **7.35**（余 .10）；超过 42 张在末行中央格 9 个循环微偏移叠放，不向外越界。四家/对墙 footprint（真实墙面深 .5）逐张相交测试 `wallHits=0`：24/30/40/42 张无重叠，52 张走叠放兜底仍不压墙、不出桌。方位字由 r2.5/1.0 缩至 r2.2/.56；庄标由 r3.35/.7 缩至 r2.2/.42 并切向偏 .62，二者位于骰盘铜围与弃牌内沿之间，不再被第 0 行弃牌压住。
+- **弃牌堆叠**：`constants.ts` 导出 `DISCARD_LAYOUT`：4 行 `[6,9,12,15]` 张对角扇区，行心 `3.055/4.27/5.485/6.70`，列距 `.81`、行距 `1.215`，容量 42 张/家；内沿 2.505、外沿 **7.25**，牌墙内沿 **7.35**（余 .10）；超过 42 张在末行中央格 9 个循环微偏移叠放，不向外越界。四家/对墙 footprint（真实墙面深 .5）逐张相交测试 `wallHits=0`：24/30/40/42 张无重叠，52 张走叠放兜底仍不压墙、不出桌。方位字由 r2.5/1.0 缩至 r2.2025/.6；庄标由 r3.35/.7 缩至 r2.2/.42 并切向偏 .62，二者位于骰盘铜围与弃牌内沿之间，不再被第 0 行弃牌压住。
 - **HUD/结算联动**：战况记录贴底（详见 README 界面结构）；碰/杠/胡牌/点炮表现层在 `feedback-ui.ts`+`theme/feedback.css`，场景侧不变更规则/协议，回放/重连不依赖装饰层。
 - **验证**：见 [第二轮独立验证报告](fix-2026-12-20-round2/verification-report.md)，A–H 8/8 成立；`npm test` 432/432、build 104 modules、HUD 浏览器 96/96、`test:mobile` 两视口；`test:platform-gates:browser` 未跑（其旧视觉/性能基线对应第一轮画面）。
 
@@ -236,4 +239,4 @@ three 的 `finalColor = map.rgb × material.color`。贴图已烘入木色/灰�
 - 运行资产：`public/assets/tiles-atlas.webp`，2304×1536，9×4 格（每格 256×384；34 有效牌面格 + 末 2 空白格），**329,742 B**（约 322 KiB / 330 KB），SHA-256 `247798b4f0ae7ff29d1450dfcf44c08c3280e0f74c16e386a110a212fc5b18b0`。
 - 来源口径：34 张派生母版（`scripts/assets/tiles-source/*.png`，共 1,668,754 B）由已交付 WebP 图集按格解码派生，**不是原始矢量素材/原稿**；重烘为 Pillow 13.0.0、WebP quality 95、method 6（二次有损编码，资产较旧版 274,102 B 增至 329,742 B，不能恢复原稿）。
 - 复现：`npm run bake:atlas`（`python scripts/bake-tile-atlas.py`）重新生成图集与 `scripts/bake-manifest.json`；`npm run check:atlas`（`--check`）在临时目录重烘并与 manifest/交付物逐字节+像素校验（不改文件；verifier 运行 exit 0）。
-- 运行时：`tile-factory.ts`/`tex/tile.ts` 按实际出现牌面懒创建 256×384 CanvasTexture（mipmap + 各向异性 16，受驱动上限约束），整图仅作来源/兼容用途；`getAtlasTexture()` 等旧整图调用保留兼容。
+- 运行时：`tile-factory.ts`/`tex/tile.ts` 按实际出现牌面懒创建 256×384 CanvasTexture（mipmap + 各向异性 16，受驱动上限约束）；整图 WebP 仅作烘焙来源资产，旧的整图运行时 API（`getAtlasTexture`）已移除，`getFaceUV` 为内部/测试专用纯数据辅助，不在生产渲染路径上。

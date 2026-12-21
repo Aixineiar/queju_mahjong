@@ -45,6 +45,7 @@ import {
   startWallPrebuild,
   cancelWallPrebuild,
   recycleWallMeshes,
+  isSharedWallGeometry,
 } from './wall-ops.ts';
 
 // re-export 拆分后的函数, 保持外部调用方兼容
@@ -199,7 +200,7 @@ function syncDiscardLayouts(animate = false, seats?: number[], exclude?: any): b
 
 // ============ 副露归位 (2026-12-21 第五轮：恢复旧桌角外沿) ============
 // 所有副露的落点统一由 meldTargets(seat, groups) 决定 → 旧 meldAlong/flatSlot 桌角外沿
-// (径向 10.3，从各自桌角 10.1 起排、组内 .84；inc. 3 张碰 / 4 张明杠暗杠补杠续杠)。
+// (径向 9.95，从各自桌角 10.1 起排、组内 .84；inc. 3 张碰 / 4 张明杠暗杠补杠续杠)。
 // 状态推到位后调用 (幂等): 新增副露/加杠 (3→4 列) → 整家按实际列数重排(动画飞 460ms);
 // 重连恢复 → snap (无动画)。弃牌张数不再影响副露落点 (第三轮副露架已退休)。返回是否发生过位移。
 function syncMeldLayouts(animate = false, seats?: number[]): boolean {
@@ -783,7 +784,11 @@ function doResetBoard() {
     // 牌墙残缺 (重连时消耗过) 或不存在 (再来一局 animate 阶段清理了): 重建
     if (sceneRefs.wallGroup) {
       sceneRefs.seatPivot!.remove(sceneRefs.wallGroup);
-      if (sceneRefs.wallMesh && sceneRefs.wallMesh.geometry) sceneRefs.wallMesh.geometry.dispose();
+      // 共享合并几何 (_mergedGeo) 属于 wall-ops 长期复用, 不得在此 dispose;
+      // 仅释放独占的预构建/同步重建几何。
+      if (sceneRefs.wallMesh && sceneRefs.wallMesh.geometry && !isSharedWallGeometry(sceneRefs.wallMesh.geometry)) {
+        sceneRefs.wallMesh.geometry.dispose();
+      }
       sceneRefs.wallMesh = null;
     }
     sceneRefs.wallRecords.length = 0;

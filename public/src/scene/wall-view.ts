@@ -117,6 +117,10 @@ export function setWallStart(dealerSeat: number, diceSum: number, diceMin: numbe
   if (skipTiles > 0) {
     const head = sceneRefs.wallRecords.splice(0, skipTiles);
     sceneRefs.wallRecords.push(...head);
+    // wallBackRecords 同步轮换: 把这组头记录按相同顺序移到队尾,
+    // 保持两数组互为同一批 WallRecord 对象的排列 (杠后摸牌不错位)。
+    const headSet = new Set(head);
+    sceneRefs.wallBackRecords = [...sceneRefs.wallBackRecords.filter((r) => !headSet.has(r)), ...head];
   }
 
   sceneRefs.wallCursor = 0;

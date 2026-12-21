@@ -21,6 +21,7 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mainSrc = fs.readFileSync(path.join(ROOT, 'public', 'src', 'main.ts'), 'utf8');
+const initSrc = fs.readFileSync(path.join(ROOT, 'public', 'src', 'scene', 'init.ts'), 'utf8');
 
 test('PERF-08 decideRender: forced > active > idle 节流 > skip (边界含 == interval)', () => {
   const base = { forced: false, active: false, sinceLastRenderMs: 0, intervalMs: 50 };
@@ -55,31 +56,74 @@ test('PERF-08 requestRender: 幂等置位/一次消费/计数单调 (多次请�
 test('PERF-08 main.ts: 空闲 20fps 门控 + 活跃源齐全 + 不在门控外无条件渲染', () => {
   assert.match(mainSrc, /const IDLE_RENDER_INTERVAL_MS = 50;/);
   assert.match(mainSrc, /const INPUT_ACTIVE_MS = 450;/);
-  assert.ok(mainSrc.includes('decideRender({ forced, active, sinceLastRenderMs: now - _lastRenderAt, intervalMs: IDLE_RENDER_INTERVAL_MS })'));
+  assert.ok(
+    mainSrc.includes(
+      'decideRender({ forced, active, sinceLastRenderMs: now - _lastRenderAt, intervalMs: IDLE_RENDER_INTERVAL_MS })'
+    )
+  );
   // 不再是无条件 section('render'); sceneRefs.renderer!.render(...) 的旧 tick
-  assert.ok(!mainSrc.includes("section('render');\n  sceneRefs.renderer!.render(sceneRefs.scene as any, sceneRefs.camera as any);"), '旧无条件渲染已移除');
-  const gated = mainSrc.slice(mainSrc.indexOf('const active ='), mainSrc.indexOf('frameEnd();', mainSrc.indexOf('const active =')));
-  for (const token of ['animsAtStart > 0', 'interactionState.animations.length > 0', 'tasksAtStart > 0', 'scheduledTaskCount() > 0', 'sceneRefs._diceActive', 'gameState.boardAnimEndTime > 0', 'bodiesMoved', 'shadowDirty', 'controlsUpdating', 'inputActive']) {
+  assert.ok(
+    !mainSrc.includes(
+      "section('render');\n  sceneRefs.renderer!.render(sceneRefs.scene as any, sceneRefs.camera as any);"
+    ),
+    '旧无条件渲染已移除'
+  );
+  const gated = mainSrc.slice(
+    mainSrc.indexOf('const active ='),
+    mainSrc.indexOf('frameEnd();', mainSrc.indexOf('const active ='))
+  );
+  for (const token of [
+    'animsAtStart > 0',
+    'interactionState.animations.length > 0',
+    'tasksAtStart > 0',
+    'scheduledTaskCount() > 0',
+    'sceneRefs._diceActive',
+    'gameState.boardAnimEndTime > 0',
+    'bodiesMoved',
+    'shadowDirty',
+    'controlsUpdating',
+    'inputActive',
+  ]) {
     assert.ok(gated.includes(token), `活跃条件应包含 ${token}`);
   }
   assert.ok(gated.includes("if (reason !== 'skip')"), 'renderer.render 必须在门控内');
   // 输入活跃窗覆盖指针/滚轮/键盘/触控
-  for (const ev of ["'pointerdown'", "'pointermove'", "'pointerup'", "'pointercancel'", "'wheel'", "'keydown'", "'keyup'", "'touchstart'", "'touchmove'", "'touchend'"]) {
+  for (const ev of [
+    "'pointerdown'",
+    "'pointermove'",
+    "'pointerup'",
+    "'pointercancel'",
+    "'wheel'",
+    "'keydown'",
+    "'keyup'",
+    "'touchstart'",
+    "'touchmove'",
+    "'touchend'",
+  ]) {
     const line = mainSrc.split('\n').find((l) => l.includes('for (const ev of [') && l.includes(ev));
     assert.ok(line, `输入监听数组应包含 ${ev}`);
   }
   // resize / visibility 恢复 必须强制渲染
-  assert.ok(mainSrc.includes('resizeRenderPipeline(innerWidth, innerHeight);'), 'resize 仍同步 composer');
-  const resizeIdx = mainSrc.indexOf("window.addEventListener('resize'");
+  // resize 监听已合并到 init.ts 单注册 (handleViewportResize): 机位 + 宽高比 + 渲染器/管线 + 重绘
+  const resizeIdx = initSrc.indexOf("window.addEventListener('resize'");
   assert.ok(resizeIdx > 0, 'resize 监听存在');
-  const resizeBlock = mainSrc.slice(resizeIdx, resizeIdx + 800);
-  assert.ok(resizeBlock.includes('requestRender();'), 'resize 后 requestRender');
+  const handlerIdx = initSrc.indexOf('function handleViewportResize()');
+  assert.ok(handlerIdx > 0, 'resize 处理函数存在');
+  const handlerBlock = initSrc.slice(handlerIdx, handlerIdx + 800);
+  assert.ok(handlerBlock.includes('resizeRenderPipeline(innerWidth, innerHeight);'), 'resize 仍同步 composer');
+  assert.ok(handlerBlock.includes('requestRender();'), 'resize 后 requestRender');
+  assert.ok(initSrc.includes('disposeViewportResize'), 'resize 监听提供清理函数');
   const visIdx = mainSrc.indexOf("document.addEventListener('visibilitychange'");
   assert.ok(visIdx > 0, 'visibilitychange 监听存在');
   const visBlock = mainSrc.slice(visIdx, visIdx + 2400);
   assert.ok(visBlock.includes('requestRender();'), 'visibility 恢复后 requestRender');
   // 异步可见变化钩子: board/ scene/wall-ops 至少含 requestRender 调用或 import
-  for (const rel of ['public/src/board.ts', 'public/src/wall-ops.ts', 'public/src/scene/marks.ts', 'public/src/scene/shared.ts']) {
+  for (const rel of [
+    'public/src/board.ts',
+    'public/src/wall-ops.ts',
+    'public/src/scene/marks.ts',
+    'public/src/scene/shared.ts',
+  ]) {
     const s = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.ok(s.includes('render-clock.ts') && s.includes('requestRender('), `${rel} 应接入 requestRender`);
   }
@@ -93,12 +137,21 @@ test('PERF-08 main.ts: 保留 platform PERF-06 启动调度/warmupDone/调试暴
   assert.ok(mainSrc.includes('await warmupScene();'));
   assert.ok(mainSrc.includes('(sceneRefs as any)._warmupDone = true;'));
   assert.ok(mainSrc.includes('void boot3d().catch((err) => {'), '异常捕获入口保留');
-  assert.ok(mainSrc.includes('console.error(\'[boot] 3D 初始化失败:\', err);'));
+  assert.ok(mainSrc.includes("console.error('[boot] 3D 初始化失败:', err);"));
   // rAF → setTimeout 的让步顺序仍在 main() 末尾
   const tail = mainSrc.slice(mainSrc.indexOf('requestAnimationFrame(() => {'));
-  assert.ok(tail.includes('setTimeout(() => {') && tail.includes('void boot3d().catch'), 'rAF→setTimeout→boot3d 顺序保留');
+  assert.ok(
+    tail.includes('setTimeout(() => {') && tail.includes('void boot3d().catch'),
+    'rAF→setTimeout→boot3d 顺序保留'
+  );
   // 4 个 ?dbg=1 调试暴露 + renderPipelineInfo + 新 __renderStats
-  for (const token of ['__pipelineInfo = renderPipelineInfo', '__resetBoard = board.resetBoard', '__forceResetAnim = board.forceCompleteResetAnim', '__updateOverhead = updateOverheadFade', '__renderStats = renderLoopStats']) {
+  for (const token of [
+    '__pipelineInfo = renderPipelineInfo',
+    '__resetBoard = board.resetBoard',
+    '__forceResetAnim = board.forceCompleteResetAnim',
+    '__updateOverhead = updateOverheadFade',
+    '__renderStats = renderLoopStats',
+  ]) {
     assert.ok(mainSrc.includes(token), `调试暴露保留: ${token}`);
   }
   assert.ok(mainSrc.includes('if (DBG) {'), '调试暴露仍仅在 DBG 下');

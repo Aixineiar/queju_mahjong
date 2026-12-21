@@ -8,13 +8,13 @@
 //   · rim     轮廓光: 南侧逆光, 勾出牌墙/家具边缘, 让主体从背景里浮起来
 //   · fill    暖补光: 相机侧 (北) 低强度暖点光, 只把暗部从死黑里捞出来
 //   · pendant 吊灯点光 + 四角宫灯点光 (移动端省掉四角)
-//   · amb     环境光 0.58 → 0.18: 开了阴影还留高环境光, 画面一定发灰;
+//   · amb     环境光 0.62: 开了阴影还留高环境光, 画面一定发灰;
 //             剩下的底光交给 scene.environment (IBL) 与半球光
 //
 // 硬约束 (勿改): main.ts 每帧写 `lights.fill.position.x` 与 `lights.rim.position.z`
 // 做氛围灯缓移, 所以 buildLights() 必须继续返回 `{ key, fill, rim, spot, amb }`
-// (类型见 state/scene-refs.ts::LightsRefs), 且 fill/rim 的基准位置要落在
-// 缓移区间 [-8.2, -5.8] / [5.8, 8.2] 中心, 否则会被主循环"拽"得跳变。
+// (类型见 state/scene-refs.ts::LightsRefs)。swayFill/swayRim 已归零 (见 layout.ts
+// LIGHTS), fill/rim 固定在基准坐标, 不再走缓移区间。
 //
 // 阴影开关的 renderer 侧 (shadowMap.enabled / type) 由 init.ts 接线, 见交付说明;
 // 本文件只负责给光源配置 castShadow / mapSize / bias。移动端全部不投影。
@@ -62,7 +62,7 @@ export function buildLights() {
     winWarm.shadow.bias = -0.0006;
     winWarm.shadow.normalBias = 0.12;
     const wc = winWarm.shadow.camera;
-    // 正交阴影相机必须覆盖整间房 (±55), 否则阴影只出现在桌心一小块,
+    // 正交阴影相机必须覆盖整间房 (±70), 否则阴影只出现在桌心一小块,
     // 其余区域被裁掉 —— 这是"开了阴影却没影子"的最常见原因
     const so = LIGHTS.shadowOrtho;
     wc.left = -so;

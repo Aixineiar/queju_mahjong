@@ -9,6 +9,7 @@ import { CFG } from '../constants.ts';
 import { sceneRefs } from '../state/scene-refs.ts';
 import { interactionState } from '../state/interaction-state.ts';
 import { _Y_AXIS } from '../geo.ts';
+import { cancelAnimsFor } from './core.ts';
 
 // 点数 → 朝上的面法线 (世界系)
 const FACE_NORMAL: Record<number, THREE.Vector3> = {
@@ -35,6 +36,8 @@ export function showDiceResult(values: number[], onComplete?: () => void): void 
   const total = sceneRefs.diceBodies.length;
   sceneRefs._diceActive = true;
   sceneRefs.diceBodies.forEach((b: CANNON.Body, i: number) => {
+    // 重入: 先取消该 body 上仍在跑的旧骰子动画, 避免新旧两套动画同时写位姿/重复收尾
+    cancelAnimsFor(b);
     b.type = CANNON.Body.KINEMATIC;
     b.wakeUp();
     const baseX = -0.55 + i * 1.1;

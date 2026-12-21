@@ -25,8 +25,10 @@ import {
   buildEnvironmentGeometry,
 } from './environment.ts';
 import { setupRenderPipeline, renderPipelineCompileTarget } from './env/fx.ts';
+import { resizeRenderPipeline } from './env/fx.ts';
 import { CAMERA } from './env/layout.ts';
 import { beginLinearCompile, takePendingCompiles } from './warmup-compile.ts';
+import { requestRender } from './render-clock.ts';
 
 /** 当前相机视角档位: 竖屏手机 / 短屏横屏 / 桌面 */
 type ViewportCamMode = 'mobile' | 'short' | 'desktop';
@@ -69,6 +71,27 @@ export function refreshViewportCamera() {
   sceneRefs.controls.target.set(0, targetY, 0);
   setCam(dist, polar, camAzimuthForSeat(MY_SEAT));
   sceneRefs.controls.update();
+}
+
+/**
+ * 合并后的 resize 处理 (全局单注册): 先切换机位档位, 再同步相机宽高比 / 渲染器尺寸 /
+ * 后期管线分辨率, 最后强制重绘。disposeViewportResize 负责移除该监听。
+ */
+function handleViewportResize(): void {
+  refreshViewportCamera();
+  const cam = sceneRefs.camera;
+  const renderer = sceneRefs.renderer;
+  if (!cam || !renderer) return;
+  cam.aspect = innerWidth / innerHeight;
+  cam.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  resizeRenderPipeline(innerWidth, innerHeight);
+  requestRender();
+}
+
+/** 移除 initScene 注册的 resize 监听 (场景销毁/重装配时释放)。 */
+export function disposeViewportResize(): void {
+  window.removeEventListener('resize', handleViewportResize);
 }
 
 export function initScene(opts: { precompile?: boolean } = {}) {
@@ -226,8 +249,8 @@ export function initScene(opts: { precompile?: boolean } = {}) {
     prewarmSceneSync();
   }
 
-  // 手机旋转/跨断点: 重新套用对应机位 (竖屏大 FOV 后撤 / 短屏压视线)
-  window.addEventListener('resize', refreshViewportCamera);
+  // 手机旋转/跨断点: 单注册合并监听 (机位档位 + 宽高比 + 渲染器/管线尺寸 + 重绘)
+  window.addEventListener('resize', handleViewportResize);
 
   dlog(`[perf] initScene total: ${(performance.now() - t0).toFixed(1)}ms`);
 }

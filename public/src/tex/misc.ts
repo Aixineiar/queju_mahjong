@@ -27,7 +27,8 @@ export function texMisc(): any {
       return tex;
     },
 
-    // 假接触阴影 (径向黑渐变): 项目不开 shadowMap, 用它把桌/椅/道具"压"在地上
+    // 假接触阴影 (径向黑渐变): 桌面端实时阴影之外, 用它把桌/椅/道具"压"在地上;
+    // 移动端关闭 shadowMap, 该渐变是主要接触落点提示。
     makeShadowBlob() {
       const S = 256,
         c = document.createElement('canvas');

@@ -152,8 +152,8 @@ const EMISSIVE = {
 
 const LAYER_Y = [GROUND_Y + HALF_D, GROUND_Y + CFG.tile.d + HALF_D];
 const STAND_TILE_Y = GROUND_Y + HALF_H;
-const HAND_DIST = 9.2; // 手牌中心距桌心 (原 9.6, 前移 0.4 避免与牌墙穿模)
-const MELD_DIST = 10.2; // 副露中心距桌心 (贴近桌边, 与手牌拉开距离)
+const HAND_DIST = 9.1; // 手牌中心距桌心 (原 9.2; 再前移 .1 为平放副露外沿 ≤10.5 让出净空, 与牌墙 7.6 仍无穿模)
+const MELD_DIST = 10.2; // 副露轨道基准距桌心 (实际径向落点由 tile-anims flatSlot 按绒布外沿计算)
 const HAND_HALF_RANGE = 6.0;
 const FELT_OUTER_LIMIT = CFG.table.outerSize / 2 - CFG.table.rimWidth - 0.5;
 const FELT_INNER_LIMIT = CFG.table.holeSize / 2 + 0.5;
@@ -233,10 +233,42 @@ const DISCARD_LAYOUT = {
 } as const;
 // 每家的包围盒 (只用于边界断言: 实际占位是切角扇区, 相邻家以对角线分界)。
 const SEAT_DISCARD_ZONE: SeatDiscardZone[] = [
-  { axis: 'z', near: DISCARD_INNER_EDGE, far: DISCARD_OUTER_EDGE, minX: -DISCARD_MAX_ALONG, maxX: DISCARD_MAX_ALONG, minZ: DISCARD_INNER_EDGE, maxZ: DISCARD_OUTER_EDGE },
-  { axis: 'x', near: -DISCARD_INNER_EDGE, far: -DISCARD_OUTER_EDGE, minX: -DISCARD_OUTER_EDGE, maxX: -DISCARD_INNER_EDGE, minZ: -DISCARD_MAX_ALONG, maxZ: DISCARD_MAX_ALONG },
-  { axis: 'z', near: -DISCARD_INNER_EDGE, far: -DISCARD_OUTER_EDGE, minX: -DISCARD_MAX_ALONG, maxX: DISCARD_MAX_ALONG, minZ: -DISCARD_OUTER_EDGE, maxZ: -DISCARD_INNER_EDGE },
-  { axis: 'x', near: DISCARD_INNER_EDGE, far: DISCARD_OUTER_EDGE, minX: DISCARD_INNER_EDGE, maxX: DISCARD_OUTER_EDGE, minZ: -DISCARD_MAX_ALONG, maxZ: DISCARD_MAX_ALONG },
+  {
+    axis: 'z',
+    near: DISCARD_INNER_EDGE,
+    far: DISCARD_OUTER_EDGE,
+    minX: -DISCARD_MAX_ALONG,
+    maxX: DISCARD_MAX_ALONG,
+    minZ: DISCARD_INNER_EDGE,
+    maxZ: DISCARD_OUTER_EDGE,
+  },
+  {
+    axis: 'x',
+    near: -DISCARD_INNER_EDGE,
+    far: -DISCARD_OUTER_EDGE,
+    minX: -DISCARD_OUTER_EDGE,
+    maxX: -DISCARD_INNER_EDGE,
+    minZ: -DISCARD_MAX_ALONG,
+    maxZ: DISCARD_MAX_ALONG,
+  },
+  {
+    axis: 'z',
+    near: -DISCARD_INNER_EDGE,
+    far: -DISCARD_OUTER_EDGE,
+    minX: -DISCARD_MAX_ALONG,
+    maxX: DISCARD_MAX_ALONG,
+    minZ: -DISCARD_OUTER_EDGE,
+    maxZ: -DISCARD_INNER_EDGE,
+  },
+  {
+    axis: 'x',
+    near: DISCARD_INNER_EDGE,
+    far: DISCARD_OUTER_EDGE,
+    minX: DISCARD_INNER_EDGE,
+    maxX: DISCARD_OUTER_EDGE,
+    minZ: -DISCARD_MAX_ALONG,
+    maxZ: DISCARD_MAX_ALONG,
+  },
 ];
 // 相机初始方位角 (deg, setCam 约定): 0°=+x(东) 90°=+z(南) 180°=-x(西) 270°=-z(北)。
 // 座位即罗盘方位 (0南 1西 2北 3东): 进游戏时相机摆在自家方位的正后方, 正对牌桌 —
@@ -256,7 +288,7 @@ function seatAlongSign(seat: number) {
 // ---- 副露落位 (2026-12-21 第五轮：恢复第三轮之前的桌角外沿) ----------------
 // 用户反馈「碰杠的牌别放锅底，放回原来的桌角」：第三轮 meldShelfCells / MELD_SHELF
 // （牌河下一空行带、居中、组间缝 .30）全部退休，不再保留第二套副露坐标。
-// 唯一落点回到 tile-anims.ts 的 meldAlong + flatSlot：径向 10.3（贴桌外沿），
+// 唯一落点回到 tile-anims.ts 的 meldAlong + flatSlot：径向 9.95（外沿 10.5 贴绒布设计界），
 // 从各自桌角 corner=10.1 起沿切向排，组内 .84 连续（碰 3 张 / 杠 4 张）。
 // 牌河/金线/扇区仍是第三轮实现，未改。
 function handTrack(seat: number) {
