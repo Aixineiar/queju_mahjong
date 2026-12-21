@@ -2,7 +2,7 @@
 // 雀局 · 联机麻将 — 服务器装配层 — TypeScript
 // ============================================================
 // server.ts 只做装配与进程生命周期, 业务分散在 server/ 各模块:
-//   server/rooms.ts        房间码注册表 (多房间; '' = 默认房间)
+//   server/room-registry.ts        房间码注册表 (多房间; '' = 默认房间)
 //   server/room.ts         房间状态机 (座位/广播/占座分支/重连/顶替)
 //   server/protocol.ts     C→S 协议分发 (JOIN/DISCARD/CLAIM/…)
 //   server/connections.ts  WebSocket 连接生命周期 (心跳/准入/断线兜底)
@@ -33,7 +33,7 @@ import {
   type GameRules,
   type GameTiming,
 } from './lib/game-core.ts';
-import { buildTestDeck } from './server/test-deck.ts';
+import { buildTestDeck } from './test/harness/test-deck.ts';
 import { createServeStatic } from './server/static.ts';
 import { logger } from './server/logger.ts';
 import { sanitizeText, originAllowed, detectLanIPs, computeAllowedOrigins } from './server/security.ts';
@@ -43,7 +43,14 @@ import { createProtocol } from './server/protocol.ts';
 import { setupConnections } from './server/connections.ts';
 import { createAutoTimers, type AutoTimers } from './server/timers.ts';
 import { createHttpApiHandler } from './server/http-api.ts';
-import { DEFAULT_ROOM_CODE, registerRoom, getRoom, allRooms, removeRoom, normalizeRoomCode } from './server/rooms.ts';
+import {
+  DEFAULT_ROOM_CODE,
+  registerRoom,
+  getRoom,
+  allRooms,
+  removeRoom,
+  normalizeRoomCode,
+} from './server/room-registry.ts';
 import { writeGameRecord } from './server/records.ts';
 
 const __filename = fileURLToPath(import.meta.url);

@@ -31,7 +31,7 @@ export interface RoomSeatInfo {
 }
 
 export interface Room {
-  /** 房间码 ('' = 默认房间; 多房间模式下非空, 见 server/rooms.ts) */
+  /** 房间码 ('' = 默认房间; 多房间模式下非空, 见 server/room-registry.ts) */
   code: string;
   /** 一局状态机 (晚绑定: createRoom() 之后由装配方赋值) */
   core: GameCore;
