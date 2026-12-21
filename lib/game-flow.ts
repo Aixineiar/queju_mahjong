@@ -96,6 +96,7 @@ export function calcNextDealer(args: CalcNextDealerArgs): number {
  * @param currentTurn 当前回合 seat
  * @param mySeat 玩家自己 seat
  * @param claimActive 是否处于认领窗口
+ * @param turnReady 本回合是否已就绪 (已摸牌/发牌完成/碰后/杠后); advanceTurn 的延时摸牌窗口传 false
  * @returns { ok, reason?, code? } — code 是机器可读错误码:
  *          客户端按 code 做失步恢复/弹窗分级, 中文 reason 仅作展示,
  *          两端不再靠正则匹配文案维持契约。
@@ -105,13 +106,19 @@ export function validateDiscard(
   tileId: number,
   currentTurn: number,
   mySeat: number,
-  claimActive: boolean
+  claimActive: boolean,
+  turnReady = true
 ): { ok: boolean; reason?: string; code?: string } {
   if (claimActive) {
     return { ok: false, reason: '等待碰杠胡处理', code: 'claim_active' };
   }
   if (currentTurn !== mySeat) {
     return { ok: false, reason: '不是你的回合', code: 'not_your_turn' };
+  }
+  // 回合已切到该家但尚未摸牌 (advanceTurn 的 turnDelay 窗口): 不得提前出牌。
+  // 复用 not_your_turn 错误码: 客户端现有 CODE_DESYNC 会交给权威 SYNC 恢复。
+  if (!turnReady) {
+    return { ok: false, reason: '尚未摸牌，还不能出牌', code: 'not_your_turn' };
   }
   // SimpleTile 不含 id, 但调用方传入的 Tile 有; 运行时按 id 匹配
   if (!hand.some((t: any) => t.id === tileId)) {

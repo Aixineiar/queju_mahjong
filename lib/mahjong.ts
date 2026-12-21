@@ -563,11 +563,18 @@ export function calcScore(args: CalcScoreArgs): ScoreResult {
 
   // 17/24. 三暗刻 (2 番) / 双暗刻 (1 番): 拆分中暗刻的最大组数
   // 暗杠 (ckong) 同样是暗刻 (国标口径), 与暗手刻子合并计数
+  // 点炮/抢杠胡时 winTile 是补入 concealed 的"明牌": 由它补成的刻子属于明刻,
+  // 不得计入暗刻 (RULE-02)。只统计其 key 在原暗手 rawConcealed 中已有 >=3 张的刻子。
   if (!isSevenPairs && splits.length > 0) {
+    const isDiscardWin = !!winTile && !selfDraw;
+    const rawCounts = countMap(rawConcealed);
     let maxTriplets = 0;
     for (const s of splits) {
       let n = 0;
-      for (const st of s.sets) if (st.kind === 'triplet') n++;
+      for (const st of s.sets) {
+        if (st.kind !== 'triplet') continue;
+        if (!isDiscardWin || (rawCounts[st.key] ?? 0) >= 3) n++;
+      }
       if (n > maxTriplets) maxTriplets = n;
     }
     maxTriplets += melds.filter((m) => m.kind === 'ckong').length;
@@ -597,10 +604,11 @@ export function calcScore(args: CalcScoreArgs): ScoreResult {
     }
   }
 
-  // 19. 全求人 (2 番): 全部副露 + 点炮单钓
-  if (meldCount === 4 && winTile && !selfDraw) {
+  // 19. 全求人 (2 番): 四组明副露 (碰/明杠, 不含暗杠) + 点炮单钓
+  // 暗杠不破门清, 若把暗杠算进全求人会与门前清同时成立 (RULE-05)。
+  if (meldCount === 4 && winTile && !selfDraw && melds.every((m) => m.kind !== 'ckong')) {
     fan += 2;
-    breakdown.push({ name: '全求人', fan: 2, reason: '4 副露 + 点炮单钓' });
+    breakdown.push({ name: '全求人', fan: 2, reason: '4 明副露 + 点炮单钓' });
   }
 
   // 20. 不求人 (1 番): 门前清 + 自摸 (门清状态且自摸, 暗杠不破门清)

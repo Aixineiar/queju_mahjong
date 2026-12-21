@@ -125,6 +125,11 @@ export interface GameHost {
   readonly testMode: boolean;
   /** 可配置规则开关 (未提供时按 GameCore 内默认值处理) */
   readonly rules?: GameRules;
+  /**
+   * 可选算番函数注入 (测试/防御演练用)。生产不设置时走 lib/mahjong.calcScore。
+   * 抛异常或返回非法结果时 doWin 仍按基准 1 番完成支付与广播 (RULE-08)。
+   */
+  calcScore?(args: Parameters<typeof calcScore>[0]): ReturnType<typeof calcScore>;
 
   // --- 座位查询与计分 ---
   isOccupied(seat: number): boolean;
@@ -231,6 +236,21 @@ export function playerOrderOf(dealerSeat: number): number[] {
   return order;
 }
 
+/**
+ * NEW-002: SELF_OPTIONS 的期限字段构造 (server.ts 与单机 engine.ts 共用)。
+ * 只有确实存在期限 (deadline > 0) 时才附带 remainingMs; 无期限 (turnTimeout 未配置,
+ * deadline=0) 时省略该字段并保留 deadline:0, 让客户端回退到「无倒计时」而不是
+ * 把 remainingMs:0 当作已到期而立即禁用按钮。
+ */
+export function selfOptionsTimeFields(
+  deadline: number | undefined,
+  now: number = Date.now()
+): { deadline: number; remainingMs?: number } {
+  const dl = deadline ?? 0;
+  if (dl > 0) return { deadline: dl, remainingMs: Math.max(0, dl - now) };
+  return { deadline: dl };
+}
+
 /** 全家手牌的协议快照 (WIN_BC 广播用) */
 export function snapshotHandsOut(hands: Tile[][]) {
   return hands.map((h) => h.map((t) => ({ id: t.id, type: t.type, value: t.value })));
@@ -295,6 +315,17 @@ export class GameCore {
   dealing = false;
   /** 碰之后当前家只打不摸 */
   mustDiscardOnly = false;
+  /**
+   * 当前回合是否已真正进入可行动状态 (发牌完成 / 摸牌成功 / 碰后待出牌 / 杠后补牌)。
+   * advanceTurn 会在延时摸牌窗口里先把 currentTurn 指向下一家, 但此时 turnReady=false:
+   * 该家不得 DISCARD, 也不得自摸/暗杠/续杠; 直到 drawForSeat 成功才置 true。
+   * 默认 true: 兼容直接注入 phase/currentTurn 驱动内核的单测与旧调用方。
+   */
+  turnReady = true;
+  /** 回合代次: 每次回合状态推进 +1; 延时摸牌回调捕获它, 过期回调不得摸牌/发选项 */
+  turnEpoch = 0;
+  /** 当前行动者可出牌的服务器权威截止时刻 (epoch ms); 未就绪/无超时配置时为 null */
+  turnDeadline: number | null = null;
   claim: ClaimState | null = null;
   /** 待续杠 (抢杠胡检查用): addKong 时若有人可胡这张牌, 先开认领窗口 */
   pendingKong: PendingKong | null = null;
@@ -324,6 +355,25 @@ export class GameCore {
   /** 规则开关 (host 未提供时用默认语义) */
   private get rules(): GameRules {
     return this.host.rules ?? { selfDrawPay: 'all', dealerContinue: true, drawPenaltyRounding: 'remainder-dealer' };
+  }
+
+  /** 当前出牌期限的权威剩余毫秒 (按发送时刻计); 无期限时返回 null */
+  turnRemainingMs(now: number = Date.now()): number | null {
+    if (this.turnDeadline == null) return null;
+    return Math.max(0, this.turnDeadline - now);
+  }
+
+  /** 当前行动者进入可行动状态, 并重置本回合的出牌超时期限 (与 scheduleActionTimer 同源) */
+  private markTurnReady(): void {
+    this.turnReady = true;
+    this.turnDeadline = this.host.timing.turnTimeout ? Date.now() + this.host.timing.turnTimeout : null;
+  }
+
+  /** 离开可行动状态 (延时摸牌窗口/认领窗口/结算/重置); 同时使在途的 advanceTurn 回调失效 */
+  private invalidateTurn(): void {
+    this.turnEpoch += 1;
+    this.turnReady = false;
+    this.turnDeadline = null;
   }
 
   constructor(host: GameHost) {
@@ -387,6 +437,12 @@ export class GameCore {
     const lastDisc = this.lastDiscard;
     const dealerDice = this.dealer >= 0 ? this.diceResults[this.dealer] : undefined;
     const isMyTurn = this.currentTurn === seat && this.phase === this.PHASE.PLAY && !this.gameOver;
+    const now = Date.now();
+    const actionable = isMyTurn && this.turnReady && !this.claim;
+    const turnRemaining = actionable ? this.turnRemainingMs(now) : null;
+    // NEW-001: 碰后 mustDiscardOnly=true 时只能用 DISCARD, 下一句 classifyClaimMsg
+    // 会 ignore 自摸/暗杠/续杠; 重连包不得再计算并下发这些假选项 (UI 还原时不显示假按钮)。
+    const canShowSelfOptions = actionable && !this.mustDiscardOnly;
     return {
       phase: this.phase,
       dealer: this.dealer,
@@ -428,14 +484,19 @@ export class GameCore {
               fromSeat: this.claim.fromSeat,
               options: this.claim.offers[seat],
               deadline: this.claim.deadline, // 使用 claim 对象存储的原始 deadline, 避免重连时重置
+              remainingMs: Math.max(0, this.claim.deadline - now),
             }
           : null,
-      // 自摸选项 (如果当前轮到自己且未在认领窗口, 重新计算)
-      selfOptions: isMyTurn && !this.claim ? this.computeSelfOptions(seat) : null,
+      // 自摸选项 (当前轮到自己、未在认领窗口、本回合已就绪且非碰后只能出牌时才重新计算)
+      selfOptions: canShowSelfOptions ? this.computeSelfOptions(seat) : null,
       // 是否当前轮到自己
       isMyTurn,
       // 碰后必须先出牌 (服务器已在 CLAIM 校验, 此字段用于客户端提示)
       mustDiscardOnly: isMyTurn && this.mustDiscardOnly,
+      // 当前出牌 action timer 的权威剩余毫秒 (仅轮到该座且可行动时为数值, 否则 null)
+      turnRemainingMs: turnRemaining,
+      // 自摸选项倒计时与出牌超时同源 (无 selfOptions / 无期限时为 null)
+      selfOptionsRemainingMs: canShowSelfOptions ? turnRemaining : null,
     };
   }
 
@@ -474,6 +535,9 @@ export class GameCore {
     this.lastDiscard = null;
     this.claim = null;
     this.mustDiscardOnly = false;
+    this.turnReady = false;
+    this.turnDeadline = null;
+    this.turnEpoch += 1;
     this.gameOver = false;
     this.kongDrawSeat = -1;
     this.pendingKong = null;
@@ -488,6 +552,9 @@ export class GameCore {
 
   startDicePhase(): void {
     this.phase = this.PHASE.DICE;
+    this.turnReady = false;
+    this.turnDeadline = null;
+    this.turnEpoch += 1;
     this.handNumber += 1; // 每洗一次牌算一局 (连庄也是新一局)
     this.diceResults = {};
     this.diceCursor = 0;
@@ -622,11 +689,12 @@ export class GameCore {
         this.hands[seat].push(tile);
         this.handCounts[seat] = this.hands[seat].length;
       }
-      // DEAL 消息按接收者过滤, 对手只收 id 不收 type/value (防作弊)
+      // DEAL 消息按接收者过滤: 只有牌主收真实牌面与 id; 对手只收 { isBack: true }。
+      // 不得给非牌主发 tile.id —— buildDeck 的 id 按牌面顺序生成, 带 id 等于泄漏暗手。
       const handIdxOfSeat = handIdx[seat];
       this.host.sendTileToAll(seat, (isOwner) => ({
         type: this.MSG.DEAL,
-        tile: isOwner ? { id: tile.id, type: tile.type, value: tile.value } : { id: tile.id, isBack: true },
+        tile: isOwner ? { id: tile.id, type: tile.type, value: tile.value } : { isBack: true },
         toSeat: seat,
         handIdx: handIdxOfSeat,
         faceUp: isOwner,
@@ -643,12 +711,19 @@ export class GameCore {
     this.dealing = false; // 释放幂等锁, 在所有发牌路径终点都需调用
     this.currentTurn = order[0]; // 庄家先出
     this.phase = this.PHASE.PLAY;
+    // RULE-06: 庄家第 14 张 (跳牌最后一张) 就是"刚摸到的那张"。写入后
+    // server/timers.ts 与单机超时逻辑的摸切优先都能命中它。
+    const dealerHand = this.hands[this.currentTurn] ?? [];
+    this.lastDrawnTileId[this.currentTurn] = dealerHand.length ? (dealerHand[dealerHand.length - 1].id ?? null) : null;
+    this.turnEpoch += 1;
+    this.markTurnReady();
     this.broadcast({ type: this.MSG.DEAL_END });
     this.broadcast({
       type: this.MSG.PHASE,
       phase: this.PHASE.PLAY,
       turn: this.currentTurn,
       dealer: this.dealer,
+      remainingMs: this.turnRemainingMs(),
       ...this.roundMeta(),
     });
     this.broadcast({
@@ -657,6 +732,7 @@ export class GameCore {
       lastDiscardBy: -1,
       draw: false,
       wallRemaining: this.wallRemaining(),
+      remainingMs: this.turnRemainingMs(),
     });
     this.sendSelfOptions(this.currentTurn);
     this.host.scheduleActionTimer(this.currentTurn);
@@ -677,13 +753,13 @@ export class GameCore {
     this.hands[seat].push(tile);
     this.handCounts[seat] = this.hands[seat].length;
     this.lastDrawnTileId[seat] = tile.id ?? null;
-    // DRAW_BC 消息按接收者过滤, 对手只收 id 不收 type/value
+    // DRAW_BC 消息按接收者过滤: 只有牌主收真实牌面与 id; 对手只收 { isBack: true }
     const handIdx = this.handCounts[seat] - 1;
     this.host.sendTileToAll(seat, (isOwner) => ({
       type: this.MSG.DRAW_BC,
       bySeat: seat,
       handIdx,
-      tile: isOwner ? { id: tile.id, type: tile.type, value: tile.value } : { id: tile.id, isBack: true },
+      tile: isOwner ? { id: tile.id, type: tile.type, value: tile.value } : { isBack: true },
       fromBack: !!fromBack,
     }));
     return tile;
@@ -693,13 +769,19 @@ export class GameCore {
   sendSelfOptions(seat: number): void {
     if (this.gameOver) return;
     if (!this.host.isOccupied(seat)) return;
+    // 认领窗口/延时摸牌窗口期间不得下发自摸选项 (旧 advanceTurn 回调并发路径)
+    if (this.claim || !this.turnReady) return;
     const opts = this.computeSelfOptions(seat, { wantHints: this.host.wantsHints ? this.host.wantsHints(seat) : true });
     if (opts.canWin || opts.ckong.length || opts.addKong.length || opts.tenpaiHints) {
       // 带上闸门状态: 该家此时若 mustDiscardOnly=true, 协议层会忽略自摸/杠,
       // 日志里有这个字段才能区分"没选项"与"有选项但被闸门拦下"。
       this.host.log('debug', 'game', '下发自摸选项', { seat, mustDiscardOnly: this.mustDiscardOnly });
-      // 自摸选项与出牌超时同源: 超时后服务端会代打, 客户端必须知道什么时候撤销
-      const deadline = this.host.timing.turnTimeout ? Date.now() + this.host.timing.turnTimeout : 0;
+      // 自摸选项与出牌超时同源: 复用 turnDeadline (markTurnReady 设定),
+      // 直接调用 sendSelfOptions 时兜底按当前时刻起算。
+      if (this.turnDeadline == null && this.host.timing.turnTimeout) {
+        this.turnDeadline = Date.now() + this.host.timing.turnTimeout;
+      }
+      const deadline = this.turnDeadline ?? 0;
       this.host.offerSelfOptions(seat, opts, deadline);
     }
   }
@@ -715,8 +797,14 @@ export class GameCore {
     this.kongDrawSeat = -1;
     const next = (this.currentTurn + 1) % 4;
     this.currentTurn = next;
+    // 先进入"等待摸牌"态: drawForSeat 成功前, 该家不得出牌/自摸/暗杠/续杠。
+    // invalidateTurn 同时递增 turnEpoch, 让任何在途的旧 advanceTurn 回调立即过期。
+    this.invalidateTurn();
+    const epoch = this.turnEpoch;
     this.host.schedule(() => {
-      if (this.gameOver || this.currentTurn !== next) return;
+      // 三重失效守卫: 对局结束 / 回合已变 / 代次已变 (认领窗口、碰杠、重置都会 +1);
+      // 另显式拒绝在认领窗口开启时摸牌/下发选项 (RULE-03 旧回调并发)。
+      if (this.gameOver || this.currentTurn !== next || epoch !== this.turnEpoch || this.claim) return;
       // 断线玩家不再跳过回合, 而是走与超时相同的代打路径
       // (drawForSeat 广播给其他在线玩家可见, scheduleActionTimer 60s 后代打出牌),
       // 这样断线玩家的手牌数随回合同步推进, 重连后状态一致
@@ -725,12 +813,15 @@ export class GameCore {
         this.advanceTurn(20);
         return;
       }
+      // 摸牌前先武装本回合出牌期限: TURN_CHANGE 与随后 SELF_OPTIONS 用同一个权威 deadline
+      this.markTurnReady();
       this.broadcast({
         type: this.MSG.TURN_CHANGE,
         seat: next,
         lastDiscardBy: -1,
         draw: true,
         wallRemaining: this.wallRemaining(),
+        remainingMs: this.turnRemainingMs(),
       });
       const drawn = this.drawForSeat(next, false);
       if (!drawn) {
@@ -751,6 +842,7 @@ export class GameCore {
     this.host.clearAutoTimers();
     this.gameOver = true;
     this.phase = this.PHASE.WAITING;
+    this.invalidateTurn();
     // 流局听牌罚分 — 不听者各 -1 番, 听者平分
     const tenpaiResults = [false, false, false, false];
     for (let i = 0; i < 4; i++) {
@@ -857,6 +949,8 @@ export class GameCore {
       this.advanceTurn();
       return;
     }
+    // 认领窗口开启: 进入不可行动态并递增代次, 使在途的 advanceTurn 摸牌回调失效
+    this.invalidateTurn();
     // 开认领窗口
     const deadline = Date.now() + this.host.timing.claimWindow;
     this.claim = { tile, fromSeat: bySeat, offers, responses: {}, timer: null, deadline };
@@ -877,6 +971,8 @@ export class GameCore {
       this.host.cancel(cur.timer);
       cur.timer = null;
     }
+    // 裁决即开启新的回合代次: 旧 advanceTurn / 旧认领回调全部失效
+    this.invalidateTurn();
     // 裁决胜者 (胡>杠>碰 优先级, 多家胡取顺时针最近)
     const result = resolveClaim({
       tile: cur.tile,
@@ -899,6 +995,8 @@ export class GameCore {
           pk.md.kind = 'kong';
           pk.md.tiles.push(one[0]);
           const mIdx = this.melds[pk.seat].indexOf(pk.md);
+          this.currentTurn = pk.seat;
+          this.markTurnReady();
           this.broadcast({
             type: this.MSG.MELD_BC,
             seat: pk.seat,
@@ -914,6 +1012,7 @@ export class GameCore {
             lastDiscardBy: -1,
             draw: false,
             wallRemaining: this.wallRemaining(),
+            remainingMs: this.turnRemainingMs(),
           });
           this.kongDrawSeat = pk.seat;
           // 牌墙已空时必须立刻流局: 丢弃 drawForSeat 的返回值会让该家少一张牌,
@@ -962,12 +1061,14 @@ export class GameCore {
         meldIdx: this.melds[winner].length - 1,
       });
       this.currentTurn = winner;
+      this.markTurnReady();
       this.broadcast({
         type: this.MSG.TURN_CHANGE,
         seat: winner,
         lastDiscardBy: fromSeat,
         draw: false,
         wallRemaining: this.wallRemaining(),
+        remainingMs: this.turnRemainingMs(),
       });
       this.kongDrawSeat = winner;
       // 同上: 牌墙已空时立刻流局, 不能让该家带着少一张牌的手继续打
@@ -995,6 +1096,7 @@ export class GameCore {
       });
       this.currentTurn = winner;
       this.mustDiscardOnly = true;
+      this.markTurnReady();
       // 碰后不摸, 直接打
       this.broadcast({
         type: this.MSG.TURN_CHANGE,
@@ -1003,6 +1105,7 @@ export class GameCore {
         draw: false,
         mustDiscardOnly: true,
         wallRemaining: this.wallRemaining(),
+        remainingMs: this.turnRemainingMs(),
       });
       this.host.scheduleActionTimer(winner);
       this.host.onTurnReady?.(winner);
@@ -1032,6 +1135,8 @@ export class GameCore {
    */
   performDiscard(seat: number, tile: Tile, auto: boolean): void {
     this.handCounts[seat] = this.hands[seat].length;
+    // 弃牌即结束本回合可行动窗口: 认领窗口/延时摸牌期间 turnReady=false
+    this.invalidateTurn();
     this.kongDrawSeat = -1;
     this.host.clearAutoTimers();
     this.host.log('info', 'game', auto ? '出牌 (超时自动代打)' : '出牌', {
@@ -1064,6 +1169,7 @@ export class GameCore {
     this.host.clearAutoTimers();
     this.gameOver = true;
     this.phase = this.PHASE.WAITING;
+    this.invalidateTurn();
     if (this.claim && this.claim.timer) {
       this.host.cancel(this.claim.timer);
     }
@@ -1074,13 +1180,16 @@ export class GameCore {
     let score: ScoreOut | null = null;
     let bonusFan = 0; // 连庄加成番数
     let scoreError = false; // 算番异常时标记并按基准 1 番结算, 客户端显式提示
+    let totalFan = 0; // 本局实际支付番数 (正常 = score.fan + bonusFan; 兜底 = 1)
     try {
       // 连庄加成: 庄家连续胡牌, 第 N+1 次额外 +N 番 (N=consecutiveDealerWins)。
       // 仅在连庄规则启用时有意义 —— 每局投骰定庄的配置下, 「庄家连续胡牌」不成立。
       if (this.rules.dealerContinue && isDealerWin && this.host.isOccupied(seat) && this.host.getDealerWins(seat) > 0) {
         bonusFan = this.host.getDealerWins(seat);
       }
-      score = calcScore({
+      // RULE-08: 算番函数可经 host 注入 (仅测试/防御演练); 生产走 calcScore。
+      const scoreFn = this.host.calcScore ?? calcScore;
+      score = scoreFn({
         concealed: this.hands[seat],
         // melds[seat] 的 kind 是 string, lib 的 Meld.kind 是 MeldKind 联合类型,
         // 在协议层边界断言转换 (安全: kind 取值即 'pong'|'kong'|'ckong'|'addKong')
@@ -1093,53 +1202,64 @@ export class GameCore {
         isLastTile: !!winCtx.isLastTile,
         isRobKong: !!winCtx.isRobKong,
       });
-      // 累计计分 (零和守恒): 先算各 payer 的支付额, 胡牌者收「实际支付总额」。
-      // 自摸与点炮必须共用同一口径: 若自摸让胡牌者 +N、三家各 −N, 每次自摸
-      // 都会凭空多出 2N, 记分台账静默失真。
-      if (score && this.host.isOccupied(seat)) {
-        const totalFan = score.fan + bonusFan;
-        if (bonusFan > 0) {
-          score.breakdown.push({
-            name: '连庄加成',
-            fan: bonusFan,
-            reason: `连续 ${this.host.getDealerWins(seat)} 次庄家胡牌`,
-          });
-          score.fan = totalFan;
-        }
-        let income = 0;
-        if (!selfDraw && fromSeat >= 0 && this.host.isOccupied(fromSeat)) {
-          // 点炮: 点炮者付全部番数
-          this.host.addScore(fromSeat, -totalFan);
-          income = totalFan;
-        } else if (selfDraw) {
-          // 自摸: 三家按规则语义分摊, 胡牌者收三家实付之和 (守恒)
-          const payers: number[] = [];
-          for (let s = 0; s < 4; s++) {
-            if (s !== seat && this.host.isOccupied(s)) payers.push(s);
-          }
-          if (this.rules.selfDrawPay === 'split' && payers.length > 0) {
-            // 'split': 三家共付 totalFan, 均摊 + 余数按庄家起顺时针补齐
-            const base = Math.floor(totalFan / payers.length);
-            let rem = totalFan - base * payers.length;
-            for (const p of payers) {
-              const pay = base + (rem-- > 0 ? 1 : 0);
-              this.host.addScore(p, -pay);
-              income += pay;
-            }
-          } else {
-            // 'all' (默认, 传统): 三家各付全额
-            for (const p of payers) {
-              this.host.addScore(p, -totalFan);
-              income += totalFan;
-            }
-          }
-        }
-        this.host.addScore(seat, income);
+      // 防御: 算番返回 null/非有限番数/负番/缺 breakdown 与抛异常同等处理,
+      // 否则 score 为空时既不入账也不会被 catch 捕获。
+      if (!score || !Number.isFinite(score.fan) || score.fan < 0 || !Array.isArray(score.breakdown)) {
+        throw new Error('算番结果非法');
+      }
+      totalFan = score.fan + bonusFan;
+      if (bonusFan > 0) {
+        score.breakdown.push({
+          name: '连庄加成',
+          fan: bonusFan,
+          reason: `连续 ${this.host.getDealerWins(seat)} 次庄家胡牌`,
+        });
+        score.fan = totalFan;
       }
     } catch (e: unknown) {
       this.host.log('error', 'game', '番数计算失败, 按基准 1 番结算', { err: (e as Error).message });
       score = { fan: 1, breakdown: [{ name: '结算异常', fan: 1, reason: '算番失败, 按基准 1 番计' }] };
       scoreError = true;
+      // 兜底契约: 固定按基准 1 番入账 (不叠加连庄加成), score.fan 与实际支付同源。
+      bonusFan = 0;
+      totalFan = 1;
+    }
+    // ==== 支付 (与算番解耦, 无论正常算番还是异常兜底都在此处统一入账) ====
+    // 旧实现把 addScore 写在 try 内, calcScore 抛错时 catch 只改了 score 而没有入账,
+    // 出现 WIN_BC 宣称 1 番但账本无人支付 (RULE-08)。现在支付永远执行。
+    // 累计计分 (零和守恒): 先算各 payer 的支付额, 胡牌者收「实际支付总额」。
+    // 自摸与点炮必须共用同一口径: 若自摸让胡牌者 +N、三家各 −N, 每次自摸
+    // 都会凭空多出 2N, 记分台账静默失真。
+    if (score && this.host.isOccupied(seat)) {
+      let income = 0;
+      if (!selfDraw && fromSeat >= 0 && this.host.isOccupied(fromSeat)) {
+        // 点炮: 点炮者付全部番数
+        this.host.addScore(fromSeat, -totalFan);
+        income = totalFan;
+      } else if (selfDraw) {
+        // 自摸: 三家按规则语义分摊, 胡牌者收三家实付之和 (守恒)
+        const payers: number[] = [];
+        for (let s = 0; s < 4; s++) {
+          if (s !== seat && this.host.isOccupied(s)) payers.push(s);
+        }
+        if (this.rules.selfDrawPay === 'split' && payers.length > 0) {
+          // 'split': 三家共付 totalFan, 均摊 + 余数按庄家起顺时针补齐
+          const base = Math.floor(totalFan / payers.length);
+          let rem = totalFan - base * payers.length;
+          for (const p of payers) {
+            const pay = base + (rem-- > 0 ? 1 : 0);
+            this.host.addScore(p, -pay);
+            income += pay;
+          }
+        } else {
+          // 'all' (默认, 传统): 三家各付全额
+          for (const p of payers) {
+            this.host.addScore(p, -totalFan);
+            income += totalFan;
+          }
+        }
+      }
+      this.host.addScore(seat, income);
     }
     // 更新连庄计数: 庄家胡牌则 +1, 否则清零
     // (consecutiveDealerWins 参与计分 —— 庄家连胡加番, 只统计胡牌;
@@ -1217,14 +1337,17 @@ export class GameCore {
       // 杠后补牌即恢复为正常摸打回合: 碰留下的"只打不摸"闸门必须在这里解除,
       // 否则该家的自摸胡/暗杠会被 classifyClaimMsg 静默忽略 (杠上开花失效)。
       this.mustDiscardOnly = false;
+      this.invalidateTurn();
       const mIdx = this.melds[seat].length - 1;
       this.broadcast({ type: this.MSG.MELD_BC, seat, kind: 'ckong', tiles: taken, fromSeat: seat, meldIdx: mIdx });
+      this.markTurnReady();
       this.broadcast({
         type: this.MSG.TURN_CHANGE,
         seat,
         lastDiscardBy: -1,
         draw: false,
         wallRemaining: this.wallRemaining(),
+        remainingMs: this.turnRemainingMs(),
       });
       this.kongDrawSeat = seat;
       // 牌墙已空时立刻流局, 不能带着少一张牌的手继续打
@@ -1248,6 +1371,7 @@ export class GameCore {
       // 续杠同样解除碰后闸门 (抢杠胡窗口期间该标志不参与判定,
       // pendingKong 完成分支会再次复位)
       this.mustDiscardOnly = false;
+      this.invalidateTurn();
 
       // 抢杠胡检查 — 续杠前先检查其他玩家是否能胡这张牌。
       // 若有人能胡, 开认领窗口让其他玩家选择抢杠胡; 无人胡才执行续杠。
@@ -1283,12 +1407,14 @@ export class GameCore {
         meldIdx: mIdx,
         upgrade: true,
       });
+      this.markTurnReady();
       this.broadcast({
         type: this.MSG.TURN_CHANGE,
         seat,
         lastDiscardBy: -1,
         draw: false,
         wallRemaining: this.wallRemaining(),
+        remainingMs: this.turnRemainingMs(),
       });
       this.kongDrawSeat = seat;
       if (!this.drawForSeat(seat, true)) {

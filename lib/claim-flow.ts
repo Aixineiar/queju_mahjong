@@ -37,6 +37,12 @@ export interface ClaimCoreView {
   isMyTurn: boolean;
   /** 碰后必须先出牌, 不允许自摸胡/暗杠/续杠 */
   mustDiscardOnly: boolean;
+  /**
+   * 本回合是否已就绪 (已摸牌 / 发牌完成 / 碰后待出牌 / 杠后补牌)。
+   * advanceTurn 的延时摸牌窗口里 currentTurn 已指向下一家但 turnReady=false,
+   * 此时不得自摸/暗杠/续杠。缺省 (undefined) 视为 true, 兼容旧调用方与单测。
+   */
+  turnReady?: boolean;
   /** 是否存在任意认领窗口 (含该座未被邀请的场景, 如抢杠胡窗口期) */
   claimWindowOpen: boolean;
 }
@@ -98,7 +104,8 @@ export function classifyClaimMsg(view: ClaimCoreView, msg: ClaimMsgView): ClaimD
   // B) 自己回合的自摸操作 (自摸胡 / 暗杠 / 续杠)
   // 碰后必须先出牌 (mustDiscardOnly), 不允许再声明自摸胡/暗杠/续杠;
   // 任意认领窗口开启期间 (含抢杠胡窗口) 同样不受理 (与历史实现 !c.claim 一致)
-  if (view.isMyTurn && !view.claimWindowOpen && !view.mustDiscardOnly) {
+  // 延时摸牌窗口 (turnReady=false) 也不受理: 此时尚未摸牌, 无自摸/杠的权利。
+  if (view.isMyTurn && !view.claimWindowOpen && !view.mustDiscardOnly && view.turnReady !== false) {
     if (action === 'win') return { kind: 'self-win' };
     if (action === 'ckong' || action === 'addKong') {
       // P3-#1: value 形状校验, 缺失/畸形直接回明确错误而不是抛 TypeError
@@ -142,13 +149,14 @@ export function takeDiscardTile<T extends TileWithId>(
   tileId: unknown,
   currentTurn: number,
   mySeat: number,
-  claimActive: boolean
+  claimActive: boolean,
+  turnReady = true
 ): DiscardOutcome<T> {
   if (typeof tileId !== 'number' || !Number.isFinite(tileId)) {
     return { ok: false, reason: 'tileId 非法', code: 'invalid_tile_id' };
   }
   // 回合归属 / 认领窗口 / 牌归属守卫 (与历史实现同源的 validateDiscard)
-  const validation = validateDiscard(hand as SimpleTile[], tileId, currentTurn, mySeat, claimActive);
+  const validation = validateDiscard(hand as SimpleTile[], tileId, currentTurn, mySeat, claimActive, turnReady);
   if (!validation.ok) return { ok: false, reason: validation.reason, code: validation.code };
   const idx = hand.findIndex((t) => t.id === tileId);
   if (idx < 0) return { ok: false, reason: '你没有这张牌', code: 'no_such_tile' };
