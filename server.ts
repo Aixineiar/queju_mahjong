@@ -320,16 +320,15 @@ function shutdown(signal: string) {
   }
 
   // 给客户端 2s 收到通知 (移动网络需要更长), 然后强制断开所有连接
-  // 测试模式下压缩到 50ms
+  // 测试模式下压缩到 50ms。S-08: 关闭范围覆盖 wss.clients 全部连接 ——
+  // 不仅是已入座的 seat WS, 还包括尚未 JOIN 的 pre-JOIN 连接, 避免残留连接拖到 2s 兜底退出。
   tick(() => {
-    for (const r of allRooms()) {
-      for (const s of r.seats) {
-        if (s && s.ws && s.ws.readyState === s.ws.OPEN) {
-          try {
-            s.ws.close();
-          } catch {
-            /* 忽略 */
-          }
+    for (const ws of connections.wss.clients) {
+      if (ws && ws.readyState === ws.OPEN) {
+        try {
+          ws.close();
+        } catch {
+          /* 忽略 */
         }
       }
     }

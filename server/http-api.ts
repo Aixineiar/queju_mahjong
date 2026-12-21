@@ -16,7 +16,7 @@ import type { GameCore } from '../lib/game-core.ts';
 import type { Seat } from './types.ts';
 import type { Room } from './room.ts';
 import { listGameRecords, readGameRecord } from './records.ts';
-import { createRateLimiter, type RateLimiter } from './security.ts';
+import { createRateLimiter, safeEqual, type RateLimiter } from './security.ts';
 
 export interface HttpApiDeps {
   /** 一局状态机 (装配后可用; 默认房间) */
@@ -55,10 +55,13 @@ function recordsRateLimited(req: IncomingMessage): boolean {
   return !limiter.check();
 }
 
-/** 数据面端点鉴权: 未配置 token 时放行 (局域网定位); 配置后只认 Bearer 头 */
+/** 数据面端点鉴权: 未配置 token 时放行 (局域网定位); 配置后只认 Bearer 头 (恒定时间比较) */
 function dataPlaneAuthorized(req: IncomingMessage): boolean {
   if (!ROOMS_API_TOKEN) return true;
-  return (req.headers.authorization || '') === `Bearer ${ROOMS_API_TOKEN}`;
+  const header = String(req.headers.authorization || '');
+  const prefix = 'Bearer ';
+  if (!header.startsWith(prefix)) return false;
+  return safeEqual(header.slice(prefix.length), ROOMS_API_TOKEN);
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -77,7 +80,7 @@ function sendUnauthorized(res: ServerResponse): void {
 }
 
 export function createHttpApiHandler(deps: HttpApiDeps): (req: IncomingMessage, res: ServerResponse) => void {
-  return (req, res) => {
+  return async (req, res) => {
     const url = (req.url || '/').split('?')[0];
     if (url === '/health') {
       const core = deps.getCore();
@@ -182,7 +185,8 @@ export function createHttpApiHandler(deps: HttpApiDeps): (req: IncomingMessage, 
     const recordMatch = /^\/api\/records\/(.+)\.json$/.exec(url);
     if (recordMatch) {
       if (!dataPlaneAuthorized(req)) return sendUnauthorized(res);
-      const rec = readGameRecord(recordMatch[1] + '.json');
+      // S-11: 异步读盘 + 体积上限, 避免异常大战报阻塞事件循环 (readGameRecord 内部校验)。
+      const rec = await readGameRecord(recordMatch[1] + '.json');
       if (!rec) {
         sendJson(res, 404, { error: 'record not found' });
         return;

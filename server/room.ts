@@ -17,7 +17,7 @@ import { GameCore } from '../lib/game-core.ts';
 import { tick, TIMING } from './scheduler.ts';
 import { logger } from './logger.ts';
 import { saveStats, loadStats } from './stats.ts';
-import { sanitizeText, generateSeatToken } from './security.ts';
+import { sanitizeText, generateSeatToken, safeEqual } from './security.ts';
 import { seatTokenMatches } from './seat-auth.ts';
 import type { Seat, Tile } from './types.ts';
 
@@ -237,6 +237,13 @@ export function joinReconnect(
     });
     return;
   }
+  // S-05: 座位已绑定 playerId 时, 重连携带的身份必须一致; 身份不符拒绝,
+  // 防止用他人 playerId 接回座位冒名累计计分。
+  if (seat.playerId && playerId && !safeEqual(seat.playerId, playerId)) {
+    room.send(ws, { type: MSG.ERROR, msg: '身份不匹配, 无法重连' });
+    logger.warn('security', 'playerId 与座位绑定不一致, 拒绝重连', { seat: want });
+    return;
+  }
   // 重连成功, 检查是否需要取消全员断线兜底定时器 (由 timers 层装配的钩子完成)
   resumeSeat(room, ws, want, { clearReconnectTimer: true, alwaysSendState: false, playerId });
   room.onSeatResumed?.(want);
@@ -251,6 +258,12 @@ export function joinRefresh(room: Room, ws: WebSocket, want: number, incomingTok
   if (!seatTokenMatches(seat, incomingToken)) {
     room.send(ws, { type: MSG.ERROR, msg: 'seatToken 缺失或不匹配, 无法重连' });
     logger.warn('security', 'seatToken 校验失败 (refresh), 拒绝重连', { seat: want, hasToken: !!incomingToken });
+    return;
+  }
+  // S-05: 同 joinReconnect —— 座位绑定的 playerId 与刷新连接携带身份必须一致。
+  if (seat.playerId && playerId && !safeEqual(seat.playerId, playerId)) {
+    room.send(ws, { type: MSG.ERROR, msg: '身份不匹配, 无法重连' });
+    logger.warn('security', 'playerId 与座位绑定不一致, 拒绝刷新重连', { seat: want });
     return;
   }
   const oldWs = seat.ws;
@@ -269,12 +282,31 @@ export function joinRefresh(room: Room, ws: WebSocket, want: number, incomingTok
   room.onSeatResumed?.(want);
 }
 
+// 查找已绑定该 playerId 的在位座位 (S-05: 同一稳定身份不得在本房间占两个座位)
+function findSeatByPlayerId(room: Room, playerId: string): number {
+  for (let i = 0; i < 4; i++) {
+    const s = room.seats[i];
+    if (s && s.playerId && s.playerId === playerId) return i;
+  }
+  return -1;
+}
+
 // 正常占座 (座位空闲)
 export function joinNew(room: Room, ws: WebSocket, want: number, incomingName: string, playerId?: string) {
   const core = room.core;
   if (room.seats[want] && room.seats[want].ws && room.seats[want].ws !== ws) {
     room.send(ws, { type: MSG.SEAT_FULL, seat: want });
     return;
+  }
+  // S-05: playerId 服务端绑定 —— 同一稳定身份已在本房间另一在位座位入座时拒绝,
+  // 防止冒名复用他人累计计分/连庄台账。旧客户端不带 playerId 时退回按名聚合, 行为不变。
+  if (playerId) {
+    const bound = findSeatByPlayerId(room, playerId);
+    if (bound >= 0 && bound !== want) {
+      room.send(ws, { type: MSG.ERROR, msg: '该玩家已在本房间其他座位入座' });
+      logger.warn('security', 'playerId 重复占座被拒绝', { seat: want, bound });
+      return;
+    }
   }
   // 生成 seatToken (仅首次入座时生成, 重连沿用原 token)
   const newSeatToken = generateSeatToken();
@@ -372,6 +404,15 @@ export function handleJoin(room: Room, ws: WebSocket, m: Record<string, unknown>
 export function takeOverSeat(room: Room, ws: WebSocket, want: number, incomingName: string, playerId?: string) {
   const seat = room.seats[want]!;
   const prevName = seat.name;
+  // S-05: 顶替者身份不得与本房间另一在位座位重复 (同 joinNew 口径)。
+  if (playerId) {
+    const bound = findSeatByPlayerId(room, playerId);
+    if (bound >= 0 && bound !== want) {
+      room.send(ws, { type: MSG.ERROR, msg: '该玩家已在本房间其他座位入座' });
+      logger.warn('security', 'playerId 重复占座被拒绝 (顶替)', { seat: want, bound });
+      return;
+    }
+  }
   // 原玩家计分落盘 (按其 playerId 聚合), 之后座位交给顶替者
   saveStats(seat.playerId, prevName, seat.score, seat.consecutiveDealerWins);
   // 顶替者不是原玩家: 座位上的分数/连庄计数必须换回顶替者自己的历史台账。

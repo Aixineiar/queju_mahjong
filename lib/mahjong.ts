@@ -230,7 +230,10 @@ export function tenpai(
   const available = { ...(allTileCounts || defaultTileCounts()) };
   const ownCounts = countMap(concealed);
   for (const k of Object.keys(ownCounts)) {
-    available[k] = (available[k] || 4) - ownCounts[k];
+    // R-03: 显式传入的剩余张数 (含 0 绝张) 必须保留; 不能用 `|| 4` 把 0 回退成 4,
+    // 否则场上 4 张全现的牌会被误判为仍可和。
+    const base = k in available ? available[k] : 4;
+    available[k] = Math.max(0, base - ownCounts[k]);
   }
 
   const waits: WaitTile[] = [];
@@ -419,17 +422,21 @@ export function calcScore(args: CalcScoreArgs): ScoreResult {
   }
 
   // 5. 断幺 (1 番): 无 1/9/字牌
+  // R-07 互斥口径: 七对不计断幺 (对子型手牌不按"面子顺子"口径判断幺; 依据见
+  // 复盘报告 RECHECK 七对条目: 国标七对可与清一色叠加, 但不与断幺/无字/缺一门/
+  // 混一色/五门齐叠加)。
   const hasHonor = allTiles.some((t) => t.type === 'feng');
   const hasTerminalOrHonor = hasHonor || allTiles.some((t) => t.type !== 'feng' && (t.value === 1 || t.value === 9));
-  if (!hasTerminalOrHonor) {
+  if (!isSevenPairs && !hasTerminalOrHonor) {
     fan += 1;
     breakdown.push({ name: '断幺', fan: 1, reason: '无 1/9/字牌' });
   }
 
   // 6. 缺一门 (1 番, 雀局特有); 字一色不再叠加缺一门
+  // R-07: 七对不计缺一门 (花色主题已由清一色/字一色覆盖, 避免重复计番)。
   const presentSuitsForQue = numericSuitsPresent(allTiles);
   const isZiYiSe = presentSuitsForQue.size === 0 && hasHonor;
-  if (lacksOneSuitBonus && !isZiYiSe && lacksOneSuit(concealed, allMeldTiles)) {
+  if (lacksOneSuitBonus && !isZiYiSe && !isSevenPairs && lacksOneSuit(concealed, allMeldTiles)) {
     fan += 1;
     const missing = missingSuit(concealed, allMeldTiles);
     breakdown.push({
@@ -440,12 +447,13 @@ export function calcScore(args: CalcScoreArgs): ScoreResult {
   }
 
   // 7. 清一色 (4 番) / 混一色 (3 番) / 字一色 (4 番)
+  // R-07: 清一色、字一色可与七对叠加; 混一色不计七对 (对子型不按"数子+字"混合面子计)。
   const presentSuits = numericSuitsPresent(allTiles);
   if (presentSuits.size === 1 && !hasHonor) {
     fan += 4;
     const suitName = { wan: '万', tong: '筒', tiao: '条' }[Array.from(presentSuits)[0]];
     breakdown.push({ name: '清一色', fan: 4, reason: `全${suitName}, 无字牌` });
-  } else if (presentSuits.size === 1 && hasHonor) {
+  } else if (presentSuits.size === 1 && hasHonor && !isSevenPairs) {
     fan += 3;
     breakdown.push({ name: '混一色', fan: 3, reason: `一种数子 + 字牌` });
   } else if (presentSuits.size === 0 && hasHonor) {
@@ -473,7 +481,8 @@ export function calcScore(args: CalcScoreArgs): ScoreResult {
   }
 
   // 10. 无字 (1 番): 无字牌且有 1/9 (与断幺互斥, 断幺时不叠加)
-  if (!hasHonor && hasTerminalOrHonor) {
+  // R-07: 七对不计无字。
+  if (!isSevenPairs && !hasHonor && hasTerminalOrHonor) {
     fan += 1;
     breakdown.push({ name: '无字', fan: 1, reason: '无字牌' });
   }
@@ -578,7 +587,12 @@ export function calcScore(args: CalcScoreArgs): ScoreResult {
       if (n > maxTriplets) maxTriplets = n;
     }
     maxTriplets += melds.filter((m) => m.kind === 'ckong').length;
-    if (maxTriplets >= 3) {
+    // R-05: 补四暗刻档位。国标口径: 四暗刻 6 番, 三暗刻 2 番, 双暗刻 1 番;
+    // 4 组暗刻不再同时计三暗刻 (档位互斥, 取最高档)。
+    if (maxTriplets >= 4) {
+      fan += 6;
+      breakdown.push({ name: '四暗刻', fan: 6, reason: `${maxTriplets} 组暗刻` });
+    } else if (maxTriplets === 3) {
       fan += 2;
       breakdown.push({ name: '三暗刻', fan: 2, reason: `${maxTriplets} 组暗刻` });
     } else if (maxTriplets === 2) {

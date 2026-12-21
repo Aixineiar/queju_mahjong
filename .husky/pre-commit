@@ -1,0 +1,3 @@
+#!/bin/sh
+# husky 9: 不依赖 bash，直接以 node 调用 lint-staged（Git for Windows 最小安装也兼容）
+node node_modules/lint-staged/bin/lint-staged.js

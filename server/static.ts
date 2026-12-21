@@ -192,7 +192,9 @@ interface FileMeta {
 }
 
 // 文件元信息/内容摘要缓存 (按路径 + mtime + size 失效; 避免每次请求重算哈希)
+// S-06: 元信息缓存同样设容量上限, 避免静态资源集合无限增长时无界占用内存。
 const fileMetaCache = new Map<string, FileMeta>();
+export const MAX_FILE_META_ENTRIES = 128;
 // 运行时压缩缓存 (仅在无预压缩 sibling 时使用; 按路径 + mtime + size 失效)
 interface EncodedEntry {
   mtimeMs: number;
@@ -228,6 +230,10 @@ async function readFileMeta(filePath: string): Promise<FileMeta | null> {
     digest: digestBase64(data),
   };
   fileMetaCache.set(filePath, meta);
+  if (fileMetaCache.size > MAX_FILE_META_ENTRIES) {
+    const oldest = fileMetaCache.keys().next().value;
+    if (oldest !== undefined) fileMetaCache.delete(oldest);
+  }
   return meta;
 }
 
@@ -269,7 +275,9 @@ function isNotModified(req: IncomingMessage, etag: string, meta: Pick<FileMeta, 
 }
 
 // .ts 文件即时转译缓存 (避免每次请求都重新编译; 含内容摘要用于 ETag)
+// S-06: 编译缓存设容量上限, 防止条目无界增长。
 const tsTransformCache = new Map<string, { code: string; digest: string; mtimeMs: number }>();
+export const MAX_TS_TRANSFORM_ENTRIES = 128;
 
 async function transpileTs(
   filePath: string,
@@ -293,6 +301,10 @@ async function transpileTs(
   });
   const entry = { code: result.code, digest: digestBase64(Buffer.from(result.code, 'utf8')), mtimeMs: stat.mtimeMs };
   tsTransformCache.set(filePath, entry);
+  if (tsTransformCache.size > MAX_TS_TRANSFORM_ENTRIES) {
+    const oldest = tsTransformCache.keys().next().value;
+    if (oldest !== undefined) tsTransformCache.delete(oldest);
+  }
   return entry;
 }
 
@@ -326,8 +338,7 @@ export function createServeStatic(options: ServeStaticOptions) {
     let root: string, rest: string[];
     // /lib/*.ts 路由优先级最高 — 浏览器加载 engine.ts 时会 fetch
     // '/lib/mahjong.ts' (vite build 不打包跨 root 的 import)。这里从项目根 lib/
-    // 读取并走 transpileTs。该路由必须独立于 useDist 判断 (prod 模式 useDist=true
-    // 但 dist/ 下没有 lib/ 目录)。
+    // 读取并走 transpileTs。
     if (segments[0] === 'lib' && segments.length >= 2) {
       root = libDir;
       rest = segments.slice(1);
@@ -347,6 +358,15 @@ export function createServeStatic(options: ServeStaticOptions) {
     if (rel.startsWith('..') || path.isAbsolute(rel)) {
       res.writeHead(403);
       res.end(isHead ? undefined : 'forbidden');
+      return;
+    }
+
+    // S-12: 生产模式 (useDist) 禁用 /lib/*.ts 路由, 不把服务端共享规则/引擎源码
+    // 经 HTTP 下发; 生产构建产物已打包进 dist/assets, 浏览器不再跨 root 拉 /lib。
+    // 置于路径穿越校验之后: 非法路径仍先按 403 拦截, 不泄露目录结构。
+    if (useDist && segments[0] === 'lib') {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(isHead ? undefined : 'Not Found');
       return;
     }
 
@@ -415,10 +435,11 @@ export function createServeStatic(options: ServeStaticOptions) {
           res.end(isHead ? undefined : 'Not Found');
           return;
         }
-        // 转译失败: 返回错误 + 控制台输出 (开发模式)
+        // 转译失败: 细节只写服务端日志, 响应体收敛为通用 500 (S-06),
+        // 不把内部路径/编译器报错经 HTTP 外泄给客户端。
         console.error('[static] TS 转译失败:', filePath, err.message);
         res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(isHead ? undefined : `TS transpile error: ${err.message}`);
+        res.end(isHead ? undefined : 'internal error');
         return;
       }
     }
@@ -502,8 +523,40 @@ export function createServeStatic(options: ServeStaticOptions) {
         return;
       }
     }
+    // S-07: HTTP Range 支持 (206)。只在 identity 编码表示上切片 —— 压缩表示的
+    // 字节区间与原始文件大小不一致, 强行切片会破坏压缩流。压缩响应回退全量。
+    headers['Accept-Ranges'] = 'bytes';
+    let status = 200;
+    let contentRange: string | null = null;
+    const rangeHeader = String(req.headers.range || '');
+    const rangeMatch = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+    if (encoding === 'identity' && rangeMatch && body.length > 0) {
+      let start = rangeMatch[1] === '' ? NaN : parseInt(rangeMatch[1], 10);
+      let end = rangeMatch[2] === '' ? NaN : parseInt(rangeMatch[2], 10);
+      if (!(Number.isNaN(start) && Number.isNaN(end))) {
+        if (Number.isNaN(start)) {
+          start = body.length - end;
+          end = body.length - 1;
+        } else if (Number.isNaN(end)) {
+          end = body.length - 1;
+        }
+        if (start < 0 || start > end || start >= body.length) {
+          res.writeHead(416, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Content-Range': `bytes */${meta.size}`,
+          });
+          res.end();
+          return;
+        }
+        end = Math.min(end, body.length - 1);
+        body = body.slice(start, end + 1);
+        status = 206;
+        contentRange = `bytes ${start}-${end}/${meta.size}`;
+      }
+    }
     headers['Content-Length'] = body.length;
-    res.writeHead(200, headers);
+    if (contentRange) headers['Content-Range'] = contentRange;
+    res.writeHead(status, headers);
     res.end(isHead ? undefined : body);
   };
 

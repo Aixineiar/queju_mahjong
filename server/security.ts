@@ -183,6 +183,19 @@ export function generateSeatToken(): string {
   return crypto.randomUUID();
 }
 
+/**
+ * 恒定时间字符串比较 (S-04): 杜绝 `===` 短路比较的时序侧信道。
+ * 两侧编码为 Buffer 后用 timingSafeEqual 比较; 长度不一致直接不等
+ * (timingSafeEqual 要求等长, 先比长度不会泄漏内容)。
+ */
+export function safeEqual(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ba = Buffer.from(a, 'utf8');
+  const bb = Buffer.from(b, 'utf8');
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
 // 常量导出 (供 server.ts 使用)
 export const MAX_MSG_PER_SEC = 20;
 export const RATE_WINDOW_MS = 1000;

@@ -16,6 +16,11 @@ services:
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
       # /api/rooms 与 /api/records 的鉴权 token (公网部署建议设置, 留空 = 无鉴权)
       - ROOMS_API_TOKEN=${ROOMS_API_TOKEN:-}
+      # S-03: 战报落盘目录锚定容器内命名卷, 不写容器可写层
+      - GAME_RECORDS_DIR=/app/game-records
+    volumes:
+      # S-03: 战报持久化到命名卷, 容器重建/升级后回放记录不丢
+      - game-records:/app/game-records
     restart: unless-stopped
     healthcheck:
       test: ['CMD', 'wget', '--quiet', '--tries=1', '--spider', 'http://localhost:8080/health']
@@ -28,3 +33,7 @@ services:
       options:
         max-size: '10m'
         max-file: '3'
+
+volumes:
+  game-records:
+    driver: local

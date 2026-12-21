@@ -27,7 +27,13 @@ import {
   type WaitTile,
 } from './mahjong.ts';
 import { resolveClaim, calcNextDealer, calcClaimOptions, type SimpleTile, type ClaimResponse } from './game-flow.ts';
-import { computeSelfOptionsPure, countVisibleTiles, type SelfOptions, type SelfOptionsOpts } from './self-options.ts';
+import {
+  computeSelfOptionsPure,
+  countVisibleTiles,
+  toTenpaiCounts,
+  type SelfOptions,
+  type SelfOptionsOpts,
+} from './self-options.ts';
 
 // ---------------- 类型 ----------------
 
@@ -256,7 +262,7 @@ export function snapshotHandsOut(hands: Tile[][]) {
   return hands.map((h) => h.map((t) => ({ id: t.id, type: t.type, value: t.value })));
 }
 
-/** 全家副露的协议快照 (WIN_BC 广播用) */
+/** 全家副露的协议快照 (WIN_BC 结算揭示用: 结算后全家暗手/暗杠一并复盘) */
 export function snapshotMeldsOut(melds: Meld[][]) {
   return melds.map((ms) =>
     ms.map((md) => ({
@@ -267,6 +273,29 @@ export function snapshotMeldsOut(melds: Meld[][]) {
       upgrade: !!md.upgrade,
     }))
   );
+}
+
+/**
+ * 单家副露按观看者脱敏 (R-02): 暗杠四张牌面仅牌主可见; 非牌主只收背面标记。
+ * 明副露 (碰/明杠/续杠) 本就是公开信息, 全部可见。
+ */
+export function viewMeldOut(md: Meld, viewerSeat: number): Record<string, unknown> {
+  if (md.kind === 'ckong' && viewerSeat !== md.fromSeat) {
+    return {
+      kind: md.kind,
+      tiles: md.tiles.map(() => ({ isBack: true })),
+      fromSeat: md.fromSeat,
+      meldIdx: md.meldIdx,
+      upgrade: !!md.upgrade,
+    };
+  }
+  return {
+    kind: md.kind,
+    tiles: md.tiles.map((t) => ({ id: t.id, type: t.type, value: t.value })),
+    fromSeat: md.fromSeat,
+    meldIdx: md.meldIdx,
+    upgrade: !!md.upgrade,
+  };
 }
 
 // calcClaimOptions 要求的签名是 SimpleTile (宽松的 type/value),
@@ -457,14 +486,8 @@ export class GameCore {
       handCounts: this.hands.map((h) => h.length),
       // 自己的暗手牌 (重连后必须看到自己的牌)
       yourHand: this.hands[seat].map((t) => ({ id: t.id, type: t.type, value: t.value })),
-      // 各家副露 (公开信息, 全部可见)
-      melds: this.melds.map((ms) =>
-        ms.map((md) => ({
-          kind: md.kind,
-          tiles: md.tiles.map((t) => ({ id: t.id, type: t.type, value: t.value })),
-          fromSeat: md.fromSeat,
-        }))
-      ),
+      // 各家副露: 明副露公开; 暗杠仅牌主见牌面, 非牌主见背面 (R-02)
+      melds: this.melds.map((ms) => ms.map((md) => viewMeldOut(md, seat))),
       discards: this.discards.map((arr) => arr.map((t) => ({ id: t.id, type: t.type, value: t.value }))),
       // 最后弃牌信息 (客户端高亮箭头用)
       lastDiscardId: lastDisc ? lastDisc.tile.id : null,
@@ -853,7 +876,10 @@ export class GameCore {
         // 硬编码 13 会让所有碰/杠过的家一律被误判成"未听牌", 每次流局白扣 1 番。
         const waitLen = (4 - this.melds[i].length) * 3 + 1;
         if (hand.length === waitLen) {
-          tenpaiResults[i] = tenpai(hand, this.melds[i].length).length > 0;
+          // R-03: 流局听牌判定必须扣除场上可见牌 (弃牌 + 全部副露),
+          // 否则 4 张全现的绝张会被误判为仍在听, 错罚分。
+          const visibleCounts = toTenpaiCounts(countVisibleTiles(this.discards, this.melds));
+          tenpaiResults[i] = tenpai(hand, this.melds[i].length, visibleCounts).length > 0;
         }
       } catch {
         tenpaiResults[i] = false;
@@ -1167,9 +1193,6 @@ export class GameCore {
   /** 胡牌结算: 番数计算 + 连庄判定 + 累计计分 + 连庄加成 */
   doWin(seat: number, tile: Tile | null, fromSeat: number, selfDraw: boolean, winCtx: WinContext = {}): void {
     this.host.clearAutoTimers();
-    this.gameOver = true;
-    this.phase = this.PHASE.WAITING;
-    this.invalidateTurn();
     if (this.claim && this.claim.timer) {
       this.host.cancel(this.claim.timer);
     }
@@ -1224,6 +1247,34 @@ export class GameCore {
       bonusFan = 0;
       totalFan = 1;
     }
+
+    // R-04 无番拦截 (口径待产品最终确认, 代码注释与复盘报告同步写明):
+    // 正常算番 (非 RULE-08 异常兜底) 时, 排除「庄家加成」「连庄加成」后, 结构/花色
+    // 番合计为 0 的成形牌不构成有效胡牌。拦截在结算层之前: 不支付、不广播 WIN_BC、
+    // 保留牌局, 仅向请求座位回错误。
+    // 口径依据: README 番型表中「庄家加成」是座位身份加成而非独立成手番型; 国标/
+    // 竞技口径要求有效手牌至少含 1 个牌型番。算番抛异常或返回非法结果走 RULE-08
+    // 1 番兜底, 不参与本拦截。
+    if (!scoreError) {
+      const qualifyingFan = score.breakdown
+        .filter((b) => b.name !== '庄家' && b.name !== '连庄加成')
+        .reduce((acc, b) => acc + b.fan, 0);
+      if (qualifyingFan <= 0) {
+        this.host.log('info', 'game', '无番胡牌被拦截, 不结算', { seat, selfDraw, fromSeat });
+        this.host.sendToSeat(seat, { type: this.MSG.ERROR, msg: '无番胡牌, 无效' });
+        // 回滚: 未进入结算态, 保持 PLAY 可行动态 (认领窗口已在前面清理)。
+        this.gameOver = false;
+        this.phase = this.PHASE.PLAY;
+        this.invalidateTurn();
+        return;
+      }
+    }
+
+    // 进入结算态: 一局结束, 阶段回到 WAITING (与流局对齐)。
+    this.gameOver = true;
+    this.phase = this.PHASE.WAITING;
+    this.invalidateTurn();
+
     // ==== 支付 (与算番解耦, 无论正常算番还是异常兜底都在此处统一入账) ====
     // 旧实现把 addScore 写在 try 内, calcScore 抛错时 catch 只改了 score 而没有入账,
     // 出现 WIN_BC 宣称 1 番但账本无人支付 (RULE-08)。现在支付永远执行。
@@ -1339,7 +1390,18 @@ export class GameCore {
       this.mustDiscardOnly = false;
       this.invalidateTurn();
       const mIdx = this.melds[seat].length - 1;
-      this.broadcast({ type: this.MSG.MELD_BC, seat, kind: 'ckong', tiles: taken, fromSeat: seat, meldIdx: mIdx });
+      // R-02: 暗杠 MELD_BC 按接收者过滤 —— 牌主收真实牌面/id, 非牌主只收背面,
+      // 不得把暗杠四张牌值明文广播给对手。
+      this.host.sendTileToAll(seat, (isOwner) => ({
+        type: this.MSG.MELD_BC,
+        seat,
+        kind: 'ckong',
+        tiles: isOwner
+          ? taken.map((t) => ({ id: t.id, type: t.type, value: t.value }))
+          : taken.map(() => ({ isBack: true })),
+        fromSeat: seat,
+        meldIdx: mIdx,
+      }));
       this.markTurnReady();
       this.broadcast({
         type: this.MSG.TURN_CHANGE,
@@ -1375,7 +1437,9 @@ export class GameCore {
 
       // 抢杠胡检查 — 续杠前先检查其他玩家是否能胡这张牌。
       // 若有人能胡, 开认领窗口让其他玩家选择抢杠胡; 无人胡才执行续杠。
-      const tileForClaim: Tile = { id: -1, type: value.type, value: value.value };
+      // R-06: 抢杠胡广播/结算必须携带真实 tile (type/value/id), 不再用 id=-1 占位牌,
+      // 否则回放/台账按 id 关联牌面时拿到占位值。one[0] 即从手牌取出的真实杠牌。
+      const tileForClaim: Tile = one[0];
       let canRobKong = false;
       for (let s = 0; s < 4; s++) {
         if (s === seat || !this.host.isOccupied(s)) continue;

@@ -420,41 +420,9 @@ test('fix-platform/static: 条件请求 304 — If-None-Match 列表/弱比较/�
   assert.equal(html304.headers['cache-control'], REVALIDATE_CACHE_CONTROL);
 });
 
-test('fix-platform/static: /lib/*.ts 转译响应带 ETag/Last-Modified/no-cache，支持 gzip/br 与 304', async () => {
-  const ident = await rawRequest(prod.port, '/lib/sample.ts');
-  assert.equal(ident.status, 200);
-  assert.equal(ident.headers['content-type'], 'text/javascript; charset=utf-8');
-  assert.equal(ident.headers['cache-control'], 'no-cache');
-  assert.match(String(ident.headers.etag), /^"[A-Za-z0-9_-]+"$/);
-  assert.ok(Number.isFinite(Date.parse(String(ident.headers['last-modified']))));
-  const code = ident.body.toString('utf8');
-  assert.ok(code.includes('lib-ts-marker-304'));
-  assert.ok(!code.includes('export interface Thing'), 'TS 类型声明应已被转译剥离');
-  assert.ok(
-    String(ident.headers.vary || '')
-      .toLowerCase()
-      .includes('accept-encoding')
-  );
-
-  const gz = await rawRequest(prod.port, '/lib/sample.ts', { headers: { 'Accept-Encoding': 'gzip' } });
-  assert.equal(gz.headers['content-encoding'], 'gzip');
-  assert.equal(gz.headers['cache-control'], 'no-cache');
-  assert.equal(zlib.gunzipSync(gz.body).toString('utf8'), code);
-  assert.match(String(gz.headers.etag), /-gzip"$/);
-
-  const br = await rawRequest(prod.port, '/lib/sample.ts', { headers: { 'Accept-Encoding': 'br' } });
-  assert.equal(br.headers['content-encoding'], 'br');
-  assert.equal(zlib.brotliDecompressSync(br.body).toString('utf8'), code);
-
-  const cached = await rawRequest(prod.port, '/lib/sample.ts', {
-    headers: { 'Accept-Encoding': 'gzip', 'If-None-Match': String(gz.headers.etag) },
-  });
-  assert.equal(cached.status, 304);
-  assert.equal(cached.body.length, 0);
-  assert.equal(cached.headers['cache-control'], 'no-cache');
-
-  const bad = await rawRequest(prod.port, '/lib/broken.ts');
-  assert.equal(bad.status, 500);
+test('fix-platform/static: S-12 生产模式禁用 /lib/*.ts 路由 (不暴露服务端规则/引擎源码)', async () => {
+  const r = await rawRequest(prod.port, '/lib/sample.ts');
+  assert.equal(r.status, 404, '生产 dist 模式不应再下发 /lib/*.ts');
   const missing = await rawRequest(prod.port, '/lib/not-found.ts');
   assert.equal(missing.status, 404);
   const traversal = await rawRequest(prod.port, '/lib/..%2f..%2fpackage.json');
@@ -512,9 +480,41 @@ test('fix-platform/static: HSTS 仅在 HTTPS/反代 https 时下发；开发模�
   assert.ok(devTs.body.toString('utf8').includes('devValue'));
   assert.ok(!devTs.body.toString('utf8').includes(': number'));
 
+  // 开发模式 /lib/*.ts: 转译 + ETag/Last-Modified/no-cache + gzip/br + 304 (S-06 错误收敛)
   const devLib = await rawRequest(dev.port, '/lib/sample.ts');
   assert.equal(devLib.status, 200);
+  assert.equal(devLib.headers['content-type'], 'text/javascript; charset=utf-8');
   assert.equal(devLib.headers['cache-control'], 'no-cache');
+  assert.match(String(devLib.headers.etag), /^"[A-Za-z0-9_-]+"$/);
+  assert.ok(Number.isFinite(Date.parse(String(devLib.headers['last-modified']))));
+  const libCode = devLib.body.toString('utf8');
+  assert.ok(libCode.includes('lib-ts-marker-304'));
+  assert.ok(!libCode.includes('export interface Thing'), 'TS 类型声明应已被转译剥离');
+  assert.ok(
+    String(devLib.headers.vary || '')
+      .toLowerCase()
+      .includes('accept-encoding')
+  );
+
+  const libGz = await rawRequest(dev.port, '/lib/sample.ts', { headers: { 'Accept-Encoding': 'gzip' } });
+  assert.equal(libGz.headers['content-encoding'], 'gzip');
+  assert.equal(zlib.gunzipSync(libGz.body).toString('utf8'), libCode);
+  assert.match(String(libGz.headers.etag), /-gzip"$/);
+
+  const libBr = await rawRequest(dev.port, '/lib/sample.ts', { headers: { 'Accept-Encoding': 'br' } });
+  assert.equal(libBr.headers['content-encoding'], 'br');
+  assert.equal(zlib.brotliDecompressSync(libBr.body).toString('utf8'), libCode);
+
+  const libCached = await rawRequest(dev.port, '/lib/sample.ts', {
+    headers: { 'Accept-Encoding': 'gzip', 'If-None-Match': String(libGz.headers.etag) },
+  });
+  assert.equal(libCached.status, 304);
+  assert.equal(libCached.body.length, 0);
+
+  // 转译失败: 500 + 响应体收敛为通用 internal error, 不外泄编译器报错/内部路径
+  const libBroken = await rawRequest(dev.port, '/lib/broken.ts');
+  assert.equal(libBroken.status, 500);
+  assert.equal(libBroken.body.toString('utf8'), 'internal error');
 
   const devNm = await rawRequest(dev.port, '/node_modules/pkg/index.js');
   assert.equal(devNm.status, 200);

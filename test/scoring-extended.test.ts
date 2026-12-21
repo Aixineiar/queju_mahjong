@@ -300,7 +300,7 @@ test('单钓将 — 手牌只剩 1 张等对 → 含单钓将番', () => {
   );
 });
 
-test('七对 + 断幺 + 缺一门 + 自摸 叠加', () => {
+test('七对 + 清一色 + 自摸 叠加 (R-07: 不计断幺/缺一门/无字/混一色/五门齐)', () => {
   // 七对全筒子, 无 1/9/字, 缺万条
   const concealed = makeTiles([
     ['tong', 2],
@@ -321,14 +321,17 @@ test('七对 + 断幺 + 缺一门 + 自摸 叠加', () => {
   const score = calcScore({ concealed, melds: [], selfDraw: true });
   const names = score.breakdown.map((b) => b.name);
   assert.ok(names.includes('七对'), '应含七对');
-  assert.ok(names.includes('断幺'), '应含断幺');
-  assert.ok(names.includes('缺一门'), '应含缺一门');
+  assert.ok(names.includes('清一色'), '七对可与清一色叠加');
   assert.ok(names.includes('自摸'), '应含自摸');
-  // 七对 (2) + 断幺 (1) + 缺一门 (1) + 自摸 (1) + 清一色 (4) = 9 番
-  assert.ok(score.fan >= 9, `总番应 >= 9, 实际 ${score.fan}`);
+  // R-07 互斥口径: 七对不计断幺/无字/缺一门/混一色/五门齐
+  assert.ok(!names.includes('断幺'), '七对不应计断幺');
+  assert.ok(!names.includes('无字'), '七对不应计无字');
+  assert.ok(!names.includes('缺一门'), '七对不应计缺一门');
+  // 七对 (2) + 清一色 (4) + 自摸 (1) = 7 番
+  assert.equal(score.fan, 7, `总番应为 7, 实际 ${score.fan}`);
 });
 
-test('碰碰胡 + 断幺 + 三暗刻 叠加', () => {
+test('碰碰胡 + 断幺 + 四暗刻 叠加 (R-05: 4 组暗刻取最高档)', () => {
   const concealed = makeTiles([
     ['wan', 2],
     ['wan', 2],
@@ -348,8 +351,11 @@ test('碰碰胡 + 断幺 + 三暗刻 叠加', () => {
   const score = calcScore({ concealed, melds: [], selfDraw: true });
   const names = score.breakdown.map((b) => b.name);
   assert.ok(names.includes('碰碰胡'), '应含碰碰胡');
-  assert.ok(names.includes('三暗刻'), '应含三暗刻');
-  // 不应含断幺 (有 2/3/4/5/6 无 1/9/字 → 应有断幺)
+  assert.ok(names.includes('四暗刻'), '4 组暗刻应计四暗刻');
+  // 档位互斥: 四暗刻不再同时计三暗刻/双暗刻
+  assert.ok(!names.includes('三暗刻'), '四暗刻不应再叠加三暗刻');
+  assert.ok(!names.includes('双暗刻'), '四暗刻不应再叠加双暗刻');
+  // 全 2-6 无 1/9/字 → 断幺
   assert.ok(names.includes('断幺'), '应含断幺');
 });
 
@@ -405,31 +411,28 @@ test('自摸 + 庄家 + 门前清 + 不求人 叠加', () => {
 // === 番型不重复计算测试 ===
 
 test('断幺不与无字重复叠加', () => {
-  // 全 2-8 筒子, 无 1/9/字 → 断幺 + 无字 (但无字不应叠加因有断幺)
-  // 实际: 有断幺时 hasTerminalOrHonor = false, 无字分支不执行
+  // 顺子 + 暗刻 + 对子, 全 2-7 无 1/9/字 (非七对, 走面子拆分口径)。
+  // 断幺成立时 hasTerminalOrHonor=false, 无字分支不执行, 二者不重复计番。
   const concealed = makeTiles([
-    ['tong', 2],
+    ['wan', 2],
+    ['wan', 3],
+    ['wan', 4],
     ['tong', 3],
     ['tong', 4],
     ['tong', 5],
-    ['tong', 6],
+    ['tiao', 4],
+    ['tiao', 5],
+    ['tiao', 6],
     ['tong', 7],
-    ['tong', 2],
-    ['tong', 3],
-    ['tong', 4],
-    ['tong', 5],
-    ['tong', 6],
     ['tong', 7],
-    ['tong', 8],
-    ['tong', 8],
+    ['tong', 7],
+    ['wan', 5],
+    ['wan', 5],
   ]);
   const score = calcScore({ concealed, melds: [], selfDraw: true });
   const names = score.breakdown.map((b) => b.name);
   assert.ok(names.includes('断幺'), '应含断幺');
-  // 无字分支只在 hasTerminalOrHonor=true 时执行, 断幺时 hasTerminalOrHonor=false, 无字不叠加
-  // 但检查: 当无 1/9 时 hasTerminalOrHonor 仅检查字 → 有字则 true
-  // 这里无字 → hasTerminalOrHonor = false → 无字不执行
-  // OK
+  assert.ok(!names.includes('无字'), '断幺时无字不应叠加');
 });
 
 test('三暗刻不与双暗刻同时计算', () => {

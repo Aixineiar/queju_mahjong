@@ -198,14 +198,14 @@ test('records: listGameRecords / readGameRecord — 列表元信息 + 全文读�
   assert.ok(listed.length, 'listGameRecords 应列出刚落的战报');
   const meta = listed[0];
   assert.ok(typeof meta.id === 'string' && (meta.id as string).includes('/'), 'id 应形如 day/file.json');
-  // 全文读取
-  const full = readGameRecord(meta.id);
+  // 全文读取 (S-11: 异步返回)
+  const full = await readGameRecord(meta.id);
   assert.ok(full, 'readGameRecord 应能读取全文');
   assert.equal(full && full.marker, 'detail-probe');
   // 非法 id / 路径穿越全部拒绝
-  assert.equal(readGameRecord('../secrets.json'), null, '穿越 id 应被拒');
-  assert.equal(readGameRecord('no-such-day/record-1-a.json'), null, '不存在的 id 应返回 null');
-  assert.equal(readGameRecord(42), null, '非字符串 id 应返回 null');
+  assert.equal(await readGameRecord('../secrets.json'), null, '穿越 id 应被拒');
+  assert.equal(await readGameRecord('no-such-day/record-1-a.json'), null, '不存在的 id 应返回 null');
+  assert.equal(await readGameRecord(42), null, '非字符串 id 应返回 null');
   // 列表条目不含手牌明细 (元信息口径)
   assert.ok(!('lastWinBc' in meta), '列表条目不应带完整 lastWinBc');
 });

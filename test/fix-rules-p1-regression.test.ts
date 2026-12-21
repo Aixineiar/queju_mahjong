@@ -66,7 +66,8 @@ test('RULE-05 a: 四暗杠 + 点炮单钓 → 不含全求人 (门前清保留�
   assert.ok(!names.includes('全求人'), `四暗杠不得计全求人, 实际: ${names.join('、')}`);
   assert.ok(names.includes('门前清'), '暗杠不破门前清');
   assert.ok(!(names.includes('全求人') && names.includes('门前清')), '全求人与门前清不得并存');
-  assert.equal(r.fan, 7, `原 fan=9 去掉全求人2 → 7, 实际 ${r.fan} (${names.join('、')})`);
+  // R-05: 4 组暗刻计四暗刻 6 番; 碰碰胡2 + 缺一门1 + 门前清1 + 单钓将1 + 四暗刻6 = 11
+  assert.equal(r.fan, 11, `实际 ${r.fan} (${names.join('、')})`);
 });
 
 test('RULE-05 b: 3明碰 + 1暗杠 + 点炮单钓 → 不含全求人', () => {

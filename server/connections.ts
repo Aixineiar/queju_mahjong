@@ -46,6 +46,8 @@ export interface Connections {
   totalConnections(): number;
   /** 全员断线兜底检查 (按房间) */
   checkAllDisconnected(room: Room): void;
+  /** S-09: 清理已脱离注册表房间的兜底定时器; 返回清理条目数 */
+  sweepOrphanTimers(): number;
   startHeartbeat(): void;
 }
 
@@ -136,8 +138,25 @@ export function setupConnections(httpServer: http.Server, deps: ConnectionsDeps)
     }
   }
 
+  // S-09: 清理已脱离注册表房间的残留定时器条目 (孤儿房间引用随条目一并释放);
+  // 定时器回调内本会自删条目, 这里兜底回收在清扫周期内已经失效的项。
+  function sweepOrphanTimers(): number {
+    const registered = new Set(deps.allRooms().map((r) => r.code));
+    let removed = 0;
+    for (const code of [...allDisconnectedTimers.keys()]) {
+      if (!registered.has(code)) {
+        const t = allDisconnectedTimers.get(code);
+        if (t) clearTimeout(t);
+        allDisconnectedTimers.delete(code);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
   // ---- 空房间清扫 (多房间回收) ----
   function sweepEmptyRooms() {
+    sweepOrphanTimers();
     for (const room of deps.allRooms()) {
       if (room.code === '') continue; // 默认房间永驻
       const hasOccupant = room.seats.some((s) => s !== null);
@@ -150,6 +169,10 @@ export function setupConnections(httpServer: http.Server, deps: ConnectionsDeps)
         }
       }
       if (!hasBoundClient) {
+        // 回收前显式取消并删除该房间的兜底定时器, 不残留 detached 房间引用
+        const t = allDisconnectedTimers.get(room.code);
+        if (t) clearTimeout(t);
+        allDisconnectedTimers.delete(room.code);
         logger.info('ws', '回收空房间', { room: room.code });
         deps.removeRoom(room.code);
       }
@@ -368,6 +391,7 @@ export function setupConnections(httpServer: http.Server, deps: ConnectionsDeps)
     wss,
     totalConnections: () => totalConnections,
     checkAllDisconnected,
+    sweepOrphanTimers,
     startHeartbeat,
   };
 }

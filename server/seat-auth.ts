@@ -10,6 +10,7 @@
 // 收紧, 原玩家入座后 3 秒内任何同名者可无 token 走 joinRefresh 直接踢座。
 // ------------------------------------------------------------
 import { logger } from './logger.ts';
+import { safeEqual } from './security.ts';
 import type { Seat } from './types.ts';
 
 /** token 发放后的无 token 宽限期 (ms) */
@@ -26,5 +27,5 @@ export function seatTokenMatches(seat: Seat, incomingToken: string | undefined):
     logger.info('security', '宽限期内允许无 token 重连 (座位无存活连接)', { name: seat.name });
     return true;
   }
-  return incomingToken === seat.seatToken;
+  return safeEqual(incomingToken, seat.seatToken);
 }

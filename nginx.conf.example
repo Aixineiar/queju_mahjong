@@ -57,6 +57,8 @@ server {
     location ~ ^/(health|metrics|api/rooms)$ {
         proxy_pass http://queju_backend;
         proxy_set_header Host $host;
+        # S-10: 传递原始协议 (http/https), 后端据此生成正确的绝对链接/安全判断
+        proxy_set_header X-Forwarded-Proto $scheme;
         access_log off;
     }
 

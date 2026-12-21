@@ -91,7 +91,17 @@ test('ckong: 合法 4 张 → 成功, 副露 4 张 + 杠后补牌 1 张', () => 
   assert.equal(core.handCounts[0], 1, '杠后应从牌尾补 1 张');
   assert.equal(core.hands[0].length, 1);
   assert.equal(core.hands[0][0].id, 200, '补到的应是牌墙末尾那张');
-  assert.equal(h.ofType('meldBc').length, 1);
+  // R-02: 暗杠广播按接收者分两版 —— 牌主收真实牌面, 非牌主只收背面。
+  const meldMsgs = h.ofType('meldBc');
+  assert.equal(meldMsgs.length, 2, '应下发牌主/非牌主两版广播');
+  const ownerView = meldMsgs.find((m) =>
+    (m.tiles as Array<{ id: number; isBack?: boolean }>).some((t) => typeof t.id === 'number')
+  );
+  const otherView = meldMsgs.find((m) =>
+    (m.tiles as Array<{ id?: number; isBack: boolean }>).every((t) => t.isBack === true)
+  );
+  assert.ok(ownerView, '牌主视图应携带真实暗杠牌面');
+  assert.ok(otherView, '非牌主视图应只携带背面标记, 不带牌值');
 });
 
 test('ckong: 5 张同牌 (理论不可达) → false 且手牌原样保留', () => {

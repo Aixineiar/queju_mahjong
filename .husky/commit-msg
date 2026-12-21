@@ -1,0 +1,3 @@
+#!/bin/sh
+# husky 9: Conventional Commits 门禁（直接以 node 调用 commitlint）
+node node_modules/@commitlint/cli/cli.js --edit "$1"

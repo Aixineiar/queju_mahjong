@@ -54,7 +54,7 @@ export interface SelfOptionsOpts {
  * 我的暗手牌; 因此这里预先把可见张数扣掉: available = 4 - visible - myHand。
  * 直接把可见计数原样传进去会把语义反向 (可见越多, 剩余越多)。
  */
-function toTenpaiCounts(visible?: Record<string, number> | null): Record<string, number> | null {
+export function toTenpaiCounts(visible?: Record<string, number> | null): Record<string, number> | null {
   if (!visible) return null;
   const out: Record<string, number> = {};
   for (const [key, count] of Object.entries(visible)) {

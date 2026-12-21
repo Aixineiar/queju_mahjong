@@ -37,6 +37,69 @@ const LIST_CACHE_TTL_MS = 5000;
 const LIST_MAX_ENTRIES = 500;
 let listCache: { at: number; records: Array<Record<string, unknown>>; cap: number } | null = null;
 
+// ---- S-01 留存上限与清理 ----
+/** 战报条数上限 (GAME_RECORDS_MAX, 默认 5000); 超出后按最旧淘汰 */
+const parsedMaxEntries = parseInt(process.env.GAME_RECORDS_MAX || '5000', 10);
+export const RECORDS_MAX_ENTRIES = Number.isFinite(parsedMaxEntries) && parsedMaxEntries > 0 ? parsedMaxEntries : 5000;
+/** 战报保留天数 (GAME_RECORDS_MAX_AGE_DAYS, 默认 30); 过期日目录整目录清理 */
+const parsedMaxAgeDays = parseInt(process.env.GAME_RECORDS_MAX_AGE_DAYS || '30', 10);
+export const RECORDS_MAX_AGE_DAYS = Number.isFinite(parsedMaxAgeDays) && parsedMaxAgeDays > 0 ? parsedMaxAgeDays : 30;
+/** S-11 单条战报读取体积上限 (2MB): 超出视为异常大战报, 拒绝读取, 不进内存 */
+export const MAX_RECORD_BYTES = 2 * 1024 * 1024;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 战报留存清理 (S-01): 先整目录删除过期日, 再按条数上限淘汰最旧记录。
+ * 任何单步失败静默跳过, 不影响对局; 由写入回调触发, 不在请求线程内做扫描阻塞。
+ */
+async function pruneOldRecords(): Promise<void> {
+  let days: string[] = [];
+  try {
+    const entries = await fs.promises.readdir(RECORDS_ROOT, { withFileTypes: true });
+    days = entries
+      .filter((d) => d.isDirectory() && RECORD_DAY_RE.test(d.name))
+      .map((d) => d.name)
+      .sort();
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  const aliveDays: string[] = [];
+  for (const day of days) {
+    const dayMs = Date.parse(`${day}T00:00:00Z`);
+    if (Number.isFinite(dayMs) && now - dayMs > RECORDS_MAX_AGE_DAYS * DAY_MS) {
+      await fs.promises.rm(path.join(RECORDS_ROOT, day), { recursive: true, force: true }).catch(() => {});
+    } else {
+      aliveDays.push(day);
+    }
+  }
+  // 条数上限: 汇总存活记录按 mtime 升序, 超出最旧删除
+  const files: Array<{ day: string; file: string; mtimeMs: number }> = [];
+  for (const day of aliveDays) {
+    let names: string[] = [];
+    try {
+      names = (await fs.promises.readdir(path.join(RECORDS_ROOT, day))).filter((f) => RECORD_FILE_RE.test(f));
+    } catch {
+      continue;
+    }
+    for (const file of names) {
+      try {
+        const st = await fs.promises.stat(path.join(RECORDS_ROOT, day, file));
+        files.push({ day, file, mtimeMs: st.mtimeMs });
+      } catch {
+        /* 单条 stat 失败跳过 */
+      }
+    }
+  }
+  if (files.length <= RECORDS_MAX_ENTRIES) return;
+  files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  const remove = files.slice(0, files.length - RECORDS_MAX_ENTRIES);
+  for (const r of remove) {
+    await fs.promises.rm(path.join(RECORDS_ROOT, r.day, r.file), { force: true }).catch(() => {});
+  }
+}
+
 export function writeGameRecord(payload: Record<string, unknown>): void {
   if (!RECORDS_ENABLED) return;
   try {
@@ -48,6 +111,8 @@ export function writeGameRecord(payload: Record<string, unknown>): void {
     fs.writeFile(file, JSON.stringify({ savedAt: now.toISOString(), ...payload }, null, 2), () => {
       // 落盘完成后让列表缓存失效, 否则刚打完的一局最多 5s 才出现在回放页
       listCache = null;
+      // S-01: 写入后异步清理过期/超量战报, 不阻塞对局与本请求
+      void pruneOldRecords().catch(() => {});
     });
   } catch {
     /* 目录创建失败等, 静默忽略 */
@@ -148,11 +213,11 @@ export async function listGameRecords(limit = 100): Promise<Array<Record<string,
 }
 
 /**
- * 读取单条战报全文。
+ * 读取单条战报全文 (S-11: 异步读盘 + 体积上限)。
  * @param id 形如 "2026-09-05/record-1788598551352-efa8.json"
- * @returns 战报对象; 不存在/非法/损坏时返回 null
+ * @returns 战报对象 Promise; 不存在/非法/损坏/超限时返回 null
  */
-export function readGameRecord(id: unknown): Record<string, unknown> | null {
+export async function readGameRecord(id: unknown): Promise<Record<string, unknown> | null> {
   if (!RECORDS_ENABLED || typeof id !== 'string') return null;
   const [day, file] = id.split('/');
   // 双重校验: 段格式白名单 + 解析后确认仍在 RECORDS_ROOT 内
@@ -161,7 +226,11 @@ export function readGameRecord(id: unknown): Record<string, unknown> | null {
   const rel = path.relative(RECORDS_ROOT, filePath);
   if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
   try {
-    return JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, unknown>;
+    const st = await fs.promises.stat(filePath);
+    // 体积闸门: 异常大战报不进内存, 也不阻塞事件循环 (同步 readFileSync 已移除)
+    if (!st.isFile() || st.size > MAX_RECORD_BYTES) return null;
+    const raw = await fs.promises.readFile(filePath, 'utf8');
+    return JSON.parse(raw) as Record<string, unknown>;
   } catch {
     return null;
   }
