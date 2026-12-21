@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================
-// scripts/platform-gates-browser-selftest.ts — 门禁端到端正/反例验证 (真实浏览器)
+// scripts/gates/platform-gates-browser-selftest.ts — 门禁端到端正/反例验证 (真实浏览器)
 // ------------------------------------------------------------
 // 作用: 在本机真实浏览器 + 真实测试服务端上验证平台门禁既能通过、也能对坏情况失败:
 //   1. perf 缺基线 → exit 2 / missing-baseline (不写基线，不冒充通过)
@@ -23,9 +23,9 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { DEFAULT_ARTIFACT_ROOT, ROOT, sleep } from './platform-gates-common.mjs';
-import { findChromeInfo } from './_chrome.mjs';
-import { runPerfBench } from './perf-bench.ts';
-import { runVisualRegression } from './visual-regression.ts';
+import { findChromeInfo } from '../lib/chrome-launcher.mjs';
+import { runPerfBench } from '../perf/perf-bench.ts';
+import { runVisualRegression } from '../e2e/visual-regression.ts';
 
 const OUT_ROOT = path.resolve(process.env.SELFTEST_OUT_DIR || path.join(DEFAULT_ARTIFACT_ROOT, 'selftest'));
 const LOG_DIR = path.join(OUT_ROOT, 'logs');

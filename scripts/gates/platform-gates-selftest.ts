@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // ============================================================
-// scripts/platform-gates-selftest.ts — 平台门禁纯逻辑自测 (无需浏览器/服务端)
+// scripts/gates/platform-gates-selftest.ts — 平台门禁纯逻辑自测 (无需浏览器/服务端)
 // ------------------------------------------------------------
 // 覆盖: PNG 编解码(5 种过滤器/RGB/灰度+Alpha/CRC/截断/不支持格式)、逐像素比较与
 // 分块 SSIM(1% 区域改动可检出/同文件大小不同像素可检出/尺寸不一致/容差)、
 // 真实帧间隔统计、性能门禁判定(通过/卡顿失败/缺基线失败/软件渲染失败/基线容差)、
 // 浏览器探测候选与严格/宽松策略。
-// 运行: npm run test:platform-gates 或 node scripts/platform-gates-selftest.ts
+// 运行: npm run test:platform-gates 或 node scripts/gates/platform-gates-selftest.ts
 // ============================================================
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
@@ -37,7 +37,7 @@ import {
   softwareGlRequested,
   strictBrowserRequired,
 } from './platform-gates-common.mjs';
-import { browserKind, findChromeInfo, systemCandidates } from './_chrome.mjs';
+import { browserKind, findChromeInfo, systemCandidates } from '../lib/chrome-launcher.mjs';
 
 let passedCount = 0;
 const failures: string[] = [];

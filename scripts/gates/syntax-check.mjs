@@ -1,5 +1,5 @@
 // ============================================================
-// scripts/syntax-check.mjs — node --check 批量语法检查 (跨平台)
+// scripts/gates/syntax-check.mjs — node --check 批量语法检查 (跨平台)
 // ------------------------------------------------------------
 // 不要退回 package.json 里的 bash for 循环:
 //   1. Windows npm (cmd shell) 下 for 循环语法直接报错, 本地永远跑不了;
@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const root = path.resolve(import.meta.dirname, '..');
+const root = path.resolve(import.meta.dirname, '../..');
 
 /** 展开 'dir/*.ext' 形式的 glob (单层目录) */
 function expand(glob) {

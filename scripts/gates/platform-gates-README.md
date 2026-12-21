@@ -18,7 +18,7 @@
 | 移动端静默通过          | 导航超时；服务端不可达打印 skip exit 0；读不到 `__sceneRefs`/`camera` 时 `camDist == null` 被当作通过                                   | 服务端不可达 `exit 2`；要求场景/相机/controls/renderer 存在且真实渲染；相机距离须在 [11.5, 34.5]（竖屏/横屏档位实测 25.65/24.18）；控制台错误（过滤 favicon/WebGL/GPU/Autoplay 提示）与未捕获异常均失败                                                                                                                   |
 | CI 声明不一致           | 托管 ubuntu runner 上声称严格 FPS 门禁（实际首跑只写基线），视觉步骤 `continue-on-error: true`                                          | 移除托管 CI 中不真实的 GPU 性能步骤与不阻塞的视觉步骤，写明原因与 GPU/自托管 runner 执行命令；托管 CI 仅运行无浏览器的 `npm run test:platform-gates` 纯逻辑自测。覆盖率步骤的 `continue-on-error` 属 PERF-04/P1 范围未改，注释保持清楚                                                                                    |
 
-## 2. 性能门禁（scripts/perf-bench.ts）
+## 2. 性能门禁（scripts/perf/perf-bench.ts）
 
 ```powershell
 # 先起测试服务端（CI 本地示例；端口可自定，需与 URL 一致）
@@ -32,7 +32,7 @@ $env:PERF_BASELINE="$PWD/tmp/nonexistent-baseline.json"
 npm run test:perf -- 'http://127.0.0.1:18080/game.html?seat=0&name=PerfTest' 200
 ```
 
-- 直接运行：`node scripts/perf-bench.ts [url] [frames] [--update-baseline]`；默认 `url=http://localhost:8080/game.html?seat=0&name=PerfTest`、`frames=1000`（`frames` 须为 ≥10 的整数）。
+- 直接运行：`node scripts/perf/perf-bench.ts [url] [frames] [--update-baseline]`；默认 `url=http://localhost:8080/game.html?seat=0&name=PerfTest`、`frames=1000`（`frames` 须为 ≥10 的整数）。
 - 游戏页自动补 `dbg=1`（只用于读取就绪/渲染器信息，不改玩法与渲染路径）。
 
 ### 判定规则（全部满足才 `pass`）
@@ -69,7 +69,7 @@ npm run test:perf -- 'http://127.0.0.1:18080/game.html?seat=0&name=PerfTest' 200
 
 退出码：`0` 门禁通过，或显式基线更新成功（结果 `verdict=baseline-updated`、`gate.evaluated=false`、`gate.passed=null`，**不是通过**）；`1` 门禁失败（含采样异常/不完整）；`2` 缺基线、配置错误、浏览器不可用/启动失败。
 
-## 3. 视觉回归门禁（scripts/visual-regression.ts）
+## 3. 视觉回归门禁（scripts/e2e/visual-regression.ts）
 
 ```powershell
 $env:PORT='18081'   # 或 TEST_PORT；默认 18081
@@ -108,11 +108,11 @@ npm run test:visual
 
 注入后实测（虚拟时钟）：同一基线下连续两次门禁复跑，5 场景全部差异像素 0/1,024,000、SSIM=1.0、MAE=0、maxChannelDelta=0（逐像素一致）；CLI 基线更新 30.3s、两次门禁各约 29.6s。注意这不会放过真实回归：注入可见 DOM 覆盖层后真实截图在 `game-seat0` 产生 32,000/1,024,000 = 3.125% 差异像素（maxChannelDelta 241）并触发 `pixel-diff-ratio-exceeded` 与 `ssim-below-min` 失败、产出差异图，其余场景仍通过（见 §6 证据）。基线/阈值仍与机器、GPU、缩放、字体环境相关，应同环境生成并同环境比较；记录 `rendererDrift` 用于提示基线渲染器与当前不同。局限：虚拟时钟把视觉画面固定在启动后 8s 虚拟时刻（约 480 帧的固定步进），不覆盖长时动画/滚动时序/真实点击交互后的动态过程；门禁针对稳态布局与渲染回归。
 
-## 4. 移动端模拟冒烟（scripts/mobile-smoke.mjs）
+## 4. 移动端模拟冒烟（scripts/e2e/mobile-smoke.mjs）
 
 ```powershell
 $env:NODE_ENV='test'; $env:PORT='18080'; node server.ts   # 另开终端
-npm run test:mobile        # 或 TEST_PORT=18080 node scripts/mobile-smoke.mjs
+npm run test:mobile        # 或 TEST_PORT=18080 node scripts/e2e/mobile-smoke.mjs
 ```
 
 - URL：`http://127.0.0.1:<port>/game.html?mode=single&seat=0&name=Mobile&dbg=1`；视口 375×667@2（竖屏）与 812×375@2（横屏）。
@@ -128,8 +128,8 @@ npm run test:platform-gates            # 无需浏览器/服务端，40 项断�
 npm run test:platform-gates:browser    # 真实浏览器 + 自起隔离测试服务端，正/反例端到端
 ```
 
-- `scripts/platform-gates-selftest.ts`（无浏览器）：PNG 编解码 5 种过滤器/RGB/灰度+Alpha/CRC 损坏/截断/不支持格式；逐像素比较（相同、约 1% 区域改动检出、同文件大小不同像素检出、容差、Alpha、尺寸不一致）；SSIM 单调性与差异图；帧间隔统计与百分位；性能门禁通过/每帧卡顿失败/外部瞬时卡顿不误杀/系统性变慢失败/FPS 阈值/缺基线/更快不失败/相对容差边界/+5ms 兜底/帧数不足/软件渲染/基线不兼容/基线数值非法；浏览器候选与策略。
-- `scripts/platform-gates-browser-selftest.ts`：随机空闲端口自起 `NODE_ENV=test` 测试服务端（独立记录目录），依次验证：perf 缺基线 exit 2 且不写基线 → 显式建基线 `baseline-updated` → 正常门禁通过 → `runPerfBench({jankMs:55})` 每帧真实主线程忙等 55ms 后完整 240 帧仍被门禁判失败；visual 缺基线 exit 2 → 显式建 5 场景基线 → 正常 5 场景通过 → `runVisualRegression({injectOverlay:{scenario:'game-seat0'}})` 真实 DOM 覆盖层导致截图失败并产出差异图。产物在 `test-results/platform-gates/selftest/`（含 `selftest-summary.json` 与每例日志）。
+- `scripts/gates/platform-gates-selftest.ts`（无浏览器）：PNG 编解码 5 种过滤器/RGB/灰度+Alpha/CRC 损坏/截断/不支持格式；逐像素比较（相同、约 1% 区域改动检出、同文件大小不同像素检出、容差、Alpha、尺寸不一致）；SSIM 单调性与差异图；帧间隔统计与百分位；性能门禁通过/每帧卡顿失败/外部瞬时卡顿不误杀/系统性变慢失败/FPS 阈值/缺基线/更快不失败/相对容差边界/+5ms 兜底/帧数不足/软件渲染/基线不兼容/基线数值非法；浏览器候选与策略。
+- `scripts/gates/platform-gates-browser-selftest.ts`：随机空闲端口自起 `NODE_ENV=test` 测试服务端（独立记录目录），依次验证：perf 缺基线 exit 2 且不写基线 → 显式建基线 `baseline-updated` → 正常门禁通过 → `runPerfBench({jankMs:55})` 每帧真实主线程忙等 55ms 后完整 240 帧仍被门禁判失败；visual 缺基线 exit 2 → 显式建 5 场景基线 → 正常 5 场景通过 → `runVisualRegression({injectOverlay:{scenario:'game-seat0'}})` 真实 DOM 覆盖层导致截图失败并产出差异图。产物在 `test-results/platform-gates/selftest/`（含 `selftest-summary.json` 与每例日志）。
 - 注入入口只在导出的测试函数参数中（`jankMs` / `injectOverlay`），CLI 不暴露任何放宽/注入/跳过的开关；`PERF_SOFTWARE=1` 也不能通过硬件 GPU 门禁。
 
 ## 6. 已验证环境、证据与限制

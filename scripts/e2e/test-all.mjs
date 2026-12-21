@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================
-// scripts/test-all.mjs — 一键全量回归 (unit + e2e + multi-round + anomaly)
+// scripts/e2e/test-all.mjs — 一键全量回归 (unit + e2e + multi-round + anomaly)
 // ------------------------------------------------------------
 // 顺序执行并把失败聚合到退出码:
 //   1. 单元测试 (npm test)
@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PORT = process.env.TEST_PORT || process.env.PORT || '18080';
 const RESULTS = [];
 
@@ -65,8 +65,8 @@ async function main() {
   let multiOk = false;
   try {
     if (serverOk) {
-      e2eOk = await run('e2e 加速场景', 'node', ['scripts/e2e-accelerated.ts'], { PORT, NODE_ENV: 'test' });
-      multiOk = await run('多局稳定性', 'node', ['scripts/test-multi-round.ts'], { PORT, NODE_ENV: 'test' });
+      e2eOk = await run('e2e 加速场景', 'node', ['scripts/e2e/e2e-accelerated.ts'], { PORT, NODE_ENV: 'test' });
+      multiOk = await run('多局稳定性', 'node', ['scripts/e2e/test-multi-round.ts'], { PORT, NODE_ENV: 'test' });
     }
   } finally {
     server.kill();
@@ -80,7 +80,7 @@ async function main() {
     }, 1500).unref();
   }
 
-  const anomalyOk = await run('异常注入', 'node', ['scripts/_anomaly_tests.ts'], {
+  const anomalyOk = await run('异常注入', 'node', ['scripts/e2e/anomaly-tests.ts'], {
     TEST_PORT: String(Number(PORT) + 1),
     NODE_ENV: 'test',
   });

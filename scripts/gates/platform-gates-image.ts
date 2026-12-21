@@ -1,5 +1,5 @@
 // ============================================================
-// scripts/platform-gates-image.ts — 无第三方依赖的 PNG 编解码与像素级视觉比较
+// scripts/gates/platform-gates-image.ts — 无第三方依赖的 PNG 编解码与像素级视觉比较
 // ------------------------------------------------------------
 // 仅用 node:zlib 实现，供 visual-regression.ts 与 platform-gates-selftest.ts 使用:
 //   - decodePng: 支持 8-bit 灰度/RGB/灰度+Alpha/RGBA、非隔行; 校验每个 chunk 的 CRC;

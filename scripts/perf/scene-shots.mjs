@@ -1,6 +1,6 @@
 // 最终验收截图: 多角度, 用于人工比对
 import puppeteer from 'puppeteer';
-import { requireChromeOrSkip } from './_chrome.mjs';
+import { requireChromeOrSkip } from '../lib/chrome-launcher.mjs';
 import fs from 'node:fs';
 const PORT = process.env.TEST_PORT || process.env.PORT || '18080';
 const OUT = process.argv[2] || 'screenshots/scene-v8';

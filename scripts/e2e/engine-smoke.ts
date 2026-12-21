@@ -5,11 +5,11 @@
  *
  * 单机引擎必须保持可在 Node 下被导入 (它 import '/lib/*.ts' 绝对 URL,
  * Node 本身无法解析), 否则它与 server.ts 的流程实现会悄悄漂移。
- * 本脚本配合 scripts/_lib-resolver.mjs 完成该目标。
+ * 本脚本配合 scripts/lib/lib-resolver.mjs 完成该目标。
  *
- * 用法: node --import ./scripts/_lib-resolver.mjs scripts/engine-smoke.ts
+ * 用法: node --import ./scripts/lib/lib-resolver.mjs scripts/e2e/engine-smoke.ts
  */
-import { LocalEngine } from '../public/src/single-player/engine.ts';
+import { LocalEngine } from '../../public/src/single-player/engine.ts';
 
 const HUMAN_SEAT = 0;
 const MAX_DISCARDS = 8;

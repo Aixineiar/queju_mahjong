@@ -191,14 +191,14 @@ export default [
   {
     // 测试脚本 (test harness) 放宽规则 — 测试代码允许 any (模拟数据/动态消息)
     files: [
-      'scripts/_anomaly_tests.ts',
-      'scripts/e2e-accelerated.ts',
-      'scripts/engine-smoke.ts',
-      'scripts/perf-bench.ts',
-      'scripts/test-multi-round.ts',
-      'scripts/visual-regression.ts',
-      'test/*.test.ts',
-      'test/*.mjs',
+      'scripts/e2e/anomaly-tests.ts',
+      'scripts/e2e/e2e-accelerated.ts',
+      'scripts/e2e/engine-smoke.ts',
+      'scripts/perf/perf-bench.ts',
+      'scripts/e2e/test-multi-round.ts',
+      'scripts/e2e/visual-regression.ts',
+      'test/unit/*.test.ts',
+      'test/probes/*.mjs',
     ],
     rules: {
       '@typescript-eslint/no-unused-vars': 'off',

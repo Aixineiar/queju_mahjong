@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================
-// scripts/check-licenses.mjs — 依赖许可证合规门禁（无第三方依赖）
+// scripts/gates/check-licenses.mjs — 依赖许可证合规门禁（无第三方依赖）
 // ------------------------------------------------------------
 // 从 package-lock.json 的 lockfileVersion 3 `packages` 清单读取许可证字段:
 //   - 生产依赖 (dependencies): 禁止 GPL / AGPL / LGPL / Unlicense / WTFPL,
@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
 if (lock.lockfileVersion !== 3 || !lock.packages) {
   console.error('license:check 需要 lockfileVersion 3 的 package-lock.json');

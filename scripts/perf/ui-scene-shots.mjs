@@ -1,18 +1,18 @@
 // ============================================================
-// scripts/ui-scene-shots.mjs — 场景/UI 重构验收截图工具
+// scripts/perf/ui-scene-shots.mjs — 场景/UI 重构验收截图工具
 // ------------------------------------------------------------
 // 用本机 Edge headless (SwiftShader WebGL) 对真实页面截图:
 //   · 3D 机位: 默认 3/4、俯视、抬头看天花、吊灯近景、四座位方位、桌面近景
 //   · UI: 桌面 1400×900 / 1024×768 / 手机 390×844 / 横屏 844×390
 // 用法:
-//   node scripts/ui-scene-shots.mjs [--url=...] [--out=screenshots/ui-scene] [--views=all]
+//   node scripts/perf/ui-scene-shots.mjs [--url=...] [--out=screenshots/ui-scene] [--views=all]
 //        [--ui=no] [--wait=9000] [--tag=baseline]
 // 视口可用 --w/--h 覆盖 (默认 1400×900)。
 // 输出 metrics.json: renderer.info (draw calls / triangles) + 1s rAF 帧数。
 // 该文件保留为长期工具, 请勿删除。
 // ============================================================
 import puppeteer from 'puppeteer';
-import { requireChromeOrSkip } from './_chrome.mjs';
+import { requireChromeOrSkip } from '../lib/chrome-launcher.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';

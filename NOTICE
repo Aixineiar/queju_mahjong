@@ -105,7 +105,7 @@ Copyright (c) 2024-2026 queju-mahjong contributors
 
 === 许可证核对 ===
 
-许可证清单由 `scripts/check-licenses.mjs` 自动核对，运行：
+许可证清单由 `scripts/gates/check-licenses.mjs` 自动核对，运行：
 
   npm run license:check
 

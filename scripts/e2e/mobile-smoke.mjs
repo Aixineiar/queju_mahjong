@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================
-// scripts/mobile-smoke.mjs — 移动端视口设备模拟冒烟 (实验性)
+// scripts/e2e/mobile-smoke.mjs — 移动端视口设备模拟冒烟 (实验性)
 // ------------------------------------------------------------
 // 真机尚未验证；这里用 DevTools 设备模拟跑两种常见尺寸:
 //   375×667 (竖屏) / 812×375 (横屏)
@@ -14,7 +14,7 @@
 //
 // 用法:
 //   NODE_ENV=test PORT=18080 node server.ts        # 另开终端
-//   node scripts/mobile-smoke.mjs                  # 或 npm run test:mobile
+//   node scripts/e2e/mobile-smoke.mjs                  # 或 npm run test:mobile
 // 环境变量: TEST_PORT || PORT (默认 18080) / MOBILE_OUT_DIR / MOBILE_SETTLE_MS=2500 /
 //           MOBILE_NAV_TIMEOUT_MS=60000 / MOBILE_READY_TIMEOUT_MS=90000 /
 //           PERF_SOFTWARE=1 显式软件渲染对照 (默认硬件 GPU) / REQUIRE_CHROME=1 严格 (默认即严格);
@@ -37,8 +37,8 @@ import {
   softwareGlRequested,
   strictBrowserRequired,
   waitForAppReady,
-} from './platform-gates-common.mjs';
-import { requireChromeOrSkip } from './_chrome.mjs';
+} from '../gates/platform-gates-common.mjs';
+import { requireChromeOrSkip } from '../lib/chrome-launcher.mjs';
 
 const PORT = process.env.TEST_PORT || process.env.PORT || '18080';
 const URL = `http://127.0.0.1:${PORT}/game.html?mode=single&seat=0&name=Mobile&dbg=1`;

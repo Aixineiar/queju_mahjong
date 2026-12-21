@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================
-// scripts/fix-platform-cold-start.mjs — PERF-06 首次 3D 页冷启动度量探针
+// scripts/archive/fix-platform-cold-start.mjs — PERF-06 首次 3D 页冷启动度量探针
 // ------------------------------------------------------------
 // 每次运行都 launch 一个全新 Puppeteer 浏览器进程 (全新临时 profile, 冷 shader/资源缓存),
 // 访问生产构建 (NODE_ENV=production 起的隔离测试服务端) 的 game.html?seat=&name=&dbg=1&perf=1,
@@ -13,7 +13,7 @@
 // 不修改生产代码行为; 仅测试 harness 注入只读观察探针。
 //
 // 用法:
-//   node scripts/fix-platform-cold-start.mjs --label=before --runs=3
+//   node scripts/archive/fix-platform-cold-start.mjs --label=before --runs=3
 //   (或 --label=after --runs=5; 需先 npm run build; dist/game.html 必须存在)
 // 产物: test-results/platform-gates/p1-evidence/cold-start-<label>.json (或 --out=...)
 // 退出码: 0 完成; 1 浏览器/服务端/场景就绪失败; 2 配置/构建缺失
@@ -23,8 +23,13 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { ROOT, launchGateBrowser, softwareGlRequested, strictBrowserRequired } from './platform-gates-common.mjs';
-import { requireChromeOrSkip } from './_chrome.mjs';
+import {
+  ROOT,
+  launchGateBrowser,
+  softwareGlRequested,
+  strictBrowserRequired,
+} from '../gates/platform-gates-common.mjs';
+import { requireChromeOrSkip } from '../lib/chrome-launcher.mjs';
 
 function parseArgs(argv) {
   const out = {};

@@ -6,7 +6,7 @@
 
 CI 性能/视觉测试工具修复版本；无应用代码改动与阈值变化。
 
-- `scripts/perf-bench.ts` 与 `scripts/visual-regression.ts` 的 Chromium 启动参数对齐同仓截图工具：`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`，适配 CI Chrome 160 的软件 WebGL，修复性能基准采集到 0 帧（rAF 未运行）的问题。
+- `scripts/perf/perf-bench.ts` 与 `scripts/e2e/visual-regression.ts` 的 Chromium 启动参数对齐同仓截图工具：`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`，适配 CI Chrome 160 的软件 WebGL，修复性能基准采集到 0 帧（rAF 未运行）的问题。
 - 修复 `perf-bench.ts` 把 Node 全局 `URL` 类误当成本地 `GAME_URL` 的日志/结果字段，改为输出实际测试 URL。
 - 未更改性能阈值、`npm audit` 门禁、许可证门禁或应用功能。
 
@@ -31,7 +31,7 @@ CI 工作流修复版本；无应用代码改动。
 
 ### CI 与工具链
 
-- 移除停止维护的 `license-checker`（其旧依赖链带无法修复的中危漏洞）；新增无第三方依赖的 `scripts/check-licenses.mjs` 检查 `package-lock.json` 的生产依赖许可证，CI 改用 `npm run license:check`，继续阻断 GPL / AGPL / Unlicense / WTFPL。
+- 移除停止维护的 `license-checker`（其旧依赖链带无法修复的中危漏洞）；新增无第三方依赖的 `scripts/gates/check-licenses.mjs` 检查 `package-lock.json` 的生产依赖许可证，CI 改用 `npm run license:check`，继续阻断 GPL / AGPL / Unlicense / WTFPL。
 - 依赖安全审计仍为阻断门禁 `npm audit --audit-level=moderate`，未放宽等级。
 - 升级后 `typecheck` / `lint` / `format:check` / `test:cov` / `build` 通过；`npm test` 270 pass；`npm run test:all` 全绿。
 

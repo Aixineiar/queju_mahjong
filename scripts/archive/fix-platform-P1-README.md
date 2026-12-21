@@ -6,7 +6,7 @@
 
 - 生产/构建：`server/static.ts`（缓存/校验/压缩/条件请求/HEAD/405）、`vite.config.mjs`（构建期预压缩插件 + 移除 `/lib/*.ts` external）、`nginx.conf.example`（移除会覆写/重复后端 Cache-Control 的 expires/add_header，改为透传后端缓存/压缩头并补 X-Forwarded-Proto）。
 - 客户端共享文件（经 lead 逐项放行）：`public/src/network.ts`（仅 startSinglePlayer 内动态 import 单机引擎 + type-only 引用）、`public/src/single-player/engine.ts`（仅 5 处 /lib 导入改相对路径 ../../../lib/，NEW-002 的 selfOptionsTimeFields 保留）、`public/src/main.ts`（首绘让出 rAF→setTimeout(0)→boot3d；initScene({precompile:false})→await warmupScene()→启动主循环/连接；4 个 debug 暴露与 renderPipelineInfo 等全部保留）、`public/src/scene/init.ts`（经 lead 追认：`initScene(opts:{precompile?:boolean})` 默认仍同步预编译；新增导出 async `warmupScene()` 用 Three compileAsync + 首帧 render；仅此）。
-- 覆盖/脚本：`package.json`（新增 test:coverage:node / test:coverage:browser / test:coverage:all；c8 移除 exclude `public/**` 使纯函数客户端 allowlist 真正生效并加入 timing.ts；沿用单写者收口，bake:atlas/check:atlas 保持）、`.github/workflows/ci.yml`（Coverage 步骤移除 continue-on-error 并写明 Node 口径与浏览器覆盖不在托管 CI 运行）、`scripts/fix-platform-browser-coverage.mjs`、`scripts/fix-platform-cold-start.mjs`。
+- 覆盖/脚本：`package.json`（新增 test:coverage:node / test:coverage:browser / test:coverage:all；c8 移除 exclude `public/**` 使纯函数客户端 allowlist 真正生效并加入 timing.ts；沿用单写者收口，bake:atlas/check:atlas 保持）、`.github/workflows/ci.yml`（Coverage 步骤移除 continue-on-error 并写明 Node 口径与浏览器覆盖不在托管 CI 运行）、`scripts/gates/fix-platform-browser-coverage.mjs`、`scripts/archive/fix-platform-cold-start.mjs`。
 - 新增测试：`test/fix-platform-static-delivery.test.ts`（11）、`test/fix-platform-http-layer.test.ts`（6）、`test/fix-platform-connections.test.ts`（8）、`test/fix-platform-timers.test.ts`（6）、`test/fix-platform-client-loading.test.ts`（3 护栏）、`test/fix-platform-boot-order.test.ts`（3 护栏）。
 
 ## 2. PERF-02 静态交付（已实现/验证）
@@ -40,7 +40,7 @@
 - Node 单测覆盖率（`npm run test:cov`，强制门禁 exit 0；383 tests / 383 pass / 0 fail；`test-results/platform-gates/p1-coverage-final.log`）：
   - All files：Lines 91.51% (6859/7495)，Branches 84.72%，Functions 82.42%，Statements 91.51%。
   - connections.ts 97.58%（审计基线 28.95%）；timers.ts 100%（51.78%）；http-api.ts 98.46%（55.89%）；static.ts 97.30%（69.5%，且含本次新增大量分支）。口径变化提示：现 Node 口径真实包含 6 个纯函数客户端模块（constants 92.44%、timing 100%、claim-text 91.66%、wall-positions 63.13%、wall-view 70%、i18n/index 95.16%），非与旧口径完全同集合，对比时应说明。
-- 浏览器侧独立口径（`scripts/fix-platform-browser-coverage.mjs` / `npm run test:coverage:browser`，Puppeteer CDP `Profiler.startPreciseCoverage({callCount:true,detailed:true})`）：真实 Edge 跑 3 个冒烟场景（lobby、联机等待页、单机开局至 play），对已加载的 app 脚本（/src、/lib、/proto）统计 V8 function/range 覆盖并保存每场景原始 scriptCoverage。最终实测（`test-results/platform-gates/browser-coverage/{summary.md,summary.json,raw/*.json}`）：lobby 6 脚本 fn 30/58、联机等待 67 脚本 fn 468/800、单机 73 脚本 fn 548/950；跨场景并集 74 个 app 模块，functions 560/970 = **57.73%**，ranges 1167/2007 = **58.15%**，耗时 16.2s，0 控制台/页面错误。明确限制：仅 3 场景粗粒度执行覆盖，非 TS 源行映射、非全客户端测试套件、依赖 node_modules 仅汇总不逐文件、无头 GPU 环境；不可与 c8 百分比相加或外推为整客户端覆盖率。
+- 浏览器侧独立口径（`scripts/gates/fix-platform-browser-coverage.mjs` / `npm run test:coverage:browser`，Puppeteer CDP `Profiler.startPreciseCoverage({callCount:true,detailed:true})`）：真实 Edge 跑 3 个冒烟场景（lobby、联机等待页、单机开局至 play），对已加载的 app 脚本（/src、/lib、/proto）统计 V8 function/range 覆盖并保存每场景原始 scriptCoverage。最终实测（`test-results/platform-gates/browser-coverage/{summary.md,summary.json,raw/*.json}`）：lobby 6 脚本 fn 30/58、联机等待 67 脚本 fn 468/800、单机 73 脚本 fn 548/950；跨场景并集 74 个 app 模块，functions 560/970 = **57.73%**，ranges 1167/2007 = **58.15%**，耗时 16.2s，0 控制台/页面错误。明确限制：仅 3 场景粗粒度执行覆盖，非 TS 源行映射、非全客户端测试套件、依赖 node_modules 仅汇总不逐文件、无头 GPU 环境；不可与 c8 百分比相加或外推为整客户端覆盖率。
 - CI：`ci.yml` 的 Code coverage 步骤移除 `continue-on-error: true`（`npm run test:cov` 未达阈值真实阻塞），注释说明 Node 口径与浏览器覆盖独立且托管 CI 不运行浏览器覆盖；未新增/夸大托管 CI 能力。
 
 ## 5. PERF-06 首次 3D 冷启动/首帧阻塞（已实现并独立验收，verifier v2.1 §23）
@@ -57,9 +57,9 @@
 - `npm run test:cov`：383 tests / 383 pass / 0 fail，覆盖率门禁 exit 0（`p1-coverage-final.log`）。
 - `npm run typecheck` exit 0；`npm run build` exit 0（100 modules，`engine-BrSdN5YZ.js` 独立懒加载，precompress 9 文件）；改动文件 Prettier check 与 ESLint exit 0。
 - `npm run test:mobile`：最终代码两视口通过（cam 25.65/24.18，0 控制台错误；`p1-evidence/mobile-after.log`）。
-- `node scripts/fix-platform-browser-coverage.mjs`：exit 0，3 场景覆盖与 raw 汇总（见 §4）。
-- `node scripts/fix-platform-cold-start.mjs --label=after-perf06 --runs=5`：exit 0（见 §5）。
-- `node scripts/platform-gates-browser-selftest.ts`：P0 门禁回归（最终结果见 `p1-evidence/platform-gates-final.log` 与 `test-results/platform-gates/selftest/`；需在最终源码上复跑确认 8/8）。
+- `node scripts/gates/fix-platform-browser-coverage.mjs`：exit 0，3 场景覆盖与 raw 汇总（见 §4）。
+- `node scripts/archive/fix-platform-cold-start.mjs --label=after-perf06 --runs=5`：exit 0（见 §5）。
+- `node scripts/gates/platform-gates-browser-selftest.ts`：P0 门禁回归（最终结果见 `p1-evidence/platform-gates-final.log` 与 `test-results/platform-gates/selftest/`；需在最终源码上复跑确认 8/8）。
 - 证据目录：`test-results/platform-gates/p1-evidence/`（prod-static-evidence.json、client-loading-evidence.json、cold-start-before/after、build logs、coverage logs、mobile 输出、probe 脚本）；`test-results/platform-gates/browser-coverage/`；`test-results/platform-gates/selftest/`。以上均为 .gitignore 忽略的本机产物，基线/截图不入库。
 
 ## 7. 给 P1-DOCS 的 README 更新建议

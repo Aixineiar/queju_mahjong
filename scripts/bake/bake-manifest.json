@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generatedBy": "scripts/bake-tile-atlas.py",
+  "generatedBy": "scripts/bake/bake-tile-atlas.py",
   "asset": "public/assets/tiles-atlas.webp",
   "width": 2304,
   "height": 1536,
@@ -17,10 +17,7 @@
   "bytes": 329742,
   "sha256": "247798b4f0ae7ff29d1450dfcf44c08c3280e0f74c16e386a110a212fc5b18b0",
   "validCells": 34,
-  "blankCells": [
-    34,
-    35
-  ],
+  "blankCells": [34, 35],
   "cells": [
     {
       "index": 0,
@@ -366,8 +363,8 @@
       "index": 34,
       "type": null,
       "value": null,
-      "meanLuma": 235.0,
-      "stdDev": 0.0,
+      "meanLuma": 235,
+      "stdDev": 0,
       "minLuma": 235,
       "maxLuma": 235,
       "blank": true
@@ -376,8 +373,8 @@
       "index": 35,
       "type": null,
       "value": null,
-      "meanLuma": 235.0,
-      "stdDev": 0.0,
+      "meanLuma": 235,
+      "stdDev": 0,
       "minLuma": 235,
       "maxLuma": 235,
       "blank": true

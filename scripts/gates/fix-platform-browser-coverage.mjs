@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================
-// scripts/fix-platform-browser-coverage.mjs — PERF-04 客户端浏览器侧覆盖采集 (V8 CDP)
+// scripts/gates/fix-platform-browser-coverage.mjs — PERF-04 客户端浏览器侧覆盖采集 (V8 CDP)
 // ------------------------------------------------------------
 // 背景: c8/Node 单测只能统计服务端/内核与纯函数模块；客户端场景/交互/渲染从未被
 // 纳入覆盖率，整体百分比会掩盖客户端盲区。本脚本用真实 Chromium(Edge/Chrome) +
@@ -17,7 +17,7 @@
 //     只汇总脚本数不逐文件计入；
 //   - 每场景启动新页面/浏览器上下文, 保存原始 app scriptCoverage 到 raw/ 供核查。
 //
-// 用法: npm run test:coverage:browser (或 node scripts/fix-platform-browser-coverage.mjs)
+// 用法: npm run test:coverage:browser (或 node scripts/gates/fix-platform-browser-coverage.mjs)
 // 产物: test-results/platform-gates/browser-coverage/ (或 BROWSER_COVERAGE_OUT_DIR)
 // 退出码: 0 采集完成并写出报告; 1 浏览器不可用/采集失败; 2 服务端/配置失败
 // ============================================================
@@ -36,7 +36,7 @@ import {
   strictBrowserRequired,
   waitForAppReady,
 } from './platform-gates-common.mjs';
-import { requireChromeOrSkip } from './_chrome.mjs';
+import { requireChromeOrSkip } from '../lib/chrome-launcher.mjs';
 
 const OUT_DIR = path.resolve(
   process.env.BROWSER_COVERAGE_OUT_DIR || path.join(DEFAULT_ARTIFACT_ROOT, 'browser-coverage')

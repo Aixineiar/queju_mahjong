@@ -6,7 +6,7 @@
 #   输入: scripts/assets/tiles-source/*.png —— 34 张 256×384 牌面母版
 #         (00-wan-1.png … 33-feng-bai.png, 9 列 × 4 行布局与运行时一致)
 #   输出: public/assets/tiles-atlas.webp (2304×1536, WebP quality=95, method=6)
-#         scripts/bake-manifest.json (尺寸 / 每格统计 / 34 张母版哈希 / 成品 SHA-256)
+#         scripts/bake/bake-manifest.json (尺寸 / 每格统计 / 34 张母版哈希 / 成品 SHA-256)
 #
 # 诚实声明 (请勿删):
 #   · 原始矢量素材《矢量全套麻将_爱给网_aigei_com.png》不在仓库, 无法从原始矢量
@@ -18,9 +18,9 @@
 #     那一步缺源素材不可复现 (旧脚本硬编码的 bbox 表已随源素材一起失效)。
 #
 # 用法 (cwd = 仓库根):
-#   python scripts/bake-tile-atlas.py                 # 烘焙并写入交付物 + manifest
-#   python scripts/bake-tile-atlas.py --check         # 重新烘焙到临时目录, 与 manifest/交付物逐字节+像素校验 (不改文件)
-#   python scripts/bake-tile-atlas.py --extract <src.webp>   # 从已有图集派生 34 张母版 (一次性; 不参与常规烘焙)
+#   python scripts/bake/bake-tile-atlas.py                 # 烘焙并写入交付物 + manifest
+#   python scripts/bake/bake-tile-atlas.py --check         # 重新烘焙到临时目录, 与 manifest/交付物逐字节+像素校验 (不改文件)
+#   python scripts/bake/bake-tile-atlas.py --extract <src.webp>   # 从已有图集派生 34 张母版 (一次性; 不参与常规烘焙)
 #
 # 依赖: Python 3 + Pillow (需要 WebP 编解码支持)。
 # ============================================================
@@ -34,7 +34,7 @@ import tempfile
 from PIL import Image, ImageChops, ImageStat
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(HERE))
 
 # --- 图集规格 (对齐 public/src/tex/tile.ts) ---
 COLS, ROWS = 9, 4
@@ -45,7 +45,7 @@ BLANK_RGB = (245, 234, 217)    # #f5ead9 空白格底色 (原交付图集实测)
 WEBP_QUALITY = 95
 WEBP_METHOD = 6
 
-SRC_DIR = os.path.join(HERE, 'assets', 'tiles-source')
+SRC_DIR = os.path.join(ROOT, 'scripts', 'assets', 'tiles-source')
 ASSET = os.path.join(ROOT, 'public', 'assets', 'tiles-atlas.webp')
 MANIFEST = os.path.join(HERE, 'bake-manifest.json')
 
@@ -138,7 +138,7 @@ def build_manifest(atlas_bytes, out_bytes_path, atlas_img):
     cells = [cell_stats(atlas_img, i) for i in range(COLS * ROWS)]
     return {
         'schema': 1,
-        'generatedBy': 'scripts/bake-tile-atlas.py',
+        'generatedBy': 'scripts/bake/bake-tile-atlas.py',
         'asset': 'public/assets/tiles-atlas.webp',
         'width': AW,
         'height': AH,

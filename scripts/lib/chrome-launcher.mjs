@@ -1,5 +1,5 @@
 // ============================================================
-// scripts/_chrome.mjs — Chromium 内核浏览器可执行文件探测 (Puppeteer 脚本共用)
+// scripts/lib/chrome-launcher.mjs — Chromium 内核浏览器可执行文件探测 (Puppeteer 脚本共用)
 // ------------------------------------------------------------
 // perf-bench / visual-regression / mobile-smoke 等脚本依赖本机 Chromium 内核
 // 浏览器 (Chrome / Edge / Chromium 均可)。

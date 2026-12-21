@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // ============================================================
-// scripts/visual-regression.ts — 像素级视觉回归门禁 (PERF-01 / PERF-07)
+// scripts/e2e/visual-regression.ts — 像素级视觉回归门禁 (PERF-01 / PERF-07)
 // ------------------------------------------------------------
 // 用法:
-//   PORT=18081 node scripts/visual-regression.ts [--update-baseline]
+//   PORT=18081 node scripts/e2e/visual-regression.ts [--update-baseline]
 //   npm run test:visual -- [--update-baseline]
 //   默认端口: TEST_PORT || PORT || 18081；场景: 大厅 + game.html 四个座位。
 //
@@ -34,7 +34,7 @@
 // 退出码: 0 = 全部场景像素/SSIM 通过，或显式基线更新成功 (不构成通过);
 //         1 = 任一场景像素差异超阈值或采集失败; 2 = 缺基线/配置/浏览器不可用
 //
-// 负向自测入口: scripts/platform-gates-browser-selftest.ts 通过导出的
+// 负向自测入口: scripts/gates/platform-gates-browser-selftest.ts 通过导出的
 // runVisualRegression({ injectOverlay }) 在真实页面注入可见 DOM 覆盖层，
 // 经真实截图/解码/像素比较链路断言门禁失败；CLI 不提供该注入开关。
 // ============================================================
@@ -55,8 +55,8 @@ import {
   softwareGlRequested,
   strictBrowserRequired,
   waitForAppReady,
-} from './platform-gates-common.mjs';
-import { requireChromeOrSkip } from './_chrome.mjs';
+} from '../gates/platform-gates-common.mjs';
+import { requireChromeOrSkip } from '../lib/chrome-launcher.mjs';
 import {
   DEFAULT_VISUAL_THRESHOLDS,
   compareRgba,
@@ -64,8 +64,8 @@ import {
   encodePng,
   makeDiffImage,
   normalizeVisualThresholds,
-} from './platform-gates-image.ts';
-import type { ImageComparison, VisualThresholds } from './platform-gates-image.ts';
+} from '../gates/platform-gates-image.ts';
+import type { ImageComparison, VisualThresholds } from '../gates/platform-gates-image.ts';
 
 export const VISUAL_RESULT_FILENAME = 'visual-result.json';
 export const VIEWPORT = { width: 1280, height: 800 };
@@ -209,8 +209,9 @@ export function resolveVisualCli(argv: string[] = [], env: NodeJS.ProcessEnv = p
   for (const arg of argv) {
     if (arg === '--update-baseline') updateBaseline = true;
     else if (arg === '--help' || arg === '-h') {
-      throw new Error('用法: PORT=18081 node scripts/visual-regression.ts [--update-baseline]');
-    } else throw new Error(`未知参数: ${arg} (用法: PORT=18081 node scripts/visual-regression.ts [--update-baseline])`);
+      throw new Error('用法: PORT=18081 node scripts/e2e/visual-regression.ts [--update-baseline]');
+    } else
+      throw new Error(`未知参数: ${arg} (用法: PORT=18081 node scripts/e2e/visual-regression.ts [--update-baseline])`);
   }
   const port = String(env.TEST_PORT || env.PORT || DEFAULT_PORT);
   const pixelThreshold = envNumber(
@@ -332,7 +333,7 @@ export async function runVisualRegression(options: VisualRunOptions = {}): Promi
     log(`[visual-regression] ✗ 未通过：缺少基线截图 (${missing.join(', ')})`);
     log(`[visual-regression] 基线目录: ${baselineDir}`);
     log('[visual-regression] 未执行任何像素比较，本次不计为通过 (exit 2)。');
-    log('[visual-regression] 如需首次建立基线，请显式运行: node scripts/visual-regression.ts --update-baseline');
+    log('[visual-regression] 如需首次建立基线，请显式运行: node scripts/e2e/visual-regression.ts --update-baseline');
     log(`[visual-regression] 结果已写入 ${resultFile}`);
     return { exitCode: 2, verdict: 'missing-baseline', result, resultFile, logs };
   }

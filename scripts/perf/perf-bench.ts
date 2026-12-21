@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * scripts/perf-bench.ts — 真实帧间隔性能采样与可失败门禁 (PERF-01 / PERF-07)
+ * scripts/perf/perf-bench.ts — 真实帧间隔性能采样与可失败门禁 (PERF-01 / PERF-07)
  * ------------------------------------------------------------
  * 用法:
- *   node scripts/perf-bench.ts [url] [frames] [--update-baseline]
+ *   node scripts/perf/perf-bench.ts [url] [frames] [--update-baseline]
  *   npm run test:perf -- [url] [frames] [--update-baseline]
  * 默认: http://localhost:8080/game.html?seat=0&name=PerfTest 1000 帧
  *
@@ -43,7 +43,7 @@
  *
  * 退出码: 0 = 门禁通过，或显式基线更新成功（不构成通过）; 1 = 门禁失败; 2 = 缺基线/配置错误/浏览器不可用
  *
- * 负向自测入口: scripts/platform-gates-browser-selftest.ts 通过导出的 runPerfBench({ jankMs })
+ * 负向自测入口: scripts/gates/platform-gates-browser-selftest.ts 通过导出的 runPerfBench({ jankMs })
  * 在真实页面注入主线程忙等卡顿并断言门禁失败；CLI 本身不提供任何注入/放宽开关。
  */
 import fs from 'node:fs';
@@ -62,15 +62,20 @@ import {
   softwareGlRequested,
   strictBrowserRequired,
   waitForAppReady,
-} from './platform-gates-common.mjs';
-import { requireChromeOrSkip } from './_chrome.mjs';
+} from '../gates/platform-gates-common.mjs';
+import { requireChromeOrSkip } from '../lib/chrome-launcher.mjs';
 import {
   DEFAULT_PERF_THRESHOLDS,
   computeFrameStats,
   evaluatePerfGate,
   normalizePerfThresholds,
-} from './platform-gates-metrics.ts';
-import type { FrameStats, PerfBaselineView, PerfMeasurementView, PerfThresholds } from './platform-gates-metrics.ts';
+} from '../gates/platform-gates-metrics.ts';
+import type {
+  FrameStats,
+  PerfBaselineView,
+  PerfMeasurementView,
+  PerfThresholds,
+} from '../gates/platform-gates-metrics.ts';
 
 export const DEFAULT_PERF_URL = 'http://localhost:8080/game.html?seat=0&name=PerfTest';
 export const PERF_RESULT_FILENAME = 'perf-result.json';
@@ -157,9 +162,9 @@ export function resolvePerfCli(argv: string[], env: NodeJS.ProcessEnv = process.
   for (const arg of argv) {
     if (arg === '--update-baseline') updateBaseline = true;
     else if (arg === '--help' || arg === '-h')
-      throw new Error('用法: node scripts/perf-bench.ts [url] [frames] [--update-baseline]');
+      throw new Error('用法: node scripts/perf/perf-bench.ts [url] [frames] [--update-baseline]');
     else if (arg.startsWith('--'))
-      throw new Error(`未知参数: ${arg} (用法: node scripts/perf-bench.ts [url] [frames] [--update-baseline])`);
+      throw new Error(`未知参数: ${arg} (用法: node scripts/perf/perf-bench.ts [url] [frames] [--update-baseline])`);
     else positional.push(arg);
   }
   const url = positional[0] || DEFAULT_PERF_URL;
@@ -269,7 +274,7 @@ export async function runPerfBench(options: PerfRunOptions = {}): Promise<PerfRu
     writeJsonFile(resultFile, result);
     log(`[perf-bench] ✗ 未通过：找不到性能基线 ${baselineFile}`);
     log('[perf-bench] 回归比较尚未执行，本次不计为通过 (exit 2)。');
-    log('[perf-bench] 如首次建立基线，请显式运行: node scripts/perf-bench.ts <url> <frames> --update-baseline');
+    log('[perf-bench] 如首次建立基线，请显式运行: node scripts/perf/perf-bench.ts <url> <frames> --update-baseline');
     log(`[perf-bench] 结果已写入 ${resultFile}`);
     return { exitCode: 2, verdict: 'missing-baseline', result, resultFile, baselineFile, logs };
   }

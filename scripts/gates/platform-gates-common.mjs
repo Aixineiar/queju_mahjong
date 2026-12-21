@@ -1,5 +1,5 @@
 // ============================================================
-// scripts/platform-gates-common.mjs — 平台门禁公共工具 (纯 Node，无第三方依赖)
+// scripts/gates/platform-gates-common.mjs — 平台门禁公共工具 (纯 Node，无第三方依赖)
 // ------------------------------------------------------------
 // perf-bench / visual-regression / mobile-smoke 以及 platform-gates-* 自测共用:
 //   - 严格/宽松浏览器策略、硬件 GPU (默认) / 显式软件渲染对照参数;
@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** 项目根目录 (scripts/..) */
-export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** 默认产物根目录 (已被 .gitignore 忽略) */
 export const DEFAULT_ARTIFACT_ROOT = path.join(ROOT, 'test-results', 'platform-gates');

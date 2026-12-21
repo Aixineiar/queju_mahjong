@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.TEST_PORT || process.env.PORT || '18099', 10);
 const URL = `ws://localhost:${PORT}`;
-const SERVER_PATH = path.join(__dirname, '..', 'server.ts');
+const SERVER_PATH = path.join(__dirname, '..', '..', 'server.ts');
 
 // 启动测试服务器
 async function startServer() {

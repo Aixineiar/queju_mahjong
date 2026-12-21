@@ -99,7 +99,7 @@ jobs:
             if curl -fsS http://127.0.0.1:18081/health >/dev/null 2>&1; then break; fi
             sleep 0.3
           done
-          PORT=18081 NODE_ENV=test node scripts/e2e-accelerated.ts
+          PORT=18081 NODE_ENV=test node scripts/e2e/e2e-accelerated.ts
           kill $SERVER_PID 2>/dev/null || true
 
       - name: Multi-round stability test
@@ -111,7 +111,7 @@ jobs:
             if curl -fsS http://127.0.0.1:18082/health >/dev/null 2>&1; then break; fi
             sleep 0.3
           done
-          PORT=18082 NODE_ENV=test node scripts/test-multi-round.ts
+          PORT=18082 NODE_ENV=test node scripts/e2e/test-multi-round.ts
           kill $SERVER_PID 2>/dev/null || true
 
       - name: Anomaly injection tests
@@ -122,7 +122,7 @@ jobs:
             if curl -fsS http://127.0.0.1:18099/health >/dev/null 2>&1; then break; fi
             sleep 0.3
           done
-          TEST_PORT=18099 NODE_ENV=test node scripts/_anomaly_tests.ts
+          TEST_PORT=18099 NODE_ENV=test node scripts/e2e/anomaly-tests.ts
           kill $SERVER_PID 2>/dev/null || true
 
       # ---------------------------------------------------------------
