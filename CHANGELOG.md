@@ -2,6 +2,47 @@
 
 本文件记录雀局 · 联机麻将的发布版本。版本号以根目录 `package.json` 为准，运行时的 `/health` 版本来自 `server.ts` 的 `SERVER_VERSION`。
 
+## [2.5.0] — 2026-12-22
+
+全面质量修复与体验优化版本：完成审查发现的交付完整性、规则计分、服务端安全、前端健壮性、3D 场景资源与工程门禁修复，并更新碰杠操作反馈 UI 与结算面板 UI。
+
+### 体验更新
+
+- **结算 UI 升级**：结算面板改为印章式赢家揭示、点炮者→胡牌者指向、赢家手牌（含和牌张标记）、番型明细、各家总分与本局分差；取消 4 秒自动关闭，改为手动关闭并支持通过「上局结算」再次打开。
+- **碰杠 UI 升级**：重构碰 / 明杠 / 暗杠 / 加杠操作按钮与题字反馈的动作族样式，长标签在手机端改为 2×2 排版；补齐无障碍属性与操作反馈提示；副露落位与手牌带几何收敛到绒布界内并保留净空。
+- 新增 npm 发布包清单（`package.json#files`），npm 包包含运行时源码与构建产物 `dist/`，不含测试与脚本。
+
+### 规则与计分
+
+- 暗杠对非牌主视图统一以牌背脱敏，重连与广播均不泄露牌面，结算后再揭示。
+- 流局听牌判定扣除弃牌 / 副露可见牌，并修复绝张数 0 被默认值重置的问题。
+- 无番手牌拦截（庄家 / 连庄加成不计入起胡番）；四暗刻档位互斥；七对番型计分口径互斥；抢杠胡广播真实杠牌。
+
+### 服务端与部署
+
+- 战报按时间与条数留存清理，读取上限 2MB 并异步读取。
+- 静态与 TS 转译缓存增加 128 条上限、错误收敛和 Range / 206 / 416 支持；生产模式禁用 `/lib/*.ts` 直读。
+- 令牌比较改用 `timingSafeEqual`；`playerId` 服务端防重并与重连绑定；清理孤儿定时器；shutdown 关闭全部连接（含 pre-JOIN）。
+- Dockerfile 改为非 root 并固定 `node:22.23-alpine`；compose 使用命名卷；nginx 透传 `X-Forwarded-Proto`；README 补全环境变量与安全常量表。
+
+### 前端与 3D 场景
+
+- 前端增加坏帧 `try/catch` 与重连、断线动作队列（容量 32，带可见提示）、handler 入口载荷守卫、`RESTART_PROGRESS` 兜底、分发层异常恢复、seq 重复 / 回退去重、回合计时单一锚点、Esc 互斥、回放深链 `hashchange` 与 URL 编码、中英文案补全、3D 初始化失败重试、Tab roving 与倒计时 ARIA 统一。
+- 抽取 `public/src/core/net-guard.ts` 纯函数模块并新增 21 个单测。
+- 场景修复共享牌墙几何守卫、骰子动画取消、牌墙前后记录轮换同步、resize 单注册与清理、`disposeScene` 全链路、占位 / PMREM 纹理释放、后期管线 DPR 重算与释放，并回写 `docs/SCENE-CONTRACT.md`。
+
+### 工程质量
+
+- 单测 511 项全部通过；typecheck、eslint、prettier、build、覆盖率阈值、许可证检查（生产依赖全部 MIT）与平台门禁 40/40 通过。
+- CI 固定 action 40 位 SHA、最小权限、concurrency、健康轮询与端口错开，移除 `master` 触发；新增 commitlint + husky 钩子（兼容无 bash 的 Windows）。
+- 目录整理：`test/` 拆分为 `unit/`、`harness/`、`probes/`；`scripts/` 拆分为 `gates/`、`e2e/`、`perf/`、`bake/`、`archive/`、`lib/`；前端纯逻辑与 UI 模块拆入 `core/`、`ui/`；补充 ISSUE / PR 模板、dependabot、CODEOWNERS、SECURITY、CONTRIBUTING；README 截图压缩为 WebP。
+
+### 升级注意
+
+- 仍需 **Node.js ≥ 22.18**；依赖与脚本未新增运行时依赖。
+- 生产模式继续使用 `dist/` 与生产依赖；首次发布 npm 包 `queju-mahjong-online@2.5.0`，包含 `dist/` 与运行时源码。
+- 战报 / 回放格式保持兼容，无破坏性协议变更。
+
 ## [2.4.3] — 2026-12-17
 
 CI 性能/视觉测试工具修复版本；无应用代码改动与阈值变化。
